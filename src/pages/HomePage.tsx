@@ -1,0 +1,323 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { ArrowRight, Clock, Download, Gamepad2, Heart, LibraryBig, Pencil, Play, Plus, Sparkles, Trophy } from "lucide-react";
+import { useLanguage, useT } from "../i18n";
+import { fileUrl } from "../lib/api";
+import { data } from "../lib/data";
+import { formatHours, formatPlaytime, formatRelative, hueFor } from "../lib/format";
+import { launchGame, toggleFavorite } from "../lib/gameActions";
+import { openDialog } from "../stores/dialogs";
+import { useLibrary } from "../stores/library";
+import { useNav } from "../stores/nav";
+import { useNotifications } from "../stores/notifications";
+import { useSettings } from "../stores/settings";
+import { useIsRunning } from "../stores/tracking";
+import { toast } from "../stores/toast";
+import type { GameDetails, GameSummary, LibraryOverview } from "../types/api";
+import { GameCard } from "../components/games/GameCard";
+import { GameCover } from "../components/games/GameCover";
+import { Button } from "../components/ui/Button";
+import { EmptyState, SectionHeader, Skeleton } from "../components/ui/Feedback";
+
+interface HomeData {
+  overview: LibraryOverview;
+  recentlyPlayed: GameSummary[];
+  recentlyAdded: GameSummary[];
+  favorites: GameSummary[];
+  featured: GameDetails | null;
+}
+
+async function loadHome(featuredId: number | null): Promise<HomeData> {
+  const [overview, recentlyPlayed, recentlyAdded, favorites] = await Promise.all([
+    data.overview(),
+    data.queryGames({ sort: "lastPlayed", sortDir: "desc", limit: 12 }),
+    data.queryGames({ sort: "added", sortDir: "desc", limit: 12 }),
+    data.queryGames({ favoritesOnly: true, sort: "title", limit: 20 }),
+  ]);
+  const played = recentlyPlayed.filter((g) => g.lastPlayedAt);
+  // Featured: user choice -> last played -> newest.
+  let featured: GameDetails | null = null;
+  const candidates = [featuredId, played[0]?.id, recentlyAdded[0]?.id].filter((x): x is number => x != null);
+  for (const id of candidates) {
+    try {
+      featured = await data.getGame(id);
+      break;
+    } catch {
+      /* chosen game was removed – fall back to the next candidate */
+    }
+  }
+  return { overview, recentlyPlayed: played, recentlyAdded, favorites, featured };
+}
+
+export function HomePage() {
+  const t = useT();
+  const featuredId = useSettings((s) => s.values.featuredGameId);
+  const demo = useSettings((s) => s.values.demoMode);
+  const version = useLibrary((s) => s.version);
+  const [home, setHome] = useState<HomeData | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    loadHome(featuredId)
+      .then((d) => alive && setHome(d))
+      .catch(toast.error);
+    return () => {
+      alive = false;
+    };
+  }, [featuredId, demo, version]);
+
+  if (!home) return <HomeSkeleton />;
+
+  if (home.overview.totalGames === 0) {
+    return <Welcome />;
+  }
+
+  return (
+    <div className="space-y-10">
+      {home.featured && <FeaturedHero game={home.featured} />}
+      <OverviewTiles overview={home.overview} />
+
+      <section>
+        <SectionHeader title={t("home.continuePlaying")} />
+        {home.recentlyPlayed.length ? (
+          <Carousel games={home.recentlyPlayed} />
+        ) : (
+          <p className="rounded-xl border border-dashed border-line px-5 py-6 text-sm text-muted">{t("home.continueEmpty")}</p>
+        )}
+      </section>
+
+      <div className="grid grid-cols-1 gap-10 2xl:grid-cols-[1fr_360px]">
+        <div className="min-w-0 space-y-10">
+          <section>
+            <SectionHeader
+              title={t("home.recentlyAdded")}
+              action={<ShowAll onClick={() => { useLibrary.getState().setView({ kind: "recentlyAdded" }); useNav.getState().navigate("library"); }} />}
+            />
+            <Carousel games={home.recentlyAdded} />
+          </section>
+          <section>
+            <SectionHeader
+              title={t("home.favorites")}
+              action={home.favorites.length > 0 && <ShowAll onClick={() => { useLibrary.getState().setView({ kind: "favorites" }); useNav.getState().navigate("library"); }} />}
+            />
+            {home.favorites.length ? (
+              <Carousel games={home.favorites} />
+            ) : (
+              <p className="rounded-xl border border-dashed border-line px-5 py-6 text-sm text-muted">{t("home.favoritesEmpty")}</p>
+            )}
+          </section>
+        </div>
+        <RecentActivity />
+      </div>
+    </div>
+  );
+}
+
+function ShowAll({ onClick }: { onClick: () => void }) {
+  const t = useT();
+  return (
+    <button type="button" onClick={onClick} className="inline-flex items-center gap-1 text-[13px] text-fg-2 hover:text-fg">
+      {t("home.showAll")} <ArrowRight className="size-3.5" />
+    </button>
+  );
+}
+
+function Welcome() {
+  const t = useT();
+  const setSetting = useSettings((s) => s.set);
+  return (
+    <div className="relative overflow-hidden rounded-2xl border border-line bg-card px-12 py-16">
+      <div className="pointer-events-none absolute -top-40 -right-24 size-[520px] rounded-full bg-accent/20 blur-[120px]" />
+      <div className="relative max-w-xl">
+        <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-xs font-medium text-accent-2">
+          <Sparkles className="size-3.5" /> {t("app.tagline")}
+        </span>
+        <h2 className="mt-5 text-4xl font-bold tracking-tight">{t("home.welcomeTitle")}</h2>
+        <p className="mt-3 text-[15px] leading-relaxed text-fg-2">{t("home.welcomeText")}</p>
+        <div className="mt-8 flex gap-3">
+          <Button variant="primary" size="lg" icon={<Download className="size-4.5" />} onClick={() => openDialog({ kind: "steamImport" })}>
+            {t("library.importSteam")}
+          </Button>
+          <Button size="lg" icon={<Plus className="size-4.5" />} onClick={() => openDialog({ kind: "addGame" })}>
+            {t("home.addFirstGame")}
+          </Button>
+          <Button size="lg" onClick={() => setSetting("demoMode", true).catch(toast.error)}>
+            {t("demo.tour")}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FeaturedHero({ game }: { game: GameDetails }) {
+  const t = useT();
+  const lang = useLanguage();
+  const navigate = useNav((s) => s.navigate);
+  const bg = fileUrl(game.backgroundPath) ?? fileUrl(game.coverPath);
+  const running = useIsRunning(game.id);
+  const hue = hueFor(game.title);
+
+  return (
+    <section className="relative overflow-hidden rounded-2xl border border-line" aria-label={t("home.featured")}>
+      <div
+        className="absolute inset-0"
+        style={{ background: `linear-gradient(120deg, hsl(${hue} 45% 22%), hsl(${(hue + 50) % 360} 40% 10%))` }}
+      />
+      {bg && (
+        <img
+          src={bg}
+          alt=""
+          className={game.backgroundPath ? "absolute inset-0 size-full object-cover" : "absolute inset-0 size-full scale-125 object-cover opacity-60 blur-2xl"}
+        />
+      )}
+      <div className="absolute inset-0 bg-gradient-to-r from-black/85 via-black/55 to-black/10" />
+      <div className="relative flex items-end gap-8 p-9">
+        <div className="w-40 shrink-0 shadow-2xl">
+          <GameCover title={game.title} path={game.coverPath} className="text-[15px] ring-1 ring-white/10" />
+        </div>
+        <div className="min-w-0 flex-1 pb-1 text-white">
+          <span className="text-xs font-semibold tracking-[0.18em] text-white/60 uppercase">{t("home.featured")}</span>
+          <h2 className="mt-2 truncate text-4xl font-bold tracking-tight">{game.title}</h2>
+          <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-1 text-sm text-white/75">
+            <span className="inline-flex items-center gap-1.5">
+              <Clock className="size-4" /> {t("home.totalPlaytime")}: {formatPlaytime(game.playtimeSeconds, lang)}
+            </span>
+            <span>
+              {t("home.lastPlayed")}: {formatRelative(game.lastPlayedAt, lang)}
+            </span>
+            <span>{t(`platforms.${game.platformId}`)}</span>
+          </div>
+          <div className="mt-6 flex items-center gap-2.5">
+            <Button
+              variant="primary"
+              size="lg"
+              icon={<Play className="size-4.5 fill-current" />}
+              disabled={!game.isInstalled || running}
+              title={!game.isInstalled ? t("game.cannotPlayHint") : undefined}
+              onClick={() => void launchGame(game)}
+            >
+              {running ? t("game.running") : t("home.play")}
+            </Button>
+            <Button size="lg" className="border-white/15 bg-white/10 text-white hover:bg-white/20" onClick={() => navigate("game", game.id)}>
+              {t("home.details")}
+            </Button>
+            <button
+              type="button"
+              onClick={() => void toggleFavorite(game)}
+              aria-pressed={game.isFavorite}
+              aria-label={game.isFavorite ? t("game.unfavorite") : t("game.favorite")}
+              title={game.isFavorite ? t("game.unfavorite") : t("game.favorite")}
+              className="flex size-11 items-center justify-center rounded-lg border border-white/15 bg-white/10 hover:bg-white/20"
+            >
+              <Heart className={game.isFavorite ? "size-4.5 fill-[#ff6b8b] text-[#ff6b8b]" : "size-4.5"} />
+            </button>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => openDialog({ kind: "featuredGame" })}
+          className="absolute top-5 right-5 inline-flex items-center gap-1.5 rounded-lg bg-black/35 px-3 py-1.5 text-xs text-white/80 backdrop-blur hover:bg-black/55 hover:text-white"
+        >
+          <Pencil className="size-3.5" /> {t("home.changeFeatured")}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function OverviewTiles({ overview }: { overview: LibraryOverview }) {
+  const t = useT();
+  const lang = useLanguage();
+  const tiles: Array<{ icon: ReactNode; label: string; value: string; sub?: string }> = [
+    { icon: <LibraryBig />, label: t("home.totalGames"), value: overview.totalGames.toLocaleString(lang) },
+    { icon: <Clock />, label: t("home.playtime"), value: formatHours(overview.totalPlaytimeSeconds, lang) },
+    { icon: <Gamepad2 />, label: t("home.playedThisWeek"), value: overview.gamesPlayedThisWeek.toLocaleString(lang) },
+    {
+      icon: <Trophy />,
+      label: t("home.mostPlayed"),
+      value: overview.mostPlayed?.title ?? "—",
+      sub: overview.mostPlayed ? formatPlaytime(overview.mostPlayed.playtimeSeconds, lang) : undefined,
+    },
+  ];
+  return (
+    <section aria-label={t("home.overview")} className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+      {tiles.map((tile) => (
+        <div key={tile.label} className="flex items-center gap-4 rounded-xl border border-line bg-card px-5 py-4">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent/12 text-accent [&>svg]:size-5">{tile.icon}</div>
+          <div className="min-w-0">
+            <p className="text-xs text-muted">{tile.label}</p>
+            <p className="truncate text-xl font-semibold tracking-tight">{tile.value}</p>
+            {tile.sub && <p className="text-xs text-fg-2">{tile.sub}</p>}
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function Carousel({ games }: { games: GameSummary[] }) {
+  return (
+    <div className="gv-no-scrollbar -mx-1 flex gap-5 overflow-x-auto px-1 pb-2">
+      {games.map((g) => (
+        <div key={g.id} className="w-40 shrink-0">
+          <GameCard game={g} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function RecentActivity() {
+  const t = useT();
+  const lang = useLanguage();
+  const items = useNotifications((s) => s.items);
+  const navigate = useNav((s) => s.navigate);
+  const activity = items.filter((n) => n.kind === "game_added").slice(0, 6);
+  return (
+    <section>
+      <SectionHeader title={t("home.recentActivity")} />
+      <div className="rounded-xl border border-line bg-card p-2">
+        {activity.length === 0 ? (
+          <EmptyState compact icon={<Sparkles />} title={t("home.activityEmpty")} />
+        ) : (
+          activity.map((n) => (
+            <button
+              key={n.id}
+              type="button"
+              onClick={() => navigate("game", Number(n.params.gameId))}
+              className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-elevated"
+            >
+              <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-success/12 text-success">
+                <Plus className="size-4" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[13px] leading-snug">
+                  {t("notifications.kinds.game_added", { title: String(n.params.title ?? "") })}
+                </span>
+                <span className="text-[11px] text-muted">{formatRelative(n.createdAt, lang)}</span>
+              </span>
+            </button>
+          ))
+        )}
+      </div>
+    </section>
+  );
+}
+
+function HomeSkeleton() {
+  return (
+    <div className="space-y-10">
+      <Skeleton className="h-72 rounded-2xl" />
+      <div className="grid grid-cols-4 gap-4">
+        {[0, 1, 2, 3].map((i) => (
+          <Skeleton key={i} className="h-20 rounded-xl" />
+        ))}
+      </div>
+      <div className="flex gap-5">
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <Skeleton key={i} className="aspect-[2/3] w-40 rounded-xl" />
+        ))}
+      </div>
+    </div>
+  );
+}

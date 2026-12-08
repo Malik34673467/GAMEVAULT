@@ -1,0 +1,25 @@
+//! GAMEVAULT core: database, migrations and services.
+//!
+//! This crate has no dependency on Tauri or the UI. The desktop layer
+//! (`src-tauri/src`) only translates commands into calls to these services.
+
+pub mod db;
+pub mod error;
+pub mod integrations;
+pub mod launchers;
+pub mod models;
+pub mod paths;
+pub mod tracking;
+
+pub mod services {
+    pub mod artwork;
+    pub mod collections;
+    pub mod launch;
+    pub mod library;
+    pub mod notifications;
+    pub mod settings;
+    pub mod steam;
+}
+
+pub use db::Database;
+pub use error::{CoreError, CoreResult, ErrorPayload};

@@ -1,0 +1,167 @@
+//! Versioned schema migrations.
+//!
+//! The schema version is stored in `PRAGMA user_version`. Each migration runs
+//! inside its own transaction: if it fails, nothing of it is applied and the
+//! database stays at the previous version. Migrations never drop user data.
+
+use rusqlite::Connection;
+
+use crate::error::{CoreError, CoreResult};
+
+pub struct Migration {
+    pub version: i64,
+    pub name: &'static str,
+    pub sql: &'static str,
+}
+
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "initial",
+        sql: include_str!("../../migrations/0001_initial.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "tracking",
+        sql: include_str!("../../migrations/0002_tracking.sql"),
+    },
+];
+
+pub fn latest_version() -> i64 {
+    MIGRATIONS.last().map(|m| m.version).unwrap_or(0)
+}
+
+pub fn current_version(conn: &Connection) -> CoreResult<i64> {
+    Ok(conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
+}
+
+pub fn has_pending(conn: &Connection) -> CoreResult<bool> {
+    Ok(current_version(conn)? < latest_version())
+}
+
+pub fn migrate(conn: &mut Connection) -> CoreResult<()> {
+    migrate_with(conn, MIGRATIONS)
+}
+
+pub fn migrate_with(conn: &mut Connection, migrations: &[Migration]) -> CoreResult<()> {
+    let current = current_version(conn)?;
+    let latest = migrations.last().map(|m| m.version).unwrap_or(0);
+    if current > latest {
+        return Err(CoreError::SchemaTooNew {
+            found: current,
+            supported: latest,
+        });
+    }
+    for m in migrations.iter().filter(|m| m.version > current) {
+        log::info!("applying migration {} ({})", m.version, m.name);
+        let tx = conn.transaction()?;
+        tx.execute_batch(m.sql).map_err(|e| {
+            log::error!("migration {} ({}) failed: {e}", m.version, m.name);
+            CoreError::Migration(format!("{} ({}): {e}", m.version, m.name))
+        })?;
+        // user_version cannot be bound as a parameter; the value is a trusted integer.
+        tx.execute_batch(&format!("PRAGMA user_version = {}", m.version))?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_fresh_database_to_latest() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(current_version(&conn).unwrap(), latest_version());
+        let platforms: i64 = conn
+            .query_row("SELECT COUNT(*) FROM platforms", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(platforms, 9);
+    }
+
+    #[test]
+    fn migrating_twice_is_a_no_op() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(current_version(&conn).unwrap(), latest_version());
+    }
+
+    #[test]
+    fn failed_migration_rolls_back_and_keeps_data() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let good = [Migration {
+            version: 1,
+            name: "a",
+            sql: "CREATE TABLE t(x INTEGER); INSERT INTO t VALUES (1);",
+        }];
+        migrate_with(&mut conn, &good).unwrap();
+
+        let broken = [
+            Migration {
+                version: 1,
+                name: "a",
+                sql: "",
+            },
+            Migration {
+                version: 2,
+                name: "b",
+                sql: "CREATE TABLE u(y); THIS IS NOT SQL;",
+            },
+        ];
+        let err = migrate_with(&mut conn, &broken).unwrap_err();
+        assert_eq!(err.code(), "migration");
+        assert_eq!(current_version(&conn).unwrap(), 1);
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM t", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1);
+        let u_exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name='u'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(u_exists, 0, "partial migration must be rolled back");
+    }
+
+    #[test]
+    fn upgrading_from_v1_keeps_existing_data() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate_with(&mut conn, &MIGRATIONS[..1]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO games(title, sort_title, platform_id) VALUES ('Hades', 'hades', 'manual');
+             INSERT INTO game_sessions(game_id, started_at, ended_at, duration_seconds, status)
+               VALUES (1, '2026-12-01T10:00:00.000Z', '2026-12-01T11:00:00.000Z', 3600, 'completed');",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(current_version(&conn).unwrap(), 2);
+        let (title, secs): (String, i64) = conn
+            .query_row(
+                "SELECT g.title, s.duration_seconds FROM games g JOIN game_sessions s ON s.game_id = g.id",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((title.as_str(), secs), ("Hades", 3600));
+        conn.execute("UPDATE game_sessions SET last_seen_at = ended_at", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO process_mappings(game_id, process_name) VALUES (1, 'hades.exe')",
+            [],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn refuses_database_from_newer_version() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA user_version = 99").unwrap();
+        let err = migrate(&mut conn).unwrap_err();
+        assert_eq!(err.code(), "schema_too_new");
+    }
+}

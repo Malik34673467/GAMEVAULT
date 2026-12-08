@@ -1,0 +1,383 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { Check, Download, FolderOpen, FolderPlus, RefreshCw, RotateCcw, ShieldCheck, X } from "lucide-react";
+import { useLanguage, useT, type TKey } from "../i18n";
+import { api, hasBackend, pickFolder } from "../lib/api";
+import { errorMessage } from "../lib/errors";
+import { cn, formatRelative } from "../lib/format";
+import { useSettings } from "../stores/settings";
+import { toast } from "../stores/toast";
+import type { AppInfo, CardSize, IntegrationsInfo, Language, LibraryView, SettingKey, Settings, Theme } from "../types/api";
+import { openDialog } from "../stores/dialogs";
+import { useUpdate } from "../stores/update";
+import { Button } from "../components/ui/Button";
+import { Segmented, Select, TextInput, Toggle } from "../components/ui/Form";
+
+const ACCENTS = ["#8B6CFF", "#5B8CFF", "#2EC4B6", "#3ECF8E", "#F5B547", "#FF7A59", "#F2555A", "#E86BD0"];
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="rounded-xl border border-line bg-card">
+      <h2 className="border-b border-line px-6 py-4 text-[15px] font-semibold">{title}</h2>
+      <div className="divide-y divide-line/70 px-6">{children}</div>
+    </section>
+  );
+}
+
+function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-8 py-4">
+      <div className="min-w-0">
+        <p className="text-sm font-medium">{label}</p>
+        {hint && <p className="mt-0.5 text-xs leading-relaxed text-muted">{hint}</p>}
+      </div>
+      <div className="shrink-0">{children}</div>
+    </div>
+  );
+}
+
+export function SettingsPage() {
+  const t = useT();
+  const values = useSettings((s) => s.values);
+  const setSetting = useSettings((s) => s.set);
+  const [info, setInfo] = useState<AppInfo | null>(null);
+  const [name, setName] = useState(values.profileName);
+
+  useEffect(() => {
+    api.appInfo().then(setInfo).catch(toast.error);
+  }, []);
+
+  const set = <K extends SettingKey>(key: K, value: Settings[K]) => {
+    setSetting(key, value).catch(toast.error);
+  };
+
+  const saveName = () => {
+    const trimmed = name.trim();
+    if (!trimmed || trimmed === values.profileName) {
+      setName(values.profileName);
+      return;
+    }
+    setSetting("profileName", trimmed)
+      .then(() => toast.success(t("settings.saved")))
+      .catch((e) => {
+        setName(values.profileName);
+        toast.error(e);
+      });
+  };
+
+  const customAccent = !ACCENTS.includes(values.accentColor.toUpperCase());
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-6 pb-12">
+      <h1 className="text-[26px] font-bold tracking-tight">{t("settings.title")}</h1>
+
+      <Section title={t("settings.appearance")}>
+        <Row label={t("settings.theme")}>
+          <Segmented<Theme>
+            label={t("settings.theme")}
+            value={values.theme}
+            onChange={(v) => set("theme", v)}
+            options={(["dark", "light", "system"] as Theme[]).map((v) => ({ value: v, label: t(`settings.themes.${v}`) }))}
+          />
+        </Row>
+        <Row label={t("settings.accent")}>
+          <div className="flex items-center gap-2">
+            {ACCENTS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                aria-label={c}
+                title={c}
+                onClick={() => set("accentColor", c)}
+                className="flex size-7 items-center justify-center rounded-full ring-offset-2 ring-offset-card transition-transform hover:scale-110"
+                style={{ background: c, boxShadow: values.accentColor.toUpperCase() === c ? `0 0 0 2px var(--gv-card), 0 0 0 4px ${c}` : undefined }}
+              >
+                {values.accentColor.toUpperCase() === c && <Check className="size-3.5 text-white" />}
+              </button>
+            ))}
+            <label
+              title={t("settings.customAccent")}
+              className={cn("relative flex size-7 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-line-strong", customAccent && "ring-2 ring-accent ring-offset-2 ring-offset-card")}
+              style={{ background: "conic-gradient(red, yellow, lime, aqua, blue, magenta, red)" }}
+            >
+              <input
+                type="color"
+                aria-label={t("settings.customAccent")}
+                value={values.accentColor}
+                onChange={(e) => set("accentColor", e.target.value.toUpperCase())}
+                className="absolute inset-0 cursor-pointer opacity-0"
+              />
+            </label>
+          </div>
+        </Row>
+        <Row label={t("settings.reducedMotion")} hint={t("settings.reducedMotionHint")}>
+          <Toggle label={t("settings.reducedMotion")} checked={values.reducedMotion} onChange={(v) => set("reducedMotion", v)} />
+        </Row>
+        <Row label={t("settings.sidebarCollapsed")}>
+          <Toggle label={t("settings.sidebarCollapsed")} checked={values.sidebarCollapsed} onChange={(v) => set("sidebarCollapsed", v)} />
+        </Row>
+      </Section>
+
+      <Section title={t("settings.language")}>
+        <Row label={t("settings.language")} hint={t("settings.languageHint")}>
+          <Select value={values.language ?? "de"} onChange={(e) => set("language", e.target.value as Language)} className="w-44">
+            <option value="de">Deutsch</option>
+            <option value="en">English</option>
+          </Select>
+        </Row>
+      </Section>
+
+      <Section title={t("settings.library")}>
+        <Row label={t("settings.defaultView")}>
+          <Segmented<LibraryView>
+            label={t("settings.defaultView")}
+            value={values.libraryView}
+            onChange={(v) => set("libraryView", v)}
+            options={[
+              { value: "grid", label: t("library.gridView") },
+              { value: "list", label: t("library.listView") },
+            ]}
+          />
+        </Row>
+        <Row label={t("settings.cardSize")}>
+          <Segmented<CardSize>
+            label={t("settings.cardSize")}
+            value={values.cardSize}
+            onChange={(v) => set("cardSize", v)}
+            options={(["small", "medium", "large"] as CardSize[]).map((v) => ({ value: v, label: t(`library.sizes.${v}`) }))}
+          />
+        </Row>
+        <Row label={t("settings.showPlaytime")}>
+          <Toggle label={t("settings.showPlaytime")} checked={values.showPlaytimeOnCards} onChange={(v) => set("showPlaytimeOnCards", v)} />
+        </Row>
+        <Row label={t("settings.showPlatform")}>
+          <Toggle label={t("settings.showPlatform")} checked={values.showPlatformOnCards} onChange={(v) => set("showPlatformOnCards", v)} />
+        </Row>
+      </Section>
+
+      <Section title={t("settings.profile")}>
+        <Row label={t("settings.profileName")} hint={t("settings.profileHint")}>
+          <TextInput
+            value={name}
+            maxLength={32}
+            onChange={(e) => setName(e.target.value)}
+            onBlur={saveName}
+            onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+            className="w-56"
+          />
+        </Row>
+        <Row label={t("settings.demo")} hint={t("settings.demoHint")}>
+          <Toggle label={t("settings.demo")} checked={values.demoMode} onChange={(v) => set("demoMode", v)} />
+        </Row>
+      </Section>
+
+      <IntegrationsSection />
+      <TrackingSection />
+      <UpdatesSection version={info?.version ?? null} />
+
+      <Section title={t("settings.data")}>
+        <div className="flex items-start gap-3 py-4 text-[13px] text-fg-2">
+          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-success" />
+          {t("settings.privacy")}
+        </div>
+        <Row label={t("settings.dataDir")} hint={info?.dataDir}>
+          <Button size="sm" icon={<FolderOpen className="size-4" />} disabled={!hasBackend} onClick={() => api.openAppFolder("data").catch(toast.error)}>
+            {t("settings.openFolder")}
+          </Button>
+        </Row>
+        <Row label={t("settings.logDir")} hint={info?.logDir}>
+          <Button size="sm" icon={<FolderOpen className="size-4" />} disabled={!hasBackend} onClick={() => api.openAppFolder("logs").catch(toast.error)}>
+            {t("settings.openFolder")}
+          </Button>
+        </Row>
+        <Row label={t("settings.rerunSetup")}>
+          <Button size="sm" icon={<RotateCcw className="size-4" />} onClick={() => set("setupCompleted", false)}>
+            {t("settings.rerunSetup")}
+          </Button>
+        </Row>
+        <Row label={t("settings.version")}>
+          <span className="font-mono text-[13px] text-fg-2">
+            {info ? `${info.version} · ${t("settings.schema")} v${info.schemaVersion ?? "?"}` : "…"}
+          </span>
+        </Row>
+      </Section>
+    </div>
+  );
+}
+
+function ChipList(props: { items: string[]; onRemove: (v: string) => void; mono?: boolean }) {
+  const t = useT();
+  return (
+    <>
+      {props.items.map((p) => (
+        <span key={p} className={cn("inline-flex max-w-full items-center gap-1 rounded-lg border border-line bg-elevated py-0.5 pr-1 pl-2.5 text-xs", props.mono && "font-mono")}>
+          <span className="truncate">{p}</span>
+          <button type="button" aria-label={`${t("common.remove")}: ${p}`} onClick={() => props.onRemove(p)} className="rounded p-0.5 text-muted hover:text-fg">
+            <X className="size-3" />
+          </button>
+        </span>
+      ))}
+    </>
+  );
+}
+
+function IntegrationsSection() {
+  const t = useT();
+  const lang = useLanguage();
+  const values = useSettings((s) => s.values);
+  const setSetting = useSettings((s) => s.set);
+  const [info, setInfo] = useState<IntegrationsInfo | null>(null);
+
+  useEffect(() => {
+    api.integrationsInfo().then(setInfo).catch(() => setInfo(null));
+  }, []);
+
+  const steamCaps = info?.adapters.find((a) => a.platformId === "steam")?.capabilities;
+  return (
+    <Section title={t("settings.integrations")}>
+      <div className="py-4">
+        <div className="flex items-start justify-between gap-6">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold">Steam</p>
+            <p className={cn("mt-0.5 truncate text-xs", info?.steamRoot ? "text-success" : "text-warning")}>
+              {info ? (info.steamRoot ? t("settings.steamFound", { path: info.steamRoot }) : t("settings.steamNotFound")) : "…"}
+            </p>
+            <p className="mt-1 text-xs text-muted">
+              {t("settings.lastScan")}: {info?.steam.lastScanAt ? formatRelative(info.steam.lastScanAt, lang) : t("settings.never")} ·{" "}
+              {t("settings.gamesInLibrary", { n: info?.steam.gameCount ?? 0 })}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-3">
+            <Button size="sm" icon={<RefreshCw className="size-4" />} disabled={!values.steamEnabled} onClick={() => openDialog({ kind: "steamImport" })}>
+              {t("settings.scanNow")}
+            </Button>
+            <Toggle label={t("settings.steamEnabled")} checked={values.steamEnabled} onChange={(v) => setSetting("steamEnabled", v).catch(toast.error)} />
+          </div>
+        </div>
+        {steamCaps && (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {(Object.keys(steamCaps) as Array<keyof typeof steamCaps>).map((k) => (
+              <span
+                key={k}
+                className={cn(
+                  "rounded-md border px-2 py-0.5 text-[11px]",
+                  steamCaps[k] ? "border-success/30 bg-success/10 text-success" : "border-line text-muted line-through",
+                )}
+              >
+                {t(`settings.cap.${k}` as TKey)}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="py-4">
+        <p className="text-sm font-medium">{t("settings.extraLibraries")}</p>
+        <p className="mt-0.5 text-xs text-muted">{t("settings.extraLibrariesHint")}</p>
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          <ChipList
+            mono
+            items={values.steamExtraLibraries}
+            onRemove={(p) => setSetting("steamExtraLibraries", values.steamExtraLibraries.filter((x) => x !== p)).catch(toast.error)}
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<FolderPlus className="size-4" />}
+            onClick={async () => {
+              const dir = await pickFolder();
+              if (dir && !values.steamExtraLibraries.includes(dir)) {
+                setSetting("steamExtraLibraries", [...values.steamExtraLibraries, dir]).catch(toast.error);
+              }
+            }}
+          >
+            {t("settings.addFolder")}
+          </Button>
+        </div>
+      </div>
+      <p className="py-4 text-xs text-muted">{t("settings.otherLaunchers")}</p>
+    </Section>
+  );
+}
+
+function TrackingSection() {
+  const t = useT();
+  const values = useSettings((s) => s.values);
+  const setSetting = useSettings((s) => s.set);
+  const [input, setInput] = useState("");
+  const add = () => {
+    const v = input.trim();
+    setInput("");
+    if (!v || values.processExclusions.some((x) => x.toLowerCase() === v.toLowerCase())) return;
+    setSetting("processExclusions", [...values.processExclusions, v]).catch(toast.error);
+  };
+  return (
+    <Section title={t("settings.tracking")}>
+      <Row label={t("settings.trackingEnabled")} hint={t("settings.trackingHint")}>
+        <Toggle label={t("settings.trackingEnabled")} checked={values.trackingEnabled} onChange={(v) => setSetting("trackingEnabled", v).catch(toast.error)} />
+      </Row>
+      <div className="py-4">
+        <p className="text-sm font-medium">{t("settings.exclusions")}</p>
+        <p className="mt-0.5 text-xs leading-relaxed text-muted">{t("settings.exclusionsHint")}</p>
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          <ChipList
+            mono
+            items={values.processExclusions}
+            onRemove={(p) => setSetting("processExclusions", values.processExclusions.filter((x) => x !== p)).catch(toast.error)}
+          />
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && add()}
+            onBlur={add}
+            maxLength={100}
+            spellCheck={false}
+            placeholder={t("settings.addExclusion")}
+            className="h-7 w-40 rounded-lg border border-dashed border-line bg-transparent px-2.5 font-mono text-xs placeholder:font-sans placeholder:text-muted focus:border-accent focus:outline-none"
+          />
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+function UpdatesSection({ version }: { version: string | null }) {
+  const t = useT();
+  const lang = useLanguage();
+  const values = useSettings((s) => s.values);
+  const setSetting = useSettings((s) => s.set);
+  const { status, available, checking, lastResult, error, installing, progress, check, install } = useUpdate();
+  const configured = status?.configured ?? false;
+  const percent = progress?.total ? Math.round((progress.downloaded / progress.total) * 100) : 0;
+  return (
+    <Section title={t("settings.updates")}>
+      <Row label={t("settings.currentVersion")}>
+        <span className="font-mono text-[13px] text-fg-2">{status?.currentVersion ?? version ?? "…"}</span>
+      </Row>
+      {!configured && <p className="py-4 text-xs leading-relaxed text-warning">{t("settings.notConfigured")}</p>}
+      <Row label={t("settings.autoUpdate")} hint={t("settings.autoUpdateHint")}>
+        <Toggle label={t("settings.autoUpdate")} checked={values.autoUpdateCheck} onChange={(v) => setSetting("autoUpdateCheck", v).catch(toast.error)} />
+      </Row>
+      <div className="flex items-center justify-between gap-6 py-4">
+        <p className="text-sm">
+          {error ? (
+            <span className="text-danger">{errorMessage(error, lang)}</span>
+          ) : installing ? (
+            percent > 0 && percent < 100 ? t("update.downloading", { percent }) : t("update.installing")
+          ) : lastResult === "available" && available ? (
+            <span className="text-accent-2">{t("settings.updateAvailable", { version: available.version })}</span>
+          ) : lastResult === "upToDate" ? (
+            <span className="text-success">{t("settings.upToDate")}</span>
+          ) : null}
+        </p>
+        {available && lastResult === "available" ? (
+          <Button size="sm" variant="primary" icon={<Download className="size-4" />} loading={installing} onClick={() => void install()}>
+            {t("update.install")}
+          </Button>
+        ) : (
+          <Button size="sm" icon={<RefreshCw className="size-4" />} loading={checking} disabled={!configured} onClick={() => void check(false)}>
+            {t("settings.checkNow")}
+          </Button>
+        )}
+      </div>
+    </Section>
+  );
+}

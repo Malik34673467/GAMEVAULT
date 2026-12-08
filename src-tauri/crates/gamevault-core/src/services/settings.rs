@@ -1,0 +1,233 @@
+//! SettingsService: validated key/value settings stored as JSON.
+//!
+//! Only known keys are accepted, and each value is validated before it is
+//! written. `get_all` merges stored values over the defaults.
+
+use serde_json::{json, Map, Value};
+
+use crate::db::Database;
+use crate::error::{CoreError, CoreResult};
+
+pub const PAGES: &[&str] = &[
+    "home",
+    "library",
+    "statistics",
+    "achievements",
+    "gallery",
+    "mods",
+    "backups",
+    "settings",
+    "game",
+];
+
+fn is_hex_color(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn string_list(v: &Value, max_items: usize, max_len: usize) -> bool {
+    v.as_array()
+        .map(|a| {
+            a.len() <= max_items
+                && a.iter().all(|e| {
+                    e.as_str()
+                        .map(|s| !s.trim().is_empty() && s.len() <= max_len)
+                        .unwrap_or(false)
+                })
+        })
+        .unwrap_or(false)
+}
+
+fn one_of(v: &Value, allowed: &[&str]) -> bool {
+    v.as_str().map(|s| allowed.contains(&s)).unwrap_or(false)
+}
+
+/// Returns `Ok(())` if `value` is valid for `key`.
+fn validate(key: &str, value: &Value) -> CoreResult<()> {
+    let ok = match key {
+        "language" => one_of(value, &["de", "en"]),
+        "theme" => one_of(value, &["dark", "light", "system"]),
+        "accentColor" => value.as_str().map(is_hex_color).unwrap_or(false),
+        "reducedMotion"
+        | "sidebarCollapsed"
+        | "demoMode"
+        | "showPlaytimeOnCards"
+        | "showPlatformOnCards"
+        | "setupCompleted"
+        | "trackingEnabled"
+        | "steamEnabled"
+        | "autoUpdateCheck" => value.is_boolean(),
+        "processExclusions" => string_list(value, 50, 100),
+        "steamExtraLibraries" => string_list(value, 20, 500),
+        "libraryView" => one_of(value, &["grid", "list"]),
+        "cardSize" => one_of(value, &["small", "medium", "large"]),
+        "librarySort" => {
+            one_of(
+                &value["field"],
+                &[
+                    "title",
+                    "lastPlayed",
+                    "playtime",
+                    "added",
+                    "platform",
+                    "installed",
+                ],
+            ) && one_of(&value["dir"], &["asc", "desc"])
+        }
+        "lastPage" => {
+            one_of(&value["page"], PAGES)
+                && (value
+                    .get("gameId")
+                    .map(|g| g.is_null() || g.is_i64())
+                    .unwrap_or(true))
+        }
+        "profileName" => value
+            .as_str()
+            .map(|s| !s.trim().is_empty() && s.chars().count() <= 32)
+            .unwrap_or(false),
+        "searchHistory" => value
+            .as_array()
+            .map(|a| {
+                a.len() <= 10
+                    && a.iter()
+                        .all(|e| e.as_str().map(|s| s.len() <= 100).unwrap_or(false))
+            })
+            .unwrap_or(false),
+        "featuredGameId" => value.is_null() || value.is_i64(),
+        _ => return Err(CoreError::validation("key", "unknown_setting")),
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(CoreError::validation("value", "invalid_setting_value"))
+    }
+}
+
+pub fn defaults() -> Map<String, Value> {
+    let v = json!({
+        "theme": "dark",
+        "accentColor": "#8B6CFF",
+        "reducedMotion": false,
+        "sidebarCollapsed": false,
+        "demoMode": false,
+        "libraryView": "grid",
+        "cardSize": "medium",
+        "librarySort": { "field": "title", "dir": "asc" },
+        "showPlaytimeOnCards": true,
+        "showPlatformOnCards": true,
+        "lastPage": { "page": "home" },
+        "profileName": "Player",
+        "searchHistory": [],
+        "featuredGameId": null,
+        "setupCompleted": false,
+        "trackingEnabled": true,
+        "processExclusions": [],
+        "steamEnabled": true,
+        "steamExtraLibraries": [],
+        "autoUpdateCheck": true
+        // "language" intentionally has no default: the UI detects the
+        // Windows language on first start and stores it.
+    });
+    match v {
+        Value::Object(m) => m,
+        _ => unreachable!(),
+    }
+}
+
+pub fn get_all(db: &Database) -> CoreResult<Map<String, Value>> {
+    let mut out = defaults();
+    let conn = db.conn()?;
+    let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    for row in rows {
+        let (key, raw) = row?;
+        match serde_json::from_str::<Value>(&raw) {
+            // Stored values that no longer validate (e.g. after an update) fall back to defaults.
+            Ok(v) if validate(&key, &v).is_ok() => {
+                out.insert(key, v);
+            }
+            _ => log::warn!("ignoring invalid stored setting '{key}'"),
+        }
+    }
+    Ok(out)
+}
+
+pub fn set(db: &Database, key: &str, value: Value) -> CoreResult<()> {
+    validate(key, &value)?;
+    db.conn()?.execute(
+        "INSERT INTO settings(key, value, updated_at) VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        (key, serde_json::to_string(&value)?),
+    )?;
+    Ok(())
+}
+
+pub fn reset(db: &Database, key: &str) -> CoreResult<()> {
+    db.conn()?
+        .execute("DELETE FROM settings WHERE key = ?1", [key])?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn returns_defaults_when_nothing_is_stored() {
+        let db = Database::open_in_memory().unwrap();
+        let all = get_all(&db).unwrap();
+        assert_eq!(all["theme"], "dark");
+        assert_eq!(all["accentColor"], "#8B6CFF");
+        assert!(all.get("language").is_none());
+    }
+
+    #[test]
+    fn persists_valid_values() {
+        let db = Database::open_in_memory().unwrap();
+        set(&db, "language", json!("en")).unwrap();
+        set(&db, "sidebarCollapsed", json!(true)).unwrap();
+        set(&db, "lastPage", json!({"page": "game", "gameId": 4})).unwrap();
+        set(&db, "language", json!("de")).unwrap();
+        let all = get_all(&db).unwrap();
+        assert_eq!(all["language"], "de");
+        assert_eq!(all["sidebarCollapsed"], true);
+        assert_eq!(all["lastPage"]["gameId"], 4);
+    }
+
+    #[test]
+    fn rejects_unknown_keys_and_invalid_values() {
+        let db = Database::open_in_memory().unwrap();
+        assert!(set(&db, "hackerMode", json!(true)).is_err());
+        assert!(set(&db, "language", json!("fr")).is_err());
+        assert!(set(&db, "accentColor", json!("purple")).is_err());
+        assert!(set(&db, "accentColor", json!("#12345G")).is_err());
+        assert!(set(&db, "lastPage", json!({"page": "nowhere"})).is_err());
+        assert!(set(&db, "profileName", json!("   ")).is_err());
+        assert!(set(&db, "profileName", json!("x".repeat(33))).is_err());
+        assert!(set(&db, "searchHistory", json!(vec!["a"; 11])).is_err());
+        assert!(set(&db, "processExclusions", json!(["obs64.exe"])).is_ok());
+        assert!(set(&db, "processExclusions", json!([""])).is_err());
+        assert!(set(&db, "steamExtraLibraries", json!(["E:\\SteamLibrary"])).is_ok());
+        assert!(set(&db, "trackingEnabled", json!("yes")).is_err());
+    }
+
+    #[test]
+    fn invalid_stored_values_fall_back_to_default() {
+        let db = Database::open_in_memory().unwrap();
+        db.conn()
+            .unwrap()
+            .execute(
+                "INSERT INTO settings(key, value) VALUES ('theme', '\"neon\"')",
+                [],
+            )
+            .unwrap();
+        assert_eq!(get_all(&db).unwrap()["theme"], "dark");
+    }
+
+    #[test]
+    fn reset_restores_default() {
+        let db = Database::open_in_memory().unwrap();
+        set(&db, "theme", json!("light")).unwrap();
+        reset(&db, "theme").unwrap();
+        assert_eq!(get_all(&db).unwrap()["theme"], "dark");
+    }
+}

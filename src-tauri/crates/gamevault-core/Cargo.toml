@@ -1,0 +1,19 @@
+[package]
+name = "gamevault-core"
+version = "0.3.0"
+edition = "2021"
+description = "GAMEVAULT core services (database, library, settings) – independent of the UI layer"
+
+[dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+log = "0.4"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+
+[dev-dependencies]
+tempfile = "3"

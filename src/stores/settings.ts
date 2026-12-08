@@ -1,0 +1,55 @@
+import { create } from "zustand";
+import { api } from "../lib/api";
+import type { SettingKey, Settings } from "../types/api";
+
+export const DEFAULT_SETTINGS: Settings = {
+  theme: "dark",
+  accentColor: "#8B6CFF",
+  reducedMotion: false,
+  sidebarCollapsed: false,
+  demoMode: false,
+  libraryView: "grid",
+  cardSize: "medium",
+  librarySort: { field: "title", dir: "asc" },
+  showPlaytimeOnCards: true,
+  showPlatformOnCards: true,
+  lastPage: { page: "home" },
+  profileName: "Player",
+  searchHistory: [],
+  featuredGameId: null,
+  setupCompleted: false,
+  trackingEnabled: true,
+  processExclusions: [],
+  steamEnabled: true,
+  steamExtraLibraries: [],
+  autoUpdateCheck: true,
+};
+
+interface SettingsState {
+  values: Settings;
+  loaded: boolean;
+  load: () => Promise<void>;
+  /** Optimistic update; reverts and rethrows if the backend rejects the value. */
+  set: <K extends SettingKey>(key: K, value: Settings[K]) => Promise<void>;
+}
+
+export const useSettings = create<SettingsState>((set, get) => ({
+  values: DEFAULT_SETTINGS,
+  loaded: false,
+  load: async () => {
+    const stored = await api.settingsGetAll();
+    set({ values: { ...DEFAULT_SETTINGS, ...stored }, loaded: true });
+  },
+  set: async (key, value) => {
+    const previous = get().values[key];
+    set((s) => ({ values: { ...s.values, [key]: value } }));
+    try {
+      await api.settingsSet(key, value);
+    } catch (e) {
+      set((s) => ({ values: { ...s.values, [key]: previous } }));
+      throw e;
+    }
+  },
+}));
+
+export const useSetting = <K extends SettingKey>(key: K): Settings[K] => useSettings((s) => s.values[key]);

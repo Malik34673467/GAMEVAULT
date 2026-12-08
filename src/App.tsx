@@ -1,0 +1,240 @@
+import { useEffect, useRef, useState } from "react";
+import { AlertOctagon, Download, FlaskConical, FolderOpen } from "lucide-react";
+import { detectLanguage, useT } from "./i18n";
+import { api, hasBackend } from "./lib/api";
+import { data } from "./lib/data";
+import { useLibrary } from "./stores/library";
+import { useNav } from "./stores/nav";
+import { useNotifications } from "./stores/notifications";
+import { useSettings } from "./stores/settings";
+import { toast } from "./stores/toast";
+import { useTracking } from "./stores/tracking";
+import { useUpdate } from "./stores/update";
+import { SetupWizard } from "./components/setup/SetupWizard";
+import type { AppInfo, PageState } from "./types/api";
+import { DialogHost } from "./components/games/DialogHost";
+import { Sidebar } from "./components/layout/Sidebar";
+import { TopBar } from "./components/layout/TopBar";
+import { Button } from "./components/ui/Button";
+import { Toasts } from "./components/ui/Feedback";
+import { MenuHost } from "./components/ui/Menu";
+import { ComingSoonPage } from "./pages/ComingSoonPage";
+import { GameDetailsPage } from "./pages/GameDetailsPage";
+import { HomePage } from "./pages/HomePage";
+import { LibraryPage } from "./pages/LibraryPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import logo from "./assets/logo-mark.svg";
+
+type Boot = { state: "loading" } | { state: "ready" } | { state: "failed"; info: AppInfo | null; technical: string };
+
+export default function App() {
+  const [boot, setBoot] = useState<Boot>({ state: "loading" });
+
+  useEffect(() => {
+    (async () => {
+      const info = await api.appInfo();
+      if (info.startupError) {
+        setBoot({ state: "failed", info, technical: info.startupError.technical });
+        return;
+      }
+      const settings = useSettings.getState();
+      await settings.load();
+      if (!useSettings.getState().values.language) {
+        await settings.set("language", detectLanguage()).catch(() => undefined);
+      }
+      await restorePage(useSettings.getState().values.lastPage);
+      setBoot({ state: "ready" });
+      // Non-blocking: secondary data loads after the first paint.
+      void useNotifications.getState().reload();
+      void useLibrary.getState().reloadMeta();
+      void useTracking.getState().init();
+      void useUpdate
+        .getState()
+        .loadStatus()
+        .then(() => {
+          const u = useUpdate.getState();
+          if (u.status?.configured && useSettings.getState().values.autoUpdateCheck) void u.check(true);
+        });
+    })().catch((e: unknown) => setBoot({ state: "failed", info: null, technical: e instanceof Error ? e.message : String(e) }));
+  }, []);
+
+  useAppearance();
+
+  if (boot.state === "loading") return <Splash />;
+  if (boot.state === "failed") return <StartupError info={boot.info} technical={boot.technical} />;
+  return <Shell />;
+}
+
+/** Restores the last page; a remembered game that no longer exists falls back to the library. */
+async function restorePage(last: PageState) {
+  if (last.page === "game") {
+    if (last.gameId == null) return useNav.getState().restore({ page: "library" });
+    try {
+      await data.getGame(last.gameId);
+      useNav.getState().restore(last);
+    } catch {
+      useNav.getState().restore({ page: "library" });
+    }
+    return;
+  }
+  useNav.getState().restore(last);
+}
+
+/** Applies theme, accent color, motion and language to <html>. */
+function useAppearance() {
+  const theme = useSettings((s) => s.values.theme);
+  const accent = useSettings((s) => s.values.accentColor);
+  const reduced = useSettings((s) => s.values.reducedMotion);
+  const lang = useSettings((s) => s.values.language);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    const apply = () => {
+      root.dataset.theme = theme === "system" ? (media.matches ? "light" : "dark") : theme;
+    };
+    apply();
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty("--gv-accent", accent);
+  }, [accent]);
+
+  useEffect(() => {
+    document.documentElement.dataset.reducedMotion = String(reduced);
+  }, [reduced]);
+
+  useEffect(() => {
+    if (lang) document.documentElement.lang = lang;
+  }, [lang]);
+}
+
+function Shell() {
+  const t = useT();
+  const current = useNav((s) => s.current);
+  const demo = useSettings((s) => s.values.demoMode);
+  const setupCompleted = useSettings((s) => s.values.setupCompleted);
+  const setSetting = useSettings((s) => s.set);
+  const update = useUpdate();
+  const scroller = useRef<HTMLDivElement>(null);
+  const pageKey = `${current.page}:${current.gameId ?? ""}`;
+
+  // Data changes when demo mode is switched.
+  useEffect(() => {
+    useLibrary.getState().bump();
+    void useNotifications.getState().reload();
+  }, [demo]);
+
+  useEffect(() => {
+    scroller.current?.scrollTo({ top: 0 });
+  }, [pageKey]);
+
+  // Block the browser's own context menu outside of text fields (desktop feel).
+  useEffect(() => {
+    const onCtx = (e: MouseEvent) => {
+      const el = e.target as HTMLElement;
+      if (!el.closest("input, textarea, [data-selectable]")) e.preventDefault();
+    };
+    window.addEventListener("contextmenu", onCtx);
+    return () => window.removeEventListener("contextmenu", onCtx);
+  }, []);
+
+  let page;
+  switch (current.page) {
+    case "home": page = <HomePage />; break;
+    case "library": page = <LibraryPage />; break;
+    case "settings": page = <SettingsPage />; break;
+    case "game": page = current.gameId != null ? <GameDetailsPage gameId={current.gameId} /> : <LibraryPage />; break;
+    default: page = <ComingSoonPage page={current.page} />;
+  }
+
+  return (
+    <div className="flex h-full bg-bg text-fg">
+      <Sidebar />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TopBar />
+        {demo && (
+          <div className="flex items-center gap-3 border-b border-warning/25 bg-warning/10 px-6 py-2 text-[13px] text-warning">
+            <FlaskConical className="size-4 shrink-0" />
+            <span className="flex-1">{t("demo.banner")}</span>
+            <button type="button" onClick={() => setSetting("demoMode", false).catch(toast.error)} className="font-medium underline-offset-2 hover:underline">
+              {t("demo.leave")}
+            </button>
+          </div>
+        )}
+        {update.available && !update.dismissed && (
+          <div className="flex items-center gap-3 border-b border-accent/25 bg-accent/10 px-6 py-2 text-[13px]">
+            <Download className="size-4 shrink-0 text-accent" />
+            <span className="flex-1">
+              {update.installing
+                ? update.progress?.total
+                  ? t("update.downloading", { percent: Math.round((update.progress.downloaded / update.progress.total) * 100) })
+                  : t("update.installing")
+                : t("update.banner", { version: update.available.version })}
+            </span>
+            {!update.installing && (
+              <>
+                <button type="button" onClick={update.dismiss} className="text-fg-2 hover:text-fg">
+                  {t("update.later")}
+                </button>
+                <button type="button" onClick={() => void update.install()} className="font-medium text-accent-2 hover:underline">
+                  {t("update.install")}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {!hasBackend && (
+          <div className="border-b border-info/25 bg-info/10 px-6 py-1.5 text-xs text-info">
+            {t("app.browserPreview")} – {t("app.browserPreviewHint")}
+          </div>
+        )}
+        <main ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
+          <div key={pageKey} className={current.page === "library" ? "gv-page h-full px-8 py-7" : "gv-page px-8 py-7"}>
+            {page}
+          </div>
+        </main>
+      </div>
+      <MenuHost />
+      <DialogHost />
+      {!setupCompleted && !demo && <SetupWizard />}
+      <Toasts />
+    </div>
+  );
+}
+
+function Splash() {
+  return (
+    <div className="flex h-full items-center justify-center bg-bg">
+      <img src={logo} alt="GAMEVAULT" className="size-14 animate-pulse rounded-2xl" />
+    </div>
+  );
+}
+
+function StartupError({ info, technical }: { info: AppInfo | null; technical: string }) {
+  const t = useT();
+  return (
+    <div data-tauri-drag-region className="flex h-full items-center justify-center bg-bg p-10 text-fg">
+      <div className="max-w-lg rounded-2xl border border-line bg-card p-8">
+        <AlertOctagon className="size-8 text-danger" />
+        <h1 className="mt-4 text-xl font-bold">{t("errors.startupTitle")}</h1>
+        <p className="mt-2 text-sm leading-relaxed text-fg-2">
+          {info?.startupError ? t(`errors.${info.startupError.code}` as never) : t("errors.generic")} {t("errors.startupText")}
+        </p>
+        <details className="mt-5 rounded-lg border border-line bg-bg-2 p-3 text-xs">
+          <summary className="cursor-pointer text-muted">{t("errors.technical")}</summary>
+          <pre className="mt-2 font-mono break-words whitespace-pre-wrap text-fg-2" data-selectable>
+            {technical}
+          </pre>
+        </details>
+        {hasBackend && (
+          <Button className="mt-5" icon={<FolderOpen className="size-4" />} onClick={() => api.openAppFolder("logs").catch(() => undefined)}>
+            {t("settings.logDir")}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
