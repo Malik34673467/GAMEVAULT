@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
-import { Clock, Hourglass, ListOrdered, Pencil, Plus, Timer, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Clock, Cloud, Hourglass, ListOrdered, Pencil, Plus, Timer, Trash2, X } from "lucide-react";
+import { PlaytimeBars } from "../insights/Charts";
+import { keysBetween, labelFor, toDay } from "../../lib/dates";
 import { useLanguage, useT } from "../../i18n";
 import { actions } from "../../lib/actions";
 import { api } from "../../lib/api";
@@ -36,12 +38,42 @@ export function StatsTab({ game, onChange }: { game: GameDetails; onChange: (g: 
     if (isDemo()) return setSessions([]);
     api.sessions(game.id).then(setSessions).catch(toast.error);
   }, [game.id, version]);
+  const [all, setAll] = useState<Session[]>([]);
+  useEffect(() => {
+    if (isDemo()) return setAll([]);
+    api
+      .statsSessions({ from: null, to: null }, game.id, 500, 0)
+      .then((p) => setAll(p.rows.map((r) => ({ id: r.id, gameId: r.gameId, startedAt: r.startedAt, endedAt: r.endedAt, durationSeconds: r.durationSeconds, status: r.status }))))
+      .catch(() => setAll([]));
+  }, [game.id, version]);
 
-  const done = sessions.filter((s) => s.durationSeconds != null);
+  const done = useMemo(() => (all.length >= sessions.length ? all : sessions).filter((s) => s.durationSeconds != null), [all, sessions]);
   const durations = done.map((s) => s.durationSeconds!);
   const total = durations.reduce((a, b) => a + b, 0);
+  // Monthly history of recorded playtime (last 12 months).
+  const history = useMemo(() => {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth() - 11, 1);
+    const byMonth = new Map<string, { seconds: number; sessions: number }>();
+    for (const s of done) {
+      const d = new Date(s.startedAt);
+      const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      const cur = byMonth.get(k) ?? { seconds: 0, sessions: 0 };
+      byMonth.set(k, { seconds: cur.seconds + (s.durationSeconds ?? 0), sessions: cur.sessions + 1 });
+    }
+    return keysBetween(toDay(start), toDay(now), "month").map((k) => ({
+      key: k,
+      label: labelFor(k, "month", lang),
+      seconds: byMonth.get(k)?.seconds ?? 0,
+      sessions: byMonth.get(k)?.sessions ?? 0,
+    }));
+  }, [done, lang]);
+
   const tiles = [
     { icon: <Clock />, label: t("stats.total"), value: game.playtimeSeconds > 0 ? formatPlaytime(game.playtimeSeconds, lang) : "—" },
+    ...(game.externalPlaytimeSeconds != null
+      ? [{ icon: <Cloud />, label: t("stats.steamPlaytime"), value: formatPlaytime(game.externalPlaytimeSeconds, lang) }]
+      : []),
     { icon: <ListOrdered />, label: t("stats.sessions"), value: String(done.length) },
     { icon: <Timer />, label: t("stats.average"), value: done.length ? formatPlaytime(Math.round(total / done.length), lang) : "—" },
     { icon: <Hourglass />, label: t("stats.longest"), value: done.length ? formatPlaytime(Math.max(...durations), lang) : "—" },
@@ -64,7 +96,7 @@ export function StatsTab({ game, onChange }: { game: GameDetails; onChange: (g: 
   return (
     <div className="grid grid-cols-1 gap-8 pb-10 xl:grid-cols-[1fr_380px]">
       <div className="min-w-0 space-y-8">
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 2xl:grid-cols-5">
           {tiles.map((tile) => (
             <div key={tile.label} className="rounded-xl border border-line bg-card px-4 py-3.5">
               <div className="flex items-center gap-2 text-xs text-muted [&>svg]:size-3.5">
@@ -75,6 +107,14 @@ export function StatsTab({ game, onChange }: { game: GameDetails; onChange: (g: 
             </div>
           ))}
         </div>
+
+        {done.length > 0 && (
+          <section className="rounded-xl border border-line bg-card p-5">
+            <h2 className="mb-3 text-[15px] font-semibold">{t("stats.historyChart")}</h2>
+            <PlaytimeBars data={history} height={200} />
+          </section>
+        )}
+        {game.externalPlaytimeSeconds != null && <p className="text-xs text-muted">{t("stats.steamHint")}</p>}
 
         <section>
           <h2 className="mb-3 text-[15px] font-semibold">{t("stats.history")}</h2>

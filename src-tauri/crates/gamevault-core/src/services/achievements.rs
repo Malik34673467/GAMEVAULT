@@ -1,0 +1,434 @@
+//! AchievementService: official platform achievements (read-only copies).
+//!
+//! Currently Steam is the only platform that offers achievements through a
+//! permitted API (with the user's own key). Other platforms are reported as
+//! "not available" – GAMEVAULT never pretends to know them.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use rusqlite::{params, Connection};
+use serde::Serialize;
+
+use crate::db::Database;
+use crate::error::CoreResult;
+use crate::http::Http;
+use crate::integrations::steam_web::{self, WebAchievement, WebError};
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Achievement {
+    pub id: i64,
+    pub game_id: i64,
+    pub api_name: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub icon_url: Option<String>,
+    pub icon_locked_url: Option<String>,
+    pub hidden: bool,
+    pub unlocked: bool,
+    pub unlocked_at: Option<String>,
+    pub rarity_percent: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentAchievement {
+    #[serde(flatten)]
+    pub achievement: Achievement,
+    pub game_title: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameProgress {
+    pub game_id: i64,
+    pub title: String,
+    pub platform_id: String,
+    pub unlocked: i64,
+    pub total: i64,
+    pub last_unlocked_at: Option<String>,
+    pub cover_path: Option<String>,
+    pub banner_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Overview {
+    pub unlocked: i64,
+    pub total: i64,
+    pub games_with_achievements: i64,
+    pub perfect_games: i64,
+    pub recent: Vec<RecentAchievement>,
+    pub games: Vec<GameProgress>,
+    pub last_sync_at: Option<String>,
+}
+
+const COLUMNS: &str =
+    "a.id, a.game_id, a.api_name, a.title, a.description, a.icon_url, a.icon_locked_url,
+    a.hidden, a.unlocked, a.unlocked_at, a.rarity_percent";
+
+fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Achievement> {
+    Ok(Achievement {
+        id: r.get(0)?,
+        game_id: r.get(1)?,
+        api_name: r.get(2)?,
+        title: r.get(3)?,
+        description: r.get(4)?,
+        icon_url: r.get(5)?,
+        icon_locked_url: r.get(6)?,
+        hidden: r.get::<_, i64>(7)? == 1,
+        unlocked: r.get::<_, i64>(8)? == 1,
+        unlocked_at: r.get(9)?,
+        rarity_percent: r.get(10)?,
+    })
+}
+
+/// Replaces the stored achievements of a game with a fresh list from the platform.
+pub fn store(conn: &mut Connection, game_id: i64, list: &[WebAchievement]) -> CoreResult<usize> {
+    let tx = conn.transaction()?;
+    let before: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM achievements WHERE game_id = ?1 AND unlocked = 1",
+        [game_id],
+        |r| r.get(0),
+    )?;
+    tx.execute(
+        "CREATE TEMP TABLE IF NOT EXISTS keep_ach(name TEXT PRIMARY KEY)",
+        [],
+    )?;
+    tx.execute("DELETE FROM keep_ach", [])?;
+    for a in list {
+        tx.execute(
+            "INSERT OR IGNORE INTO keep_ach(name) VALUES (?1)",
+            [&a.api_name],
+        )?;
+        tx.execute(
+            "INSERT INTO achievements(game_id, api_name, title, description, icon_url, icon_locked_url,
+                                      hidden, unlocked, unlocked_at, rarity_percent)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                     CASE WHEN ?9 IS NULL THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ', ?9, 'unixepoch') END, ?10)
+             ON CONFLICT(game_id, api_name) DO UPDATE SET title = excluded.title,
+               description = excluded.description, icon_url = excluded.icon_url,
+               icon_locked_url = excluded.icon_locked_url, hidden = excluded.hidden,
+               unlocked = excluded.unlocked, unlocked_at = excluded.unlocked_at,
+               rarity_percent = COALESCE(excluded.rarity_percent, rarity_percent),
+               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+            params![
+                game_id,
+                a.api_name,
+                a.title,
+                a.description,
+                a.icon_url,
+                a.icon_locked_url,
+                a.hidden as i64,
+                a.unlocked as i64,
+                a.unlocked_at,
+                a.rarity_percent
+            ],
+        )?;
+    }
+    tx.execute(
+        "DELETE FROM achievements WHERE game_id = ?1 AND api_name NOT IN (SELECT name FROM keep_ach)",
+        [game_id],
+    )?;
+    let after: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM achievements WHERE game_id = ?1 AND unlocked = 1",
+        [game_id],
+        |r| r.get(0),
+    )?;
+    record(&tx, game_id, true)?;
+    tx.commit()?;
+    Ok((after - before).max(0) as usize)
+}
+
+fn record(conn: &Connection, game_id: i64, ok: bool) -> CoreResult<()> {
+    conn.execute(
+        "INSERT INTO provider_fetches(game_id, what, ok) VALUES (?1, 'achievements', ?2)
+         ON CONFLICT(game_id, what) DO UPDATE SET ok = excluded.ok,
+           attempted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+        params![game_id, ok as i64],
+    )?;
+    Ok(())
+}
+
+pub fn for_game(db: &Database, game_id: i64) -> CoreResult<Vec<Achievement>> {
+    let conn = db.conn()?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM achievements a WHERE a.game_id = ?1
+         ORDER BY a.unlocked DESC, a.unlocked_at DESC, a.rarity_percent DESC, a.title"
+    ))?;
+    let rows = stmt.query_map([game_id], from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn overview(db: &Database) -> CoreResult<Overview> {
+    let conn = db.conn()?;
+    let (unlocked, total): (i64, i64) = conn.query_row(
+        "SELECT COALESCE(SUM(unlocked), 0), COUNT(*) FROM achievements",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let recent = {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS}, g.title FROM achievements a JOIN games g ON g.id = a.game_id
+             WHERE a.unlocked = 1 AND a.unlocked_at IS NOT NULL ORDER BY a.unlocked_at DESC LIMIT 12"
+        ))?;
+        let rows = stmt.query_map([], |r| {
+            Ok(RecentAchievement {
+                achievement: from_row(r)?,
+                game_title: r.get(11)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    let games = {
+        let mut stmt = conn.prepare(
+            "SELECT g.id, g.title, g.platform_id, SUM(a.unlocked), COUNT(*), MAX(a.unlocked_at),
+               (SELECT x.file_path FROM artwork x WHERE x.game_id = g.id AND x.kind = 'cover' ORDER BY x.source = 'custom' DESC LIMIT 1),
+               (SELECT x.file_path FROM artwork x WHERE x.game_id = g.id AND x.kind = 'banner' ORDER BY x.source = 'custom' DESC LIMIT 1)
+             FROM achievements a JOIN games g ON g.id = a.game_id
+             GROUP BY g.id
+             ORDER BY CAST(SUM(a.unlocked) AS REAL) / COUNT(*) DESC, SUM(a.unlocked) DESC, g.sort_title",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(GameProgress {
+                game_id: r.get(0)?,
+                title: r.get(1)?,
+                platform_id: r.get(2)?,
+                unlocked: r.get(3)?,
+                total: r.get(4)?,
+                last_unlocked_at: r.get(5)?,
+                cover_path: r.get(6)?,
+                banner_path: r.get(7)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    let last_sync_at: Option<String> = conn.query_row(
+        "SELECT MAX(attempted_at) FROM provider_fetches WHERE what = 'achievements'",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(Overview {
+        unlocked,
+        total,
+        games_with_achievements: games.len() as i64,
+        perfect_games: games
+            .iter()
+            .filter(|g| g.total > 0 && g.unlocked == g.total)
+            .count() as i64,
+        recent,
+        games,
+        last_sync_at,
+    })
+}
+
+/// Steam games that were played and were not synced in the last day.
+pub fn sync_pending(db: &Database, game_id: Option<i64>) -> CoreResult<Vec<(i64, String)>> {
+    let conn = db.conn()?;
+    let mut stmt = conn.prepare(
+        "SELECT g.id, g.platform_game_id FROM games g
+         LEFT JOIN provider_fetches f ON f.game_id = g.id AND f.what = 'achievements'
+         WHERE g.platform_id = 'steam' AND g.platform_game_id IS NOT NULL
+           AND (?1 IS NOT NULL AND g.id = ?1
+                OR ?1 IS NULL
+                   AND (f.attempted_at IS NULL OR f.attempted_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day'))
+                   AND (EXISTS (SELECT 1 FROM game_sessions s WHERE s.game_id = g.id)
+                        OR EXISTS (SELECT 1 FROM external_playtime e WHERE e.game_id = g.id AND e.minutes > 0)))
+         ORDER BY (SELECT MAX(x) FROM (
+                     SELECT MAX(s.started_at) AS x FROM game_sessions s WHERE s.game_id = g.id
+                     UNION ALL SELECT MAX(e.last_played_at) FROM external_playtime e WHERE e.game_id = g.id)) DESC",
+    )?;
+    let rows = stmt.query_map([game_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncReport {
+    pub games: usize,
+    pub newly_unlocked: usize,
+    pub failed: usize,
+    /// Stop reason, if the run ended early (`private_profile`, `bad_key`, `rate_limited`, `network`).
+    pub stopped: Option<String>,
+}
+
+pub struct SyncOptions<'a> {
+    pub key: &'a str,
+    pub steam_id: &'a str,
+    pub lang: &'a str,
+    pub max_games: usize,
+    pub delay: Duration,
+    pub game_id: Option<i64>,
+}
+
+pub fn run_sync(
+    db: &Database,
+    http: &dyn Http,
+    opts: &SyncOptions<'_>,
+    cancel: &AtomicBool,
+    on_progress: &dyn Fn(usize, usize),
+) -> CoreResult<SyncReport> {
+    let mut report = SyncReport::default();
+    let mut todo = sync_pending(db, opts.game_id)?;
+    todo.truncate(opts.max_games);
+    let total = todo.len();
+    for (i, (game_id, app_id)) in todo.into_iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        on_progress(i, total);
+        match steam_web::achievements(http, opts.key, opts.steam_id, &app_id, opts.lang) {
+            Ok(Some(list)) => {
+                report.newly_unlocked += store(&mut *db.conn()?, game_id, &list)?;
+                report.games += 1;
+            }
+            Ok(None) => {
+                // The game has no achievements – remember that, don't ask again today.
+                store(&mut *db.conn()?, game_id, &[])?;
+            }
+            Err(
+                e @ (WebError::Private
+                | WebError::BadKey
+                | WebError::RateLimited
+                | WebError::Network),
+            ) => {
+                report.stopped = Some(e.reason().to_string());
+                break;
+            }
+            Err(_) => {
+                report.failed += 1;
+                record(&*db.conn()?, game_id, false)?;
+            }
+        }
+        std::thread::sleep(opts.delay);
+    }
+    on_progress(total, total);
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::mock::MockHttp;
+    use serde_json::json;
+
+    fn ach(name: &str, unlocked: bool, at: Option<i64>) -> WebAchievement {
+        WebAchievement {
+            api_name: name.into(),
+            title: name.into(),
+            description: None,
+            icon_url: None,
+            icon_locked_url: None,
+            hidden: false,
+            unlocked,
+            unlocked_at: at,
+            rarity_percent: Some(10.0),
+        }
+    }
+
+    fn seed(db: &Database) {
+        db.conn()
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO games(id, title, sort_title, platform_id, platform_game_id) VALUES
+                   (1, 'Portal 2', 'portal 2', 'steam', '620'), (2, 'Never played', 'never played', 'steam', '70'),
+                   (3, 'Epic game', 'epic game', 'epic', 'X');
+                 INSERT INTO external_playtime(game_id, source, minutes) VALUES (1, 'steam', 300);",
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn stores_and_summarizes() {
+        let db = Database::open_in_memory().unwrap();
+        seed(&db);
+        let n = store(
+            &mut db.conn().unwrap(),
+            1,
+            &[ach("A", true, Some(1_700_000_000)), ach("B", false, None)],
+        )
+        .unwrap();
+        assert_eq!(n, 1);
+        let o = overview(&db).unwrap();
+        assert_eq!(
+            (
+                o.unlocked,
+                o.total,
+                o.games_with_achievements,
+                o.perfect_games
+            ),
+            (1, 2, 1, 0)
+        );
+        assert_eq!(o.recent[0].game_title, "Portal 2");
+        assert!(o.recent[0]
+            .achievement
+            .unlocked_at
+            .as_deref()
+            .unwrap()
+            .starts_with("2023-11-14"));
+
+        // a later sync unlocks B and drops an achievement the game no longer has
+        let n = store(
+            &mut db.conn().unwrap(),
+            1,
+            &[ach("B", true, Some(1_700_000_100))],
+        )
+        .unwrap();
+        assert_eq!(
+            n, 0,
+            "A disappeared, B unlocked: net unlocked count unchanged"
+        );
+        let list = for_game(&db, 1).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(overview(&db).unwrap().perfect_games, 1);
+    }
+
+    #[test]
+    fn sync_only_played_steam_games_and_stop_on_private_profile() {
+        let db = Database::open_in_memory().unwrap();
+        seed(&db);
+        assert_eq!(sync_pending(&db, None).unwrap(), vec![(1, "620".into())]);
+        assert_eq!(
+            sync_pending(&db, Some(2)).unwrap(),
+            vec![(2, "70".into())],
+            "explicit request"
+        );
+
+        let http = MockHttp::default();
+        http.route(
+            "https://api.steampowered.com/ISteamUserStats/GetSchemaForGame",
+            200,
+            json!({"game": {"availableGameStats": {"achievements": [{"name": "A", "displayName": "A"}]}}}).to_string(),
+        );
+        http.route(
+            "https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements",
+            403,
+            "",
+        );
+        let opts = SyncOptions {
+            key: "0123456789abcdef0123456789abcdef",
+            steam_id: "76561198000000001",
+            lang: "de",
+            max_games: 10,
+            delay: Duration::ZERO,
+            game_id: None,
+        };
+        let r = run_sync(&db, &http, &opts, &AtomicBool::new(false), &|_, _| {}).unwrap();
+        assert_eq!(r.stopped.as_deref(), Some("private_profile"));
+        assert_eq!(
+            sync_pending(&db, None).unwrap().len(),
+            1,
+            "still pending after a stop"
+        );
+
+        http.route(
+            "https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements",
+            200,
+            json!({"playerstats": {"achievements": [{"apiname": "A", "achieved": 1, "unlocktime": 1700000000}]}}).to_string(),
+        );
+        let r = run_sync(&db, &http, &opts, &AtomicBool::new(false), &|_, _| {}).unwrap();
+        assert_eq!((r.games, r.newly_unlocked, r.stopped), (1, 1, None));
+        assert!(sync_pending(&db, None).unwrap().is_empty(), "synced today");
+    }
+}

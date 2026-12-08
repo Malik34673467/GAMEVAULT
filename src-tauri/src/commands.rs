@@ -3,18 +3,15 @@
 
 use serde::Serialize;
 use serde_json::{Map, Value};
-use tauri::{AppHandle, Emitter, Runtime, State};
+use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
-use gamevault_core::integrations::steam as steam_adapter;
 use gamevault_core::models::*;
-use gamevault_core::services::{
-    artwork, collections, launch, library, notifications, settings, steam as steam_import,
-};
+use gamevault_core::services::{artwork, collections, launch, library, notifications, settings};
 use gamevault_core::tracking;
 use gamevault_core::ErrorPayload;
 
-use crate::state::{payload, ApiResult, AppState};
+use crate::state::{ApiResult, AppState};
 
 // ----- App ------------------------------------------------------------------
 
@@ -326,7 +323,7 @@ pub async fn notifications_clear(state: State<'_, AppState>, id: Option<i64>) ->
 
 // ----- Helpers --------------------------------------------------------------
 
-fn validation(field: &str, reason: &str) -> ErrorPayload {
+pub fn validation(field: &str, reason: &str) -> ErrorPayload {
     ErrorPayload {
         code: "validation".into(),
         reason: Some(reason.into()),
@@ -337,7 +334,7 @@ fn validation(field: &str, reason: &str) -> ErrorPayload {
     }
 }
 
-fn open_path(app: &AppHandle, path: &str) -> ApiResult<()> {
+pub fn open_path(app: &AppHandle, path: &str) -> ApiResult<()> {
     app.opener().open_path(path, None::<&str>).map_err(|e| {
         log::error!("could not open folder: {e}");
         ErrorPayload {
@@ -349,98 +346,6 @@ fn open_path(app: &AppHandle, path: &str) -> ApiResult<()> {
             technical: e.to_string(),
         }
     })
-}
-
-// ----- Steam / integrations -------------------------------------------------
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct IntegrationsInfo {
-    adapters: Vec<gamevault_core::integrations::AdapterInfo>,
-    steam: steam_import::IntegrationState,
-    steam_root: Option<String>,
-}
-
-#[tauri::command]
-pub async fn integrations_info(state: State<'_, AppState>) -> ApiResult<IntegrationsInfo> {
-    let steam = state
-        .with_db(|db| steam_import::integration_state(db, "steam"))
-        .await?;
-    let steam_root = tauri::async_runtime::spawn_blocking(|| {
-        steam_adapter::find_steam_root(&steam_adapter::steam_root_candidates())
-            .map(|p| p.to_string_lossy().into_owned())
-    })
-    .await
-    .unwrap_or(None);
-    Ok(IntegrationsInfo {
-        adapters: gamevault_core::integrations::adapters(),
-        steam,
-        steam_root,
-    })
-}
-
-/// Scans Steam (read-only). Progress is sent as `gv://steam-scan` events.
-#[tauri::command]
-pub async fn steam_scan<R: Runtime>(
-    app: AppHandle<R>,
-    state: State<'_, AppState>,
-) -> ApiResult<steam_import::ScanReport> {
-    let extra: Vec<String> = state
-        .with_db(settings::get_all)
-        .await?
-        .get("steamExtraLibraries")
-        .cloned()
-        .and_then(|v| serde_json::from_value(v).ok())
-        .unwrap_or_default();
-    let cancel = state.scan_cancel.clone();
-    cancel.store(false, std::sync::atomic::Ordering::Relaxed);
-    let emitter = app.clone();
-    let scan = tauri::async_runtime::spawn_blocking(move || {
-        steam_adapter::scan(
-            &steam_adapter::steam_root_candidates(),
-            &extra,
-            &cancel,
-            &|p| {
-                let _ = emitter.emit("gv://steam-scan", p);
-            },
-        )
-    })
-    .await
-    .map_err(|e| payload("internal", None, e.to_string()))?;
-    *state.last_scan.lock().unwrap_or_else(|p| p.into_inner()) = Some(scan.clone());
-    state
-        .with_db(move |db| steam_import::discover(db, scan))
-        .await
-}
-
-#[tauri::command]
-pub async fn steam_scan_cancel(state: State<'_, AppState>) -> ApiResult<()> {
-    state
-        .scan_cancel
-        .store(true, std::sync::atomic::Ordering::Relaxed);
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn steam_import(
-    state: State<'_, AppState>,
-    items: Vec<steam_import::ImportItem>,
-) -> ApiResult<steam_import::ImportReport> {
-    let scan = state
-        .last_scan
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .clone()
-        .ok_or_else(|| payload("validation", Some("scan_required"), "no steam scan yet"))?;
-    let art = state.paths.artwork_dir.clone();
-    state
-        .with_db(move |db| {
-            let report = steam_import::import(db, &art, &scan, &items)?;
-            // Keep the install state of everything else in sync, too.
-            steam_import::refresh_installed(db, &art, &scan)?;
-            Ok(report)
-        })
-        .await
 }
 
 // ----- Playtime -------------------------------------------------------------

@@ -3,9 +3,6 @@ import { useT, type TKey } from "../i18n";
 import type { PageName } from "../types/api";
 
 const PLAN: Partial<Record<PageName, { phase: number; text: TKey }>> = {
-  statistics: { phase: 5, text: "comingSoon.statistics" },
-  achievements: { phase: 6, text: "comingSoon.achievements" },
-  gallery: { phase: 6, text: "comingSoon.gallery" },
   mods: { phase: 7, text: "comingSoon.mods" },
   backups: { phase: 7, text: "comingSoon.backups" },
 };

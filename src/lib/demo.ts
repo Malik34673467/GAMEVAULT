@@ -76,6 +76,11 @@ export function demoGames(now = Date.now()): GameDetails[] {
       collectionIds: (s.collections ?? []).map((c) => -c),
       sessionCount: Math.round(s.hours * 0.8),
       updatedAt: iso(s.addedDays),
+      bannerPath: null,
+      trackedSeconds: Math.round(s.hours * HOUR),
+      externalPlaytimeSeconds: null,
+      externalLastPlayedAt: null,
+      platformGameId: null,
     };
   });
   return cache;

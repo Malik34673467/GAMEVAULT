@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, Check, FolderPlus, Gamepad2, Monitor, Moon, Sun, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, FolderPlus, History, Monitor, Moon, Sun, X } from "lucide-react";
 import logo from "../../assets/logo-mark.svg";
 import { useT, type TKey } from "../../i18n";
 import { api, pickFolder } from "../../lib/api";
@@ -7,14 +7,16 @@ import { cn } from "../../lib/format";
 import { useNav } from "../../stores/nav";
 import { useSettings } from "../../stores/settings";
 import { toast } from "../../stores/toast";
-import type { IntegrationsInfo, Language, Theme } from "../../types/api";
-import { SteamImportPanel } from "../games/SteamImport";
+import type { IntegrationsInfo, Language, PlatformId, Theme } from "../../types/api";
+import { ImportPanel } from "../games/ImportGames";
+import { PlatformBadge } from "../games/PlatformBadge";
+import { BackupList, useBackups } from "../insights/Backups";
 import { Button } from "../ui/Button";
 
 const STEPS = ["welcome", "sources", "libraries", "appearance", "import", "done"] as const;
 type Step = (typeof STEPS)[number];
 const ACCENTS = ["#8B6CFF", "#5B8CFF", "#2EC4B6", "#3ECF8E", "#F5B547", "#FF7A59", "#F2555A", "#E86BD0"];
-const OTHER_SOURCES = ["Epic Games", "Ubisoft Connect", "EA App", "GOG", "Xbox", "Battle.net"];
+const SOURCES: PlatformId[] = ["steam", "epic", "ubisoft", "ea", "gog", "xbox", "battlenet"];
 
 /** First-launch setup. Skippable at any time; everything can be changed later. */
 export function SetupWizard() {
@@ -24,6 +26,14 @@ export function SetupWizard() {
   const [step, setStep] = useState<Step>("welcome");
   const [info, setInfo] = useState<IntegrationsInfo | null>(null);
   const index = STEPS.indexOf(step);
+  const { overview, reload } = useBackups();
+  const backups = overview?.backups.filter((b) => !b.tooNew && (b.gameCount ?? 0) > 0) ?? [];
+  const enabled = (p: PlatformId) => !values.disabledPlatforms.includes(p) && (p !== "steam" || values.steamEnabled);
+  const toggle = (p: PlatformId, on: boolean) => {
+    if (p === "steam") set("steamEnabled", on);
+    set("disabledPlatforms", on ? values.disabledPlatforms.filter((x) => x !== p) : [...values.disabledPlatforms.filter((x) => x !== p), p]);
+  };
+  const anySource = SOURCES.some(enabled);
 
   useEffect(() => {
     api.integrationsInfo().then(setInfo).catch(() => setInfo(null));
@@ -35,10 +45,9 @@ export function SetupWizard() {
   };
   const go = (delta: number) => {
     let next = STEPS[Math.min(Math.max(index + delta, 0), STEPS.length - 1)]!;
-    // Without Steam there is nothing to configure or import.
-    if (!values.steamEnabled && (next === "libraries" || next === "import")) {
-      next = STEPS[STEPS.indexOf(next) + delta]!;
-    }
+    // Without Steam there are no libraries to configure; without sources nothing to import.
+    if (next === "libraries" && !enabled("steam")) next = STEPS[STEPS.indexOf(next) + delta]!;
+    if (next === "import" && !anySource) next = STEPS[STEPS.indexOf(next) + delta]!;
     setStep(next);
   };
   const set = <K extends Parameters<typeof setSetting>[0]>(k: K, v: Parameters<typeof setSetting>[1]) =>
@@ -57,7 +66,7 @@ export function SetupWizard() {
           </div>
         </div>
         <ol className="mt-12 space-y-1">
-          {STEPS.filter((s) => values.steamEnabled || (s !== "libraries" && s !== "import")).map((s) => {
+          {STEPS.filter((s) => (s !== "libraries" || enabled("steam")) && (s !== "import" || anySource)).map((s) => {
             const i = STEPS.indexOf(s);
             return (
               <li
@@ -89,32 +98,52 @@ export function SetupWizard() {
       <main className="relative flex min-w-0 flex-1 flex-col overflow-y-auto px-14 py-14">
         <div key={step} className="gv-page mx-auto w-full max-w-2xl flex-1">
           {step === "welcome" && (
-            <Hero title={t("wizard.welcomeTitle")} text={t("wizard.welcomeText")}>
-              <img src={logo} alt="" className="mb-8 size-24 rounded-3xl shadow-gv" />
-            </Hero>
+            <>
+              <Hero title={t("wizard.welcomeTitle")} text={t("wizard.welcomeText")}>
+                <img src={logo} alt="" className="mb-8 size-24 rounded-3xl shadow-gv" />
+              </Hero>
+              {overview && backups.length > 0 && (
+                <div className="rounded-xl border border-accent/40 bg-accent/8 p-5">
+                  <p className="flex items-center gap-2 text-sm font-semibold">
+                    <History className="size-4 text-accent" /> {t("wizard.restoreTitle")}
+                  </p>
+                  <p className="mt-1 mb-4 text-xs leading-relaxed text-fg-2">{t("wizard.restoreText")}</p>
+                  <BackupList overview={{ ...overview, backups }} onChanged={reload} compact />
+                </div>
+              )}
+            </>
           )}
 
           {step === "sources" && (
             <>
               <Hero title={t("wizard.sourcesTitle")} text={t("wizard.sourcesHint")} />
-              <label className="flex cursor-pointer items-center gap-4 rounded-xl border border-accent/40 bg-accent/8 px-5 py-4">
-                <input
-                  type="checkbox"
-                  checked={values.steamEnabled}
-                  onChange={(e) => set("steamEnabled", e.target.checked)}
-                  className="size-4.5 accent-[var(--gv-accent)]"
-                />
-                <Gamepad2 className="size-5 text-accent" />
-                <span className="flex-1 text-sm font-medium">Steam</span>
-              </label>
-              <div className="mt-3 grid grid-cols-2 gap-3">
-                {OTHER_SOURCES.map((name) => (
-                  <div key={name} className="flex items-center justify-between rounded-xl border border-line px-5 py-3.5 text-sm text-muted">
-                    {name}
-                    <span className="text-[11px]">{t("wizard.soon")}</span>
-                  </div>
+              <div className="grid grid-cols-2 gap-3">
+                {SOURCES.map((p) => (
+                  <label
+                    key={p}
+                    className={cn(
+                      "flex cursor-pointer items-center gap-3 rounded-xl border px-4 py-3.5",
+                      enabled(p) ? "border-accent/40 bg-accent/8" : "border-line text-fg-2",
+                    )}
+                  >
+                    <input type="checkbox" checked={enabled(p)} onChange={(e) => toggle(p, e.target.checked)} className="size-4.5 accent-[var(--gv-accent)]" />
+                    <PlatformBadge platform={p} />
+                    <span className="flex-1 text-sm font-medium">{t(`platforms.${p}` as TKey)}</span>
+                  </label>
                 ))}
               </div>
+              <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-xl border border-line px-4 py-3.5">
+                <input
+                  type="checkbox"
+                  checked={values.onlineMetadata}
+                  onChange={(e) => set("onlineMetadata", e.target.checked)}
+                  className="mt-0.5 size-4.5 accent-[var(--gv-accent)]"
+                />
+                <span className="text-sm">
+                  <span className="font-medium">{t("settings.onlineMetadata")}</span>
+                  <span className="mt-0.5 block text-xs text-muted">{t("settings.onlineMetadataHint")}</span>
+                </span>
+              </label>
             </>
           )}
 
@@ -219,7 +248,7 @@ export function SetupWizard() {
           {step === "import" && (
             <>
               <Hero title={t("wizard.importTitle")} />
-              <SteamImportPanel onImported={() => setStep("done")} listHeight="max-h-[42vh]" />
+              <ImportPanel onImported={() => setStep("done")} listHeight="max-h-[40vh]" />
             </>
           )}
 

@@ -4,7 +4,12 @@
 //! GAMEVAULT desktop shell (Tauri 2).
 
 mod background;
+mod backup_cmds;
 mod commands;
+mod insight_cmds;
+mod media_cmds;
+mod platform_cmds;
+mod secrets;
 mod state;
 mod updater;
 
@@ -13,6 +18,8 @@ mod ipc_tests;
 
 use std::sync::Arc;
 
+use gamevault_core::http::NetHttp;
+use gamevault_core::services::backup;
 use gamevault_core::{Database, ErrorPayload};
 use tauri::Manager;
 
@@ -30,16 +37,30 @@ pub fn run() {
         )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        // Required for `app.updater()` – without it the update check cannot run.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let log_dir = app.path().app_log_dir()?;
+            let documents = app
+                .path()
+                .document_dir()
+                .or_else(|_| app.path().home_dir())
+                .unwrap_or_else(|_| data_dir.clone());
             let paths = AppPaths {
                 db_file: data_dir.join("gamevault.db"),
                 artwork_dir: data_dir.join("artwork"),
+                thumbs_dir: data_dir.join("thumbs"),
+                default_backup_dir: backup::default_dir(&documents),
                 log_dir,
                 data_dir,
             };
-            log::info!("GAMEVAULT {} starting", app.package_info().version);
+            let version = app.package_info().version.to_string();
+            log::info!("GAMEVAULT {version} starting");
+
+            // A restore chosen by the user runs before the database is opened.
+            let restored =
+                backup::apply_pending_restore(&paths.data_dir, &paths.db_file, &paths.artwork_dir);
 
             let (db, startup_error) = match Database::open(&paths.db_file) {
                 Ok(db) => (Some(Arc::new(db)), None),
@@ -48,6 +69,15 @@ pub fn run() {
                     (None, Some(ErrorPayload::from(&e)))
                 }
             };
+            if let (Some(db), Some(r)) = (&db, &restored) {
+                if r.ok {
+                    match backup::repair_artwork_paths(db, &paths.artwork_dir) {
+                        Ok(n) if n > 0 => log::info!("artwork paths repaired after restore: {n}"),
+                        Err(e) => log::warn!("artwork repair failed: {e}"),
+                        _ => {}
+                    }
+                }
+            }
             app.manage(AppState {
                 db,
                 startup_error,
@@ -57,9 +87,12 @@ pub fn run() {
                 scan_cancel: Arc::default(),
                 last_scan: Arc::default(),
                 pending_update: Default::default(),
+                http: Arc::new(NetHttp::new(&version)),
+                jobs: Default::default(),
+                restore_outcome: std::sync::Mutex::new(restored),
             });
             background::start_tracking(app.handle());
-            background::refresh_steam(app.handle());
+            background::start_background(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -95,10 +128,40 @@ pub fn run() {
             commands::notifications_list,
             commands::notifications_mark_read,
             commands::notifications_clear,
-            commands::integrations_info,
-            commands::steam_scan,
-            commands::steam_scan_cancel,
-            commands::steam_import,
+            platform_cmds::integrations_info,
+            platform_cmds::steam_set_api_key,
+            platform_cmds::library_scan,
+            platform_cmds::library_scan_cancel,
+            platform_cmds::library_import,
+            platform_cmds::enrich_start,
+            platform_cmds::jobs_state,
+            insight_cmds::stats_dashboard,
+            insight_cmds::stats_calendar,
+            insight_cmds::stats_sessions,
+            insight_cmds::achievements_overview,
+            insight_cmds::achievements_for_game,
+            insight_cmds::achievements_sync,
+            insight_cmds::achievements_sync_cancel,
+            insight_cmds::challenges_list,
+            insight_cmds::challenge_create,
+            insight_cmds::challenge_update,
+            insight_cmds::challenge_set_done,
+            insight_cmds::challenge_delete,
+            media_cmds::media_query,
+            media_cmds::media_games,
+            media_cmds::media_update,
+            media_cmds::media_remove,
+            media_cmds::media_import,
+            media_cmds::media_scan,
+            media_cmds::media_thumbnail,
+            media_cmds::media_open,
+            media_cmds::media_reveal,
+            media_cmds::media_suggested_dirs,
+            backup_cmds::backups_overview,
+            backup_cmds::backup_create,
+            backup_cmds::backup_delete,
+            backup_cmds::backup_restore,
+            backup_cmds::backup_open_folder,
             commands::tracking_running,
             commands::sessions_list,
             commands::session_delete,

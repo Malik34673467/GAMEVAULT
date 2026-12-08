@@ -134,7 +134,7 @@ function Welcome() {
         <h2 className="mt-5 text-4xl font-bold tracking-tight">{t("home.welcomeTitle")}</h2>
         <p className="mt-3 text-[15px] leading-relaxed text-fg-2">{t("home.welcomeText")}</p>
         <div className="mt-8 flex gap-3">
-          <Button variant="primary" size="lg" icon={<Download className="size-4.5" />} onClick={() => openDialog({ kind: "steamImport" })}>
+          <Button variant="primary" size="lg" icon={<Download className="size-4.5" />} onClick={() => openDialog({ kind: "import" })}>
             {t("library.importSteam")}
           </Button>
           <Button size="lg" icon={<Plus className="size-4.5" />} onClick={() => openDialog({ kind: "addGame" })}>
@@ -173,7 +173,7 @@ function FeaturedHero({ game }: { game: GameDetails }) {
       <div className="absolute inset-0 bg-gradient-to-r from-black/85 via-black/55 to-black/10" />
       <div className="relative flex items-end gap-8 p-9">
         <div className="w-40 shrink-0 shadow-2xl">
-          <GameCover title={game.title} path={game.coverPath} className="text-[15px] ring-1 ring-white/10" />
+          <GameCover title={game.title} path={game.coverPath} banner={game.bannerPath} className="text-[15px] ring-1 ring-white/10" />
         </div>
         <div className="min-w-0 flex-1 pb-1 text-white">
           <span className="text-xs font-semibold tracking-[0.18em] text-white/60 uppercase">{t("home.featured")}</span>

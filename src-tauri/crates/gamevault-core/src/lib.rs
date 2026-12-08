@@ -5,6 +5,7 @@
 
 pub mod db;
 pub mod error;
+pub mod http;
 pub mod integrations;
 pub mod launchers;
 pub mod models;
@@ -12,12 +13,20 @@ pub mod paths;
 pub mod tracking;
 
 pub mod services {
+    pub mod achievements;
     pub mod artwork;
+    pub mod backup;
+    pub mod challenges;
     pub mod collections;
+    pub mod import;
     pub mod launch;
     pub mod library;
+    pub mod media;
     pub mod notifications;
+    pub mod platforms;
+    pub mod provider;
     pub mod settings;
+    pub mod stats;
     pub mod steam;
 }
 

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Bell, CheckCheck, ChevronLeft, ChevronRight, Copy, Minus, Square, Trash2, X } from "lucide-react";
+import { Bell, CheckCheck, ChevronLeft, ChevronRight, Copy, Loader2, Minus, Square, Trash2, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useLanguage, useT, type TKey } from "../../i18n";
-import { hasBackend } from "../../lib/api";
+import { hasBackend, onEvent } from "../../lib/api";
 import { data } from "../../lib/data";
 import { cn, formatRelative } from "../../lib/format";
 import { useLibrary } from "../../stores/library";
@@ -11,7 +11,7 @@ import { useNotifications } from "../../stores/notifications";
 import { useSettings } from "../../stores/settings";
 import { IconButton } from "../ui/Button";
 import { GlobalSearch } from "./GlobalSearch";
-import type { AppNotification } from "../../types/api";
+import type { AppNotification, JobProgress } from "../../types/api";
 
 function Breadcrumb() {
   const t = useT();
@@ -204,6 +204,24 @@ function WindowControls() {
   );
 }
 
+/** Small hint while artwork/metadata or achievements load in the background. */
+function JobIndicator() {
+  const t = useT();
+  const [job, setJob] = useState<JobProgress | null>(null);
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    void onEvent<JobProgress>("gv://job", (p) => setJob(p.running && p.total > 0 ? p : null)).then((s) => (stop = s));
+    return () => stop?.();
+  }, []);
+  if (!job) return null;
+  return (
+    <span className="mr-2 hidden items-center gap-1.5 rounded-full border border-line bg-card px-2.5 py-1 text-[11px] text-fg-2 lg:inline-flex">
+      <Loader2 className="size-3 animate-spin text-accent" />
+      {t(job.job === "enrich" ? "jobs.enrich" : "jobs.achievements", { done: job.done, total: job.total })}
+    </span>
+  );
+}
+
 export function TopBar() {
   return (
     <header data-tauri-drag-region className="flex h-16 shrink-0 items-center gap-4 border-b border-line px-4">
@@ -214,6 +232,7 @@ export function TopBar() {
         <GlobalSearch />
       </div>
       <div className="flex items-center gap-1.5">
+        <JobIndicator />
         <NotificationBell />
         <Profile />
         <WindowControls />

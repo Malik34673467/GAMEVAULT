@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { AlertOctagon, Download, FlaskConical, FolderOpen } from "lucide-react";
-import { detectLanguage, useT } from "./i18n";
-import { api, hasBackend } from "./lib/api";
+import { currentLanguage, detectLanguage, translate, useT } from "./i18n";
+import { api, hasBackend, onEvent } from "./lib/api";
 import { data } from "./lib/data";
 import { useLibrary } from "./stores/library";
 import { useNav } from "./stores/nav";
@@ -23,6 +23,11 @@ import { GameDetailsPage } from "./pages/GameDetailsPage";
 import { HomePage } from "./pages/HomePage";
 import { LibraryPage } from "./pages/LibraryPage";
 import { SettingsPage } from "./pages/SettingsPage";
+// Pages with charts and the gallery load on demand – keeps the start fast.
+const StatisticsPage = lazy(() => import("./pages/StatisticsPage").then((m) => ({ default: m.StatisticsPage })));
+const AchievementsPage = lazy(() => import("./pages/AchievementsPage").then((m) => ({ default: m.AchievementsPage })));
+const GalleryPage = lazy(() => import("./pages/GalleryPage").then((m) => ({ default: m.GalleryPage })));
+import { BackupList, useBackups } from "./components/insights/Backups";
 import logo from "./assets/logo-mark.svg";
 
 type Boot = { state: "loading" } | { state: "ready" } | { state: "failed"; info: AppInfo | null; technical: string };
@@ -48,6 +53,7 @@ export default function App() {
       void useNotifications.getState().reload();
       void useLibrary.getState().reloadMeta();
       void useTracking.getState().init();
+      void watchBackground();
       void useUpdate
         .getState()
         .loadStatus()
@@ -63,6 +69,28 @@ export default function App() {
   if (boot.state === "loading") return <Splash />;
   if (boot.state === "failed") return <StartupError info={boot.info} technical={boot.technical} />;
   return <Shell />;
+}
+
+/** Reacts to background jobs: refreshed library, restore result, backup errors. */
+async function watchBackground() {
+  if (!hasBackend) return;
+  const t = (k: string, p?: Record<string, string | number>) => translate(currentLanguage(), k, p);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await onEvent("gv://library-changed", () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      useLibrary.getState().bump();
+      void useLibrary.getState().reloadMeta();
+    }, 400);
+  });
+  await onEvent<string>("gv://backup-failed", () => toast.warning(t("backups.autoFailed")));
+  try {
+    const o = await api.backupsOverview();
+    if (o.lastRestore?.ok) toast.success(t("backups.restored"));
+    else if (o.lastRestore) toast.error(t("backups.restoreFailed"));
+  } catch {
+    /* backups are optional */
+  }
 }
 
 /** Restores the last page; a remembered game that no longer exists falls back to the library. */
@@ -146,6 +174,9 @@ function Shell() {
     case "home": page = <HomePage />; break;
     case "library": page = <LibraryPage />; break;
     case "settings": page = <SettingsPage />; break;
+    case "statistics": page = <StatisticsPage />; break;
+    case "achievements": page = <AchievementsPage />; break;
+    case "gallery": page = <GalleryPage />; break;
     case "game": page = current.gameId != null ? <GameDetailsPage gameId={current.gameId} /> : <LibraryPage />; break;
     default: page = <ComingSoonPage page={current.page} />;
   }
@@ -193,7 +224,7 @@ function Shell() {
         )}
         <main ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
           <div key={pageKey} className={current.page === "library" ? "gv-page h-full px-8 py-7" : "gv-page px-8 py-7"}>
-            {page}
+            <Suspense fallback={null}>{page}</Suspense>
           </div>
         </main>
       </div>
@@ -234,7 +265,22 @@ function StartupError({ info, technical }: { info: AppInfo | null; technical: st
             {t("settings.logDir")}
           </Button>
         )}
+        <StartupRestore />
       </div>
+    </div>
+  );
+}
+
+/** When the database cannot be opened, offer the vault backups. */
+function StartupRestore() {
+  const t = useT();
+  const { overview, reload } = useBackups();
+  if (!overview || overview.backups.length === 0) return null;
+  return (
+    <div className="mt-6 border-t border-line pt-5">
+      <p className="text-sm font-medium">{t("backups.startupTitle")}</p>
+      <p className="mt-1 mb-3 text-xs text-muted">{t("backups.startupText")}</p>
+      <BackupList overview={overview} onChanged={reload} compact />
     </div>
   );
 }

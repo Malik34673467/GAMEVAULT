@@ -1,4 +1,5 @@
-//! Background services: playtime tracking and Steam install refresh.
+//! Background services: playtime tracking, launcher refresh, online
+//! enrichment, achievement sync, gallery scan and automatic backups.
 //! They run on their own threads and never block the UI.
 
 use std::sync::atomic::Ordering;
@@ -7,11 +8,19 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-use gamevault_core::integrations::steam;
-use gamevault_core::services::{settings, steam as steam_import};
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+
+use serde_json::{Map, Value};
+
+use gamevault_core::http::Http;
+use gamevault_core::integrations::{self, steam, steam_web, AdapterResult, DetectStatus};
+use gamevault_core::services::import::{self, FullScan};
+use gamevault_core::services::{achievements, backup, media, provider, settings};
 use gamevault_core::tracking::{self, ProcessSource, TrackEvent};
 use gamevault_core::Database;
 
+use crate::secrets;
 use crate::state::AppState;
 
 const POLL: Duration = Duration::from_secs(3);
@@ -33,19 +42,35 @@ fn now_unix() -> i64 {
         .unwrap_or(0)
 }
 
+pub fn settings_map(db: &Database) -> Map<String, Value> {
+    settings::get_all(db).unwrap_or_else(|_| settings::defaults())
+}
+
+pub fn flag(m: &Map<String, Value>, key: &str) -> bool {
+    m.get(key).and_then(Value::as_bool).unwrap_or(true)
+}
+
+pub fn list(m: &Map<String, Value>, key: &str) -> Vec<String> {
+    m.get(key)
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default()
+}
+
+pub fn text(m: &Map<String, Value>, key: &str) -> Option<String> {
+    m.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
 fn bool_setting(db: &Database, key: &str) -> bool {
-    settings::get_all(db)
-        .ok()
-        .and_then(|m| m.get(key).and_then(|v| v.as_bool()))
-        .unwrap_or(true)
+    flag(&settings_map(db), key)
 }
 
 fn string_list_setting(db: &Database, key: &str) -> Vec<String> {
-    settings::get_all(db)
-        .ok()
-        .and_then(|m| m.get(key).cloned())
-        .and_then(|v| serde_json::from_value(v).ok())
-        .unwrap_or_default()
+    list(&settings_map(db), key)
+}
+
+pub fn language(m: &Map<String, Value>) -> String {
+    text(m, "language").unwrap_or_else(|| "en".into())
 }
 
 /// Starts the process monitor. Sessions left open by a crash are closed first.
@@ -138,32 +163,415 @@ pub fn stop_tracking_for(state: &AppState) {
     }
 }
 
-/// Refreshes installed state of known Steam games at startup (creates nothing).
-pub fn refresh_steam(app: &AppHandle) {
+// ----- Library scan ----------------------------------------------------------
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanEvent {
+    pub platform_id: String,
+    pub index: usize,
+    pub count: usize,
+}
+
+fn platform_enabled(m: &Map<String, Value>, id: &str) -> bool {
+    if id == "steam" && !flag(m, "steamEnabled") {
+        return false;
+    }
+    !list(m, "disabledPlatforms").iter().any(|p| p == id)
+}
+
+/// Scans every enabled platform. Returns the scan and a Steam Web API error reason.
+pub fn full_scan(
+    db: &Database,
+    http: &dyn Http,
+    cancel: &AtomicBool,
+    progress: &dyn Fn(ScanEvent),
+) -> (FullScan, Option<String>) {
+    let m = settings_map(db);
+    let count = integrations::SCANNABLE.len();
+    let mut scan = FullScan::default();
+    let mut web_error = None;
+    for (index, id) in integrations::SCANNABLE.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            scan.cancelled = true;
+            break;
+        }
+        progress(ScanEvent {
+            platform_id: id.to_string(),
+            index,
+            count,
+        });
+        if *id == "steam" {
+            if !platform_enabled(&m, "steam") {
+                scan.steam_status = Some(DetectStatus::Disabled);
+                continue;
+            }
+            let mut s = steam::scan_for_user(
+                &steam::steam_root_candidates(),
+                &list(&m, "steamExtraLibraries"),
+                text(&m, "steamUserId").as_deref(),
+                cancel,
+                &|_| {},
+            );
+            if s.cancelled {
+                scan.cancelled = true;
+            }
+            if let (Some(key), Some(user)) = (secrets::steam_key(), s.user.clone()) {
+                if flag(&m, "onlineMetadata") {
+                    match steam_web::owned_games(http, &key, &user.steam_id64) {
+                        Ok(list) => steam::merge_web_owned(&mut s, list),
+                        Err(e) => {
+                            log::warn!("steam web api: {e}");
+                            web_error = Some(e.reason().to_string());
+                        }
+                    }
+                }
+            }
+            scan.steam_status = Some(
+                if s.steam_root.is_some() || s.libraries.iter().any(|l| l.accessible) {
+                    DetectStatus::Found
+                } else {
+                    DetectStatus::NotInstalled
+                },
+            );
+            scan.steam = Some(s);
+        } else if platform_enabled(&m, id) {
+            scan.others.push(integrations::detect(id));
+        } else {
+            scan.others
+                .push(AdapterResult::new(id, DetectStatus::Disabled));
+        }
+    }
+    (scan, web_error)
+}
+
+// ----- Startup jobs -------------------------------------------------------------
+
+/// Directory for vault backups (user setting or `Documents\GAMEVAULT\Backups`).
+pub fn backup_dir(state: &AppState, m: &Map<String, Value>) -> PathBuf {
+    text(m, "backupDir")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state.paths.default_backup_dir.clone())
+}
+
+/// Remembers where backups go, so a broken database can still find them.
+pub fn remember_backup_dir(state: &AppState, dir: &std::path::Path) {
+    let _ = std::fs::write(
+        state.paths.data_dir.join("backup-location.txt"),
+        dir.to_string_lossy().as_bytes(),
+    );
+}
+
+/// All folders that may hold backups (works without a database).
+pub fn known_backup_dirs(state: &AppState) -> Vec<PathBuf> {
+    let mut dirs = vec![state.paths.default_backup_dir.clone()];
+    if let Ok(p) = std::fs::read_to_string(state.paths.data_dir.join("backup-location.txt")) {
+        let p = PathBuf::from(p.trim());
+        if !p.as_os_str().is_empty() && !dirs.contains(&p) {
+            dirs.push(p);
+        }
+    }
+    dirs
+}
+
+pub fn auto_backup(app: &AppHandle) {
     let state = app.state::<AppState>();
     let Some(db) = state.db.clone() else { return };
-    let art = state.paths.artwork_dir.clone();
-    let cancel = state.scan_cancel.clone();
-    let app = app.clone();
-    std::thread::spawn(move || {
-        if !bool_setting(&db, "steamEnabled") {
-            return;
+    let m = settings_map(&db);
+    if !flag(&m, "backupAuto") {
+        return;
+    }
+    let Some(_guard) = state.jobs.backup.try_start() else {
+        return;
+    };
+    let dir = backup_dir(&state, &m);
+    // Nothing to protect yet on a fresh install.
+    let has_games = gamevault_core::services::library::overview(&db)
+        .map(|o| o.total_games > 0)
+        .unwrap_or(false);
+    if !has_games || !backup::auto_due(&dir, 24) {
+        return;
+    }
+    match backup::create(&db, &dir, backup::BackupKind::Auto) {
+        Ok(b) => {
+            remember_backup_dir(&state, &dir);
+            let keep = m.get("backupKeep").and_then(Value::as_u64).unwrap_or(10) as usize;
+            let removed = backup::prune(&dir, keep);
+            log::info!("automatic backup {} ({} old removed)", b.file_name, removed);
+            let _ = app.emit("gv://backups-changed", ());
         }
-        let has_steam_games = steam_import::integration_state(&db, "steam")
-            .map(|s| s.game_count > 0)
-            .unwrap_or(false);
-        if !has_steam_games {
-            return;
+        Err(e) => {
+            log::error!("automatic backup failed: {e}");
+            let _ = app.emit("gv://backup-failed", e.code());
         }
-        cancel.store(false, Ordering::Relaxed);
-        let extra = string_list_setting(&db, "steamExtraLibraries");
-        let scan = steam::scan(&steam::steam_root_candidates(), &extra, &cancel, &|_| {});
-        match steam_import::refresh_installed(&db, &art, &scan) {
-            Ok(r) => {
-                log::info!("steam refresh: {r:?}");
+    }
+}
+
+/// Updates install state and launcher playtime of known games.
+pub fn refresh_library(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let Some(db) = state.db.clone() else { return };
+    let has_imported = db
+        .conn()
+        .and_then(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM games WHERE platform_game_id IS NOT NULL",
+                [],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+        .map(|n| n > 0)
+        .unwrap_or(false);
+    if !has_imported {
+        return;
+    }
+    let cancel = AtomicBool::new(false);
+    let (scan, _) = full_scan(&db, &*state.http, &cancel, &|_| {});
+    match import::refresh(&db, &state.paths.artwork_dir, &scan) {
+        Ok(r) => {
+            log::info!("library refresh: {r:?}");
+            let _ = app.emit("gv://library-changed", ());
+        }
+        Err(e) => log::warn!("library refresh failed: {e}"),
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobProgress {
+    pub job: &'static str,
+    pub done: usize,
+    pub total: usize,
+    pub running: bool,
+}
+
+/// Downloads missing artwork and metadata for Steam games.
+pub fn enrich(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let Some(db) = state.db.clone() else { return };
+    let m = settings_map(&db);
+    if !flag(&m, "onlineMetadata") {
+        return;
+    }
+    let Some(_guard) = state.jobs.enrich.try_start() else {
+        return;
+    };
+    let lang = language(&m);
+    let opts = provider::EnrichOptions {
+        artwork: true,
+        metadata: true,
+        lang: &lang,
+        store_delay: Duration::from_millis(1600),
+        max_games: 400,
+    };
+    let emitter = app.clone();
+    let last_emit = std::sync::Mutex::new(Instant::now());
+    let result = provider::run(
+        &db,
+        &*state.http,
+        &state.paths.artwork_dir,
+        &opts,
+        &state.jobs.enrich.cancel,
+        &|done, total| {
+            let _ = emitter.emit(
+                "gv://job",
+                JobProgress {
+                    job: "enrich",
+                    done,
+                    total,
+                    running: done < total,
+                },
+            );
+            // Show new covers while the job runs.
+            let mut last = last_emit.lock().unwrap_or_else(|p| p.into_inner());
+            if last.elapsed() > Duration::from_secs(8) {
+                *last = Instant::now();
+                let _ = emitter.emit("gv://library-changed", ());
+            }
+        },
+    );
+    match result {
+        Ok(r) => {
+            log::info!("enrichment: {r:?}");
+            if r.artwork + r.metadata > 0 {
                 let _ = app.emit("gv://library-changed", ());
             }
-            Err(e) => log::warn!("steam refresh failed: {e}"),
         }
-    });
+        Err(e) => log::warn!("enrichment failed: {e}"),
+    }
+}
+
+/// Synchronizes Steam achievements (one game or all recently played ones).
+pub fn sync_achievements(
+    app: &AppHandle,
+    game_id: Option<i64>,
+    max_games: usize,
+) -> Option<achievements::SyncReport> {
+    let state = app.state::<AppState>();
+    let db = state.db.clone()?;
+    let m = settings_map(&db);
+    let key = secrets::steam_key()?;
+    if !flag(&m, "onlineMetadata") {
+        return None;
+    }
+    let candidates = steam::steam_root_candidates();
+    let root = steam::find_steam_root(&candidates)?;
+    let user = steam::pick_user(
+        &steam::read_users(&root),
+        text(&m, "steamUserId").as_deref(),
+    )?;
+    let _guard = state.jobs.achievements.try_start()?;
+    let lang = language(&m);
+    let opts = achievements::SyncOptions {
+        key: &key,
+        steam_id: &user.steam_id64,
+        lang: &lang,
+        max_games,
+        delay: Duration::from_millis(250),
+        game_id,
+    };
+    let emitter = app.clone();
+    let result = achievements::run_sync(
+        &db,
+        &*state.http,
+        &opts,
+        &state.jobs.achievements.cancel,
+        &|done, total| {
+            let _ = emitter.emit(
+                "gv://job",
+                JobProgress {
+                    job: "achievements",
+                    done,
+                    total,
+                    running: done < total,
+                },
+            );
+        },
+    );
+    match result {
+        Ok(r) => {
+            log::info!("achievement sync: {r:?}");
+            let _ = app.emit("gv://achievements-changed", &r);
+            Some(r)
+        }
+        Err(e) => {
+            log::warn!("achievement sync failed: {e}");
+            None
+        }
+    }
+}
+
+/// Folders the gallery scans: user folders plus Steam screenshot folders.
+pub fn media_sources(db: &Database) -> Vec<media::ScanSource> {
+    let m = settings_map(db);
+    let mut out: Vec<media::ScanSource> = list(&m, "mediaDirs")
+        .into_iter()
+        .map(|d| media::ScanSource {
+            dir: PathBuf::from(d),
+            game_id: None,
+            max_depth: 3,
+        })
+        .collect();
+    if flag(&m, "mediaSteamScreenshots") {
+        if let Some(root) = steam::find_steam_root(&steam::steam_root_candidates()) {
+            if let Some(user) = steam::pick_user(
+                &steam::read_users(&root),
+                text(&m, "steamUserId").as_deref(),
+            ) {
+                let ids: std::collections::HashMap<String, i64> = db
+                    .conn()
+                    .ok()
+                    .and_then(|c| {
+                        let mut stmt = c
+                            .prepare("SELECT platform_game_id, id FROM games WHERE platform_id = 'steam' AND platform_game_id IS NOT NULL")
+                            .ok()?;
+                        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).ok()?;
+                        Some(rows.flatten().collect())
+                    })
+                    .unwrap_or_default();
+                for (app_id, dir) in steam::screenshot_dirs(&root, user.account_id) {
+                    out.push(media::ScanSource {
+                        dir,
+                        game_id: ids.get(&app_id).copied(),
+                        max_depth: 0,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Lets the webview show files from the gallery folders (asset protocol).
+pub fn allow_media_scope(app: &AppHandle, db: &Database) {
+    let scope = app.asset_protocol_scope();
+    for src in media_sources(db) {
+        if let Err(e) = scope.allow_directory(&src.dir, src.max_depth > 0) {
+            log::warn!("could not allow media folder: {e}");
+        }
+    }
+    // Single files the user added by hand.
+    if let Ok(conn) = db.conn() {
+        if let Ok(mut stmt) = conn.prepare("SELECT path FROM media WHERE source = 'import'") {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+                for p in rows.flatten() {
+                    let _ = scope.allow_file(&p);
+                }
+            }
+        }
+    }
+}
+
+pub fn scan_media(app: &AppHandle) -> Option<media::ScanReport> {
+    let state = app.state::<AppState>();
+    let db = state.db.clone()?;
+    let _guard = state.jobs.media.try_start()?;
+    allow_media_scope(app, &db);
+    let sources = media_sources(&db);
+    match media::scan(&db, &sources) {
+        Ok(r) => {
+            log::info!("gallery scan: {} new, {} removed", r.added, r.removed);
+            let _ = media::prune_thumbnails(&db, &state.paths.thumbs_dir);
+            let _ = app.emit("gv://media-changed", ());
+            Some(r)
+        }
+        Err(e) => {
+            log::warn!("gallery scan failed: {e}");
+            None
+        }
+    }
+}
+
+/// Everything that runs once after start, in a sensible order.
+pub fn start_background(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::Builder::new()
+        .name("gv-startup".into())
+        .spawn(move || {
+            // Let the window appear first.
+            std::thread::sleep(Duration::from_secs(2));
+            auto_backup(&app);
+            refresh_library(&app);
+            let state = app.state::<AppState>();
+            let Some(db) = state.db.clone() else { return };
+            allow_media_scope(&app, &db);
+            let m = settings_map(&db);
+            if flag(&m, "mediaAutoScan") {
+                scan_media(&app);
+            }
+            enrich(&app);
+            if flag(&m, "achievementsAutoSync") {
+                sync_achievements(&app, None, 40);
+            }
+        })
+        .map(|_| ())
+        .unwrap_or_else(|e| log::error!("could not start background jobs: {e}"));
+}
+
+/// Runs a job on its own thread.
+pub fn spawn(name: &str, app: &AppHandle, job: fn(&AppHandle)) {
+    let app = app.clone();
+    let _ = std::thread::Builder::new()
+        .name(format!("gv-{name}"))
+        .spawn(move || job(&app));
 }

@@ -37,6 +37,8 @@ export interface GameSummary {
   coverPath: string | null;
   genres: string[];
   completionStatus: CompletionStatus;
+  /** Wide store image – shown when there is no cover. */
+  bannerPath: string | null;
 }
 
 export interface LaunchSettings {
@@ -65,6 +67,13 @@ export interface GameDetails extends GameSummary {
   processNames: string[];
   sessionCount: number;
   updatedAt: string;
+  /** Playtime recorded by GAMEVAULT. */
+  trackedSeconds: number;
+  /** Playtime the launcher reports (Steam), if known. */
+  externalPlaytimeSeconds: number | null;
+  externalLastPlayedAt: string | null;
+  /** ID on the platform (Steam App ID …) for imported games. */
+  platformGameId: string | null;
 }
 
 export interface GameInput {
@@ -228,11 +237,25 @@ export interface Settings {
   steamEnabled: boolean;
   steamExtraLibraries: string[];
   autoUpdateCheck: boolean;
+  onlineMetadata: boolean;
+  disabledPlatforms: PlatformId[];
+  steamUserId: string | null;
+  achievementsAutoSync: boolean;
+  mediaDirs: string[];
+  mediaAutoScan: boolean;
+  mediaSteamScreenshots: boolean;
+  backupAuto: boolean;
+  backupKeep: number;
+  backupDir: string | null;
+  statsRange: StatsPreset;
+  galleryView: LibraryView;
 }
+
+export type StatsPreset = "today" | "7d" | "30d" | "90d" | "12m" | "all";
 
 export type SettingKey = keyof Settings;
 
-// ----- Steam / integrations ---------------------------------------------------
+// ----- Platforms / import -------------------------------------------------------
 
 export interface LibraryInfo {
   path: string;
@@ -245,33 +268,62 @@ export interface GameRef {
   title: string;
 }
 
-export interface DiscoveredGame {
-  appId: string;
-  name: string;
-  installDir: string;
+export type DetectStatus = "found" | "notInstalled" | "unsupported" | "error" | "disabled";
+
+export interface PlatformState {
+  platformId: PlatformId;
+  status: DetectStatus;
+  found: number;
+  skipped: number;
+}
+
+export interface Candidate {
+  platformId: PlatformId;
+  externalId: string;
+  title: string;
+  installDir: string | null;
   sizeBytes: number | null;
-  library: string;
+  installed: boolean;
+  playtimeMinutes: number | null;
   existing: GameRef | null;
   possibleMatch: GameRef | null;
 }
 
-export interface ScanReport {
+export interface SteamUser {
+  steamId64: string;
+  accountId: number;
+  personaName: string;
+  mostRecent: boolean;
+}
+
+export type OwnedSource = "none" | "local" | "webApi";
+
+export interface SteamInfo {
   steamRoot: string | null;
   libraries: LibraryInfo[];
-  games: DiscoveredGame[];
+  user: SteamUser | null;
+  ownedSource: OwnedSource;
   unreadableManifests: number;
+  appinfoUnsupported: boolean;
+  webError: string | null;
+}
+
+export interface LibraryScanReport {
+  platforms: PlatformState[];
+  games: Candidate[];
+  steam: SteamInfo | null;
   cancelled: boolean;
 }
 
-export interface ScanProgress {
-  library: string;
-  libraryIndex: number;
-  libraryCount: number;
-  found: number;
+export interface ScanEvent {
+  platformId: PlatformId;
+  index: number;
+  count: number;
 }
 
 export interface ImportItem {
-  appId: string;
+  platformId: PlatformId;
+  externalId: string;
   linkToGameId: number | null;
 }
 
@@ -290,18 +342,268 @@ export interface Capabilities {
   artwork: boolean;
   achievements: boolean;
   externalPlaytime: boolean;
+  ownedGames: boolean;
+}
+
+export interface IntegrationState {
+  platformId: PlatformId;
+  lastScanAt: string | null;
+  status: string | null;
+  details: Record<string, unknown> | null;
+  gameCount: number;
 }
 
 export interface IntegrationsInfo {
   adapters: Array<{ platformId: PlatformId; available: boolean; capabilities: Capabilities }>;
-  steam: {
-    platformId: string;
-    lastScanAt: string | null;
-    status: string | null;
-    details: { steamRoot?: string | null; libraries?: number; games?: number } | null;
-    gameCount: number;
-  };
+  states: IntegrationState[];
   steamRoot: string | null;
+  steamUsers: SteamUser[];
+  steamUser: SteamUser | null;
+  steamApiKeySet: boolean;
+}
+
+export interface JobProgress {
+  job: "enrich" | "achievements";
+  done: number;
+  total: number;
+  running: boolean;
+}
+
+export interface JobsState {
+  enrich: boolean;
+  achievements: boolean;
+  media: boolean;
+  backup: boolean;
+}
+
+// ----- Statistics -----------------------------------------------------------------
+
+export interface StatsRange {
+  /** Local day `YYYY-MM-DD` (inclusive); null = from the first session. */
+  from: string | null;
+  /** Local day (inclusive); null = today. */
+  to: string | null;
+}
+
+export interface Bucket {
+  key: string;
+  seconds: number;
+  sessions: number;
+}
+
+export interface Share {
+  key: string;
+  seconds: number;
+  games: number;
+}
+
+export interface TopGame {
+  gameId: number;
+  title: string;
+  platformId: PlatformId;
+  seconds: number;
+  sessions: number;
+  coverPath: string | null;
+  bannerPath: string | null;
+}
+
+export interface Dashboard {
+  from: string | null;
+  to: string | null;
+  playtimeSeconds: number;
+  sessionCount: number;
+  averageSessionSeconds: number;
+  longestSessionSeconds: number;
+  gamesPlayed: number;
+  activeDays: number;
+  mostPlayed: TopGame | null;
+  lastPlayed: { gameId: number; title: string; at: string } | null;
+  library: {
+    totalGames: number;
+    installedGames: number;
+    totalSessions: number;
+    trackedSeconds: number;
+    effectiveSeconds: number;
+    externalSeconds: number;
+  };
+  daily: Bucket[];
+  weekly: Bucket[];
+  monthly: Bucket[];
+  hours: Bucket[];
+  platforms: Share[];
+  genres: Share[];
+  topGames: TopGame[];
+}
+
+export interface SessionRow {
+  id: number;
+  gameId: number;
+  title: string;
+  platformId: PlatformId;
+  startedAt: string;
+  endedAt: string | null;
+  durationSeconds: number | null;
+  status: Session["status"];
+}
+
+export interface SessionPage {
+  rows: SessionRow[];
+  total: number;
+}
+
+// ----- Achievements & challenges --------------------------------------------------
+
+export interface Achievement {
+  id: number;
+  gameId: number;
+  apiName: string;
+  title: string;
+  description: string | null;
+  iconUrl: string | null;
+  iconLockedUrl: string | null;
+  hidden: boolean;
+  unlocked: boolean;
+  unlockedAt: string | null;
+  rarityPercent: number | null;
+}
+
+export interface RecentAchievement extends Achievement {
+  gameTitle: string;
+}
+
+export interface GameProgress {
+  gameId: number;
+  title: string;
+  platformId: PlatformId;
+  unlocked: number;
+  total: number;
+  lastUnlockedAt: string | null;
+  coverPath: string | null;
+  bannerPath: string | null;
+}
+
+export interface AchievementOverview {
+  unlocked: number;
+  total: number;
+  gamesWithAchievements: number;
+  perfectGames: number;
+  recent: RecentAchievement[];
+  games: GameProgress[];
+  lastSyncAt: string | null;
+}
+
+export interface SyncReport {
+  games: number;
+  newlyUnlocked: number;
+  failed: number;
+  stopped: string | null;
+}
+
+export type ChallengeKind = "complete" | "playtime" | "custom";
+
+export interface Challenge {
+  id: number;
+  gameId: number | null;
+  gameTitle: string | null;
+  title: string;
+  kind: ChallengeKind;
+  targetMinutes: number | null;
+  notes: string | null;
+  completedAt: string | null;
+  createdAt: string;
+  progressMinutes: number | null;
+  progress: number;
+}
+
+export interface ChallengeInput {
+  gameId: number | null;
+  title: string;
+  kind: ChallengeKind;
+  targetMinutes: number | null;
+  notes: string | null;
+}
+
+// ----- Gallery ----------------------------------------------------------------------
+
+export interface MediaItem {
+  id: number;
+  path: string;
+  kind: "image" | "video";
+  gameId: number | null;
+  gameTitle: string | null;
+  description: string | null;
+  tags: string[];
+  isFavorite: boolean;
+  sizeBytes: number | null;
+  takenAt: string;
+  missing: boolean;
+  source: "scan" | "import";
+}
+
+export interface MediaQuery {
+  search?: string | null;
+  /** 0 = without game */
+  gameId?: number | null;
+  kind?: "image" | "video" | null;
+  favoritesOnly?: boolean;
+  from?: string | null;
+  to?: string | null;
+  oldestFirst?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export interface MediaPage {
+  items: MediaItem[];
+  total: number;
+}
+
+export interface MediaUpdate {
+  description?: string | null;
+  tags?: string[];
+  isFavorite?: boolean;
+  gameId?: number | null;
+}
+
+export interface MediaScanReport {
+  added: number;
+  updated: number;
+  removed: number;
+  missing: number;
+  unreadableDirs: string[];
+}
+
+export interface SuggestedFolder {
+  path: string;
+  kind: "xbox" | "nvidia" | "pictures" | "videos";
+}
+
+// ----- Backups ----------------------------------------------------------------------
+
+export interface BackupInfo {
+  fileName: string;
+  path: string;
+  kind: "auto" | "manual" | "preRestore";
+  createdAt: string;
+  sizeBytes: number;
+  gameCount: number | null;
+  sessionCount: number | null;
+  schemaVersion: number | null;
+  tooNew: boolean;
+}
+
+export interface RestoreOutcome {
+  ok: boolean;
+  source: string;
+  error: string | null;
+  safetyBackup: string | null;
+}
+
+export interface BackupOverview {
+  dir: string;
+  defaultDir: string;
+  backups: BackupInfo[];
+  lastRestore: RestoreOutcome | null;
 }
 
 // ----- Playtime -----------------------------------------------------------------

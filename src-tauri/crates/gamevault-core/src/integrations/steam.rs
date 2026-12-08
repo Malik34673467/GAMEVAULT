@@ -5,6 +5,9 @@
 //! * `steamapps/libraryfolders.vdf` for all library folders
 //! * `steamapps/appmanifest_<id>.acf` for each installed game
 //! * `appcache/librarycache` for cover, hero and logo images Steam already downloaded
+//! * `config/loginusers.vdf` + `userdata/<id>/config/localconfig.vdf` for the
+//!   Steam user, games played on this PC and their playtime
+//! * `appcache/appinfo.vdf` for names of games that are not installed
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -12,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
 
-use super::vdf;
+use super::{appinfo, vdf};
 use crate::paths;
 
 /// Steam tools and runtimes that are not games.
@@ -54,6 +57,40 @@ pub struct SteamGame {
     pub library: String,
 }
 
+/// A game the Steam account owns or played – installed or not.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnedGame {
+    pub app_id: String,
+    pub name: String,
+    /// Total playtime Steam reports, in minutes.
+    pub playtime_minutes: Option<i64>,
+    /// Unix seconds.
+    pub last_played: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamUser {
+    pub steam_id64: String,
+    pub account_id: u32,
+    pub persona_name: String,
+    pub most_recent: bool,
+}
+
+/// Where the list of owned games came from.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum OwnedSource {
+    /// No Steam user found – only installed games are known.
+    #[default]
+    None,
+    /// Local files: installed games + games played on this PC.
+    Local,
+    /// Steam Web API: the complete library.
+    WebApi,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SteamScan {
@@ -63,6 +100,179 @@ pub struct SteamScan {
     /// Manifests that could not be read (unknown format, access denied …).
     pub unreadable_manifests: usize,
     pub cancelled: bool,
+    pub user: Option<SteamUser>,
+    /// Owned/played games incl. installed ones (with playtime where known).
+    pub owned: Vec<OwnedGame>,
+    pub owned_source: OwnedSource,
+    /// Set when `appinfo.vdf` had a format GAMEVAULT does not know.
+    pub appinfo_unsupported: bool,
+}
+
+const STEAM_ID64_BASE: u64 = 76_561_197_960_265_728;
+
+/// Steam accounts that signed in on this PC (`config/loginusers.vdf`).
+pub fn read_users(steam_root: &Path) -> Vec<SteamUser> {
+    let file = steam_root.join("config").join("loginusers.vdf");
+    let Some(doc) = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| vdf::parse(&t))
+    else {
+        return Vec::new();
+    };
+    let Some(users) = doc.get("users") else {
+        return Vec::new();
+    };
+    let mut out: Vec<SteamUser> = users
+        .entries()
+        .iter()
+        .filter_map(|(id, v)| {
+            let id64: u64 = id.parse().ok()?;
+            let account = id64.checked_sub(STEAM_ID64_BASE)?;
+            Some(SteamUser {
+                steam_id64: id.clone(),
+                account_id: u32::try_from(account).ok()?,
+                persona_name: v
+                    .str("PersonaName")
+                    .or_else(|| v.str("AccountName"))
+                    .unwrap_or("")
+                    .to_string(),
+                most_recent: v.str("MostRecent") == Some("1"),
+            })
+        })
+        .collect();
+    out.sort_by_key(|u| !u.most_recent);
+    out
+}
+
+/// The account GAMEVAULT uses: the one chosen by the user, else the most recent one.
+pub fn pick_user(users: &[SteamUser], preferred: Option<&str>) -> Option<SteamUser> {
+    if let Some(p) = preferred.map(str::trim).filter(|p| !p.is_empty()) {
+        if let Some(u) = users.iter().find(|u| u.steam_id64 == p) {
+            return Some(u.clone());
+        }
+    }
+    users
+        .iter()
+        .find(|u| u.most_recent)
+        .or_else(|| users.first())
+        .cloned()
+}
+
+/// A game entry from `localconfig.vdf`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LocalApp {
+    pub app_id: String,
+    pub playtime_minutes: Option<i64>,
+    pub last_played: Option<i64>,
+}
+
+/// Games this account played on this PC, with playtime (`userdata/<id>/config/localconfig.vdf`).
+pub fn read_local_apps(steam_root: &Path, account_id: u32) -> Vec<LocalApp> {
+    let file = steam_root
+        .join("userdata")
+        .join(account_id.to_string())
+        .join("config")
+        .join("localconfig.vdf");
+    let Some(doc) = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| vdf::parse(&t))
+    else {
+        return Vec::new();
+    };
+    let apps = doc
+        .get("UserLocalConfigStore")
+        .and_then(|d| d.get("Software"))
+        .and_then(|d| d.get("Valve"))
+        .and_then(|d| d.get("Steam"))
+        .and_then(|d| d.get("apps"));
+    let Some(apps) = apps else { return Vec::new() };
+    apps.entries()
+        .iter()
+        .filter(|(id, _)| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
+        .map(|(id, v)| LocalApp {
+            app_id: id.clone(),
+            playtime_minutes: v.str("Playtime").and_then(|s| s.parse().ok()),
+            last_played: v
+                .str("LastPlayed")
+                .and_then(|s| s.parse().ok())
+                .filter(|t: &i64| *t > 0),
+        })
+        .collect()
+}
+
+/// Steam screenshot folders of an account: `(app_id, folder)`.
+pub fn screenshot_dirs(steam_root: &Path, account_id: u32) -> Vec<(String, PathBuf)> {
+    let base = steam_root
+        .join("userdata")
+        .join(account_id.to_string())
+        .join("760")
+        .join("remote");
+    let Ok(entries) = std::fs::read_dir(&base) else {
+        return Vec::new();
+    };
+    let mut out: Vec<_> = entries
+        .flatten()
+        .filter_map(|e| {
+            let id = e.file_name().to_string_lossy().into_owned();
+            let dir = e.path().join("screenshots");
+            (id.chars().all(|c| c.is_ascii_digit()) && dir.is_dir()).then_some((id, dir))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Builds the owned list from local files: installed games plus played games
+/// whose name and type are known from `appinfo.vdf`.
+fn local_owned(root: &Path, user: &SteamUser, installed: &[SteamGame]) -> (Vec<OwnedGame>, bool) {
+    let local = read_local_apps(root, user.account_id);
+    let wanted: HashSet<u32> = local.iter().filter_map(|a| a.app_id.parse().ok()).collect();
+    let (meta, unsupported) =
+        match appinfo::read(&root.join("appcache").join("appinfo.vdf"), &wanted) {
+            Ok(m) => (m, false),
+            Err(appinfo::AppInfoError::UnsupportedVersion(v)) => {
+                log::warn!(
+                "appinfo.vdf format {v:#x} is not supported – names of uninstalled games unknown"
+            );
+                (Default::default(), true)
+            }
+            Err(e) => {
+                log::warn!("{e}");
+                (Default::default(), false)
+            }
+        };
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for app in &local {
+        let installed_game = installed.iter().find(|g| g.app_id == app.app_id);
+        let name = match (
+            installed_game,
+            app.app_id.parse::<u32>().ok().and_then(|id| meta.get(&id)),
+        ) {
+            (Some(g), _) => g.name.clone(),
+            (None, Some(m)) if m.kind == "game" && is_game(&app.app_id, &m.name) => m.name.clone(),
+            _ => continue,
+        };
+        seen.insert(app.app_id.clone());
+        out.push(OwnedGame {
+            app_id: app.app_id.clone(),
+            name,
+            playtime_minutes: app.playtime_minutes,
+            last_played: app.last_played,
+        });
+    }
+    for g in installed {
+        if seen.insert(g.app_id.clone()) {
+            out.push(OwnedGame {
+                app_id: g.app_id.clone(),
+                name: g.name.clone(),
+                playtime_minutes: None,
+                last_played: None,
+            });
+        }
+    }
+    out.sort_by_key(|g| g.name.to_lowercase());
+    (out, unsupported)
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -235,6 +445,17 @@ pub fn scan(
     cancel: &AtomicBool,
     progress: &dyn Fn(ScanProgress),
 ) -> SteamScan {
+    scan_for_user(candidates, extra_libraries, None, cancel, progress)
+}
+
+/// Like [`scan`], but uses the given SteamID64 when several accounts exist.
+pub fn scan_for_user(
+    candidates: &[PathBuf],
+    extra_libraries: &[String],
+    preferred_user: Option<&str>,
+    cancel: &AtomicBool,
+    progress: &dyn Fn(ScanProgress),
+) -> SteamScan {
     let root = find_steam_root(candidates);
     let libraries = collect_libraries(root.as_deref(), extra_libraries);
     let mut result = SteamScan {
@@ -293,7 +514,47 @@ pub fn scan(
         });
     }
     result.games.sort_by_key(|g| g.name.to_lowercase());
+    if !result.cancelled {
+        if let Some(root) = result.steam_root.clone().map(PathBuf::from) {
+            result.user = pick_user(&read_users(&root), preferred_user);
+            if let Some(user) = result.user.clone() {
+                let (owned, unsupported) = local_owned(&root, &user, &result.games);
+                result.owned = owned;
+                result.appinfo_unsupported = unsupported;
+                result.owned_source = OwnedSource::Local;
+            }
+        }
+    }
     result
+}
+
+/// Merges the complete library from the Steam Web API into a local scan.
+pub fn merge_web_owned(scan: &mut SteamScan, web: Vec<OwnedGame>) {
+    let mut by_id: std::collections::HashMap<String, OwnedGame> = scan
+        .owned
+        .drain(..)
+        .map(|g| (g.app_id.clone(), g))
+        .collect();
+    for g in web {
+        if !is_game(&g.app_id, &g.name) {
+            continue;
+        }
+        match by_id.get_mut(&g.app_id) {
+            Some(existing) => {
+                // The Web API is authoritative for playtime across all PCs.
+                if g.playtime_minutes.is_some() {
+                    existing.playtime_minutes = g.playtime_minutes;
+                }
+                existing.last_played = g.last_played.or(existing.last_played);
+            }
+            None => {
+                by_id.insert(g.app_id.clone(), g);
+            }
+        }
+    }
+    scan.owned = by_id.into_values().collect();
+    scan.owned.sort_by_key(|g| g.name.to_lowercase());
+    scan.owned_source = OwnedSource::WebApi;
 }
 
 /// Images Steam already cached locally for an app.
@@ -453,7 +714,137 @@ pub(crate) mod tests {
             [0x89, b'P', b'N', b'G'],
         )
         .unwrap();
+        // Steam account, local playtime, appinfo names, screenshots
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::write(
+            root.join("config").join("loginusers.vdf"),
+            "\"users\"\n{\n\t\"76561198000000001\"\n\t{\n\t\t\"AccountName\"\t\"malik\"\n\t\t\"PersonaName\"\t\"Malik\"\n\t\t\"MostRecent\"\t\"1\"\n\t}\n\t\"76561198000000002\"\n\t{\n\t\t\"PersonaName\"\t\"Zweitkonto\"\n\t\t\"MostRecent\"\t\"0\"\n\t}\n}\n",
+        )
+        .unwrap();
+        let user_cfg = root
+            .join("userdata")
+            .join(ACCOUNT_ID.to_string())
+            .join("config");
+        std::fs::create_dir_all(&user_cfg).unwrap();
+        std::fs::write(
+            user_cfg.join("localconfig.vdf"),
+            "\"UserLocalConfigStore\"\n{\n\"Software\"\n{\n\"Valve\"\n{\n\"Steam\"\n{\n\"apps\"\n{\n\
+             \"359550\"\n{\n\"LastPlayed\"\t\"1764000000\"\n\"Playtime\"\t\"7200\"\n}\n\
+             \"1174180\"\n{\n\"LastPlayed\"\t\"1700000000\"\n\"Playtime\"\t\"3000\"\n}\n\
+             \"292030\"\n{\n\"Playtime\"\t\"6000\"\n}\n\
+             \"431960\"\n{\n\"Playtime\"\t\"50\"\n}\n\
+             \"777\"\n{\n\"Playtime\"\t\"5\"\n}\n\
+             }\n}\n}\n}\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("appcache").join("appinfo.vdf"),
+            super::appinfo::tests::build(
+                29,
+                &[
+                    (1174180, "Red Dead Redemption 2", "Game"),
+                    (292030, "The Witcher 3: Wild Hunt", "Game"),
+                    (431960, "Wallpaper Engine", "Application"),
+                ],
+            ),
+        )
+        .unwrap();
+        let shots = root
+            .join("userdata")
+            .join(ACCOUNT_ID.to_string())
+            .join("760")
+            .join("remote")
+            .join("359550")
+            .join("screenshots");
+        std::fs::create_dir_all(&shots).unwrap();
+        std::fs::write(shots.join("20261201120000_1.jpg"), [0xFF, 0xD8, 0xFF, 0xE0]).unwrap();
         (tmp, root)
+    }
+
+    pub const ACCOUNT_ID: u32 = 39_734_273;
+
+    #[test]
+    fn reads_account_playtime_and_uninstalled_games() {
+        let (_tmp, root) = fake_steam();
+        let users = read_users(&root);
+        assert_eq!(users.len(), 2);
+        assert_eq!(users[0].account_id, ACCOUNT_ID);
+        assert_eq!(users[0].persona_name, "Malik");
+        assert_eq!(
+            pick_user(&users, Some("76561198000000002"))
+                .unwrap()
+                .persona_name,
+            "Zweitkonto"
+        );
+        assert_eq!(
+            pick_user(&users, Some("nope")).unwrap().account_id,
+            ACCOUNT_ID
+        );
+
+        let scan = scan(
+            std::slice::from_ref(&root),
+            &[],
+            &AtomicBool::new(false),
+            &|_| {},
+        );
+        assert_eq!(scan.owned_source, OwnedSource::Local);
+        let names: Vec<_> = scan.owned.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "Cyberpunk 2077",
+                "Grand Theft Auto V Legacy",
+                "Red Dead Redemption 2",
+                "The Witcher 3: Wild Hunt",
+                "Tom Clancy's Rainbow Six Siege"
+            ],
+            "applications and unknown apps are left out"
+        );
+        let r6 = scan.owned.iter().find(|g| g.app_id == "359550").unwrap();
+        assert_eq!(
+            (r6.playtime_minutes, r6.last_played),
+            (Some(7200), Some(1_764_000_000))
+        );
+        assert_eq!(screenshot_dirs(&root, ACCOUNT_ID).len(), 1);
+        assert!(!scan.appinfo_unsupported);
+    }
+
+    #[test]
+    fn web_api_list_completes_the_library() {
+        let (_tmp, root) = fake_steam();
+        let mut scan = scan(&[root], &[], &AtomicBool::new(false), &|_| {});
+        merge_web_owned(
+            &mut scan,
+            vec![
+                OwnedGame {
+                    app_id: "359550".into(),
+                    name: "Tom Clancy's Rainbow Six Siege".into(),
+                    playtime_minutes: Some(9000),
+                    last_played: None,
+                },
+                OwnedGame {
+                    app_id: "620".into(),
+                    name: "Portal 2".into(),
+                    playtime_minutes: Some(0),
+                    last_played: None,
+                },
+                OwnedGame {
+                    app_id: "228980".into(),
+                    name: "Steamworks Common Redistributables".into(),
+                    playtime_minutes: None,
+                    last_played: None,
+                },
+            ],
+        );
+        assert_eq!(scan.owned_source, OwnedSource::WebApi);
+        assert_eq!(scan.owned.len(), 6);
+        let r6 = scan.owned.iter().find(|g| g.app_id == "359550").unwrap();
+        assert_eq!(r6.playtime_minutes, Some(9000));
+        assert_eq!(
+            r6.last_played,
+            Some(1_764_000_000),
+            "local value kept when the API has none"
+        );
     }
 
     #[test]

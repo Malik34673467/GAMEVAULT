@@ -3,14 +3,32 @@
 
 import { convertFileSrc, invoke as tauriInvoke, isTauri } from "@tauri-apps/api/core";
 import type {
+  Achievement,
+  AchievementOverview,
   AppInfo,
   AppNotification,
+  BackupInfo,
+  BackupOverview,
+  Bucket,
+  Challenge,
+  ChallengeInput,
+  Dashboard,
   ImportItem,
   ImportReport,
   IntegrationsInfo,
+  JobsState,
+  LibraryScanReport,
+  MediaItem,
+  MediaPage,
+  MediaQuery,
+  MediaScanReport,
+  MediaUpdate,
   RunningGame,
-  ScanReport,
   Session,
+  SessionPage,
+  StatsRange,
+  SuggestedFolder,
+  SyncReport,
   UpdateInfo,
   UpdateStatus,
   ArtworkKind,
@@ -113,9 +131,44 @@ export const api = {
   setCollectionCover: (id: number, gameId: number | null) => call<void>("collection_set_cover", { id, gameId }),
 
   integrationsInfo: () => call<IntegrationsInfo>("integrations_info"),
-  steamScan: () => call<ScanReport>("steam_scan"),
-  steamScanCancel: () => call<void>("steam_scan_cancel"),
-  steamImport: (items: ImportItem[]) => call<ImportReport>("steam_import", { items }),
+  steamSetApiKey: (key: string | null) => call<void>("steam_set_api_key", { key }),
+  libraryScan: () => call<LibraryScanReport>("library_scan"),
+  libraryScanCancel: () => call<void>("library_scan_cancel"),
+  libraryImport: (items: ImportItem[]) => call<ImportReport>("library_import", { items }),
+  enrichStart: () => call<void>("enrich_start"),
+  jobsState: () => call<JobsState>("jobs_state"),
+
+  statsDashboard: (range: StatsRange) => call<Dashboard>("stats_dashboard", { range }),
+  statsCalendar: (range: StatsRange) => call<Bucket[]>("stats_calendar", { range }),
+  statsSessions: (range: StatsRange, gameId: number | null, limit: number, offset: number) =>
+    call<SessionPage>("stats_sessions", { range, gameId, limit, offset }),
+
+  achievementsOverview: () => call<AchievementOverview>("achievements_overview"),
+  achievementsForGame: (gameId: number) => call<Achievement[]>("achievements_for_game", { gameId }),
+  achievementsSync: (gameId: number | null) => call<SyncReport>("achievements_sync", { gameId }),
+  achievementsSyncCancel: () => call<void>("achievements_sync_cancel"),
+  challenges: (gameId: number | null) => call<Challenge[]>("challenges_list", { gameId }),
+  createChallenge: (input: ChallengeInput) => call<Challenge>("challenge_create", { input }),
+  updateChallenge: (id: number, input: ChallengeInput) => call<Challenge>("challenge_update", { id, input }),
+  setChallengeDone: (id: number, done: boolean) => call<Challenge>("challenge_set_done", { id, done }),
+  deleteChallenge: (id: number) => call<void>("challenge_delete", { id }),
+
+  mediaQuery: (query: MediaQuery) => call<MediaPage>("media_query", { query }),
+  mediaGames: () => call<NamedItem[]>("media_games"),
+  mediaUpdate: (id: number, update: MediaUpdate) => call<MediaItem>("media_update", { id, update }),
+  mediaRemove: (ids: number[]) => call<number>("media_remove", { ids }),
+  mediaImport: (paths: string[]) => call<number>("media_import", { paths }),
+  mediaScan: () => call<MediaScanReport>("media_scan"),
+  mediaThumbnail: (id: number) => call<string | null>("media_thumbnail", { id }),
+  mediaOpen: (id: number) => call<void>("media_open", { id }),
+  mediaReveal: (id: number) => call<void>("media_reveal", { id }),
+  mediaSuggestedDirs: () => call<SuggestedFolder[]>("media_suggested_dirs"),
+
+  backupsOverview: () => call<BackupOverview>("backups_overview"),
+  backupCreate: () => call<BackupInfo>("backup_create"),
+  backupDelete: (fileName: string) => call<void>("backup_delete", { fileName }),
+  backupRestore: (fileName: string) => call<void>("backup_restore", { fileName }),
+  backupOpenFolder: () => call<void>("backup_open_folder"),
 
   trackingRunning: () => call<RunningGame[]>("tracking_running"),
   sessions: (gameId: number) => call<Session[]>("sessions_list", { gameId }),
@@ -137,6 +190,18 @@ export async function pickFile(filterName: string, extensions: string[]): Promis
   const { open } = await import("@tauri-apps/plugin-dialog");
   const res = await open({ multiple: false, directory: false, filters: [{ name: filterName, extensions }] });
   return typeof res === "string" ? res : null;
+}
+
+/** Native file picker for several files. Returns `[]` when cancelled. */
+export async function pickFiles(filterName: string, extensions: string[]): Promise<string[]> {
+  if (!hasBackend) {
+    const r = window.prompt(`${filterName} (${extensions.join(", ")})`);
+    return r ? [r] : [];
+  }
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const res = await open({ multiple: true, directory: false, filters: [{ name: filterName, extensions }] });
+  if (Array.isArray(res)) return res;
+  return typeof res === "string" ? [res] : [];
 }
 
 export async function pickFolder(): Promise<string | null> {

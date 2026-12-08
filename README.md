@@ -5,7 +5,8 @@
 GAMEVAULT ist ein Gaming-Launcher für Windows 10/11: alle Spiele, alle Plattformen, alle Infos an einem Ort.
 Gebaut mit Tauri 2, React + TypeScript, Rust und SQLite. Alle Daten bleiben lokal auf deinem PC.
 
-> Stand: **Version 0.3.0 – Phase 1 bis 3 fertig** (Fundament, Kern-Bibliothek, Steam + Spielzeit + Auto-Updater).
+> Stand: **Version 0.4.0 – Phase 1 bis 6 fertig** (Fundament, Kern-Bibliothek, Steam + Spielzeit, alle Launcher,
+> Statistiken, Erfolge & Galerie) plus Datensicherung, die eine Deinstallation übersteht.
 > Was noch fehlt, steht in [`PHASES.md`](PHASES.md) und [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md).
 
 ## Was schon funktioniert
@@ -23,8 +24,12 @@ Gebaut mit Tauri 2, React + TypeScript, Rust und SQLite. Alle Daten bleiben loka
 - Duplikat-Schutz: gleiche `.exe` wird abgelehnt, gleicher Titel muss bestätigt werden
 - Globale Suche (Strg + K) mit Tastatursteuerung und Suchverlauf
 - Benachrichtigungen (gelesen/ungelesen, löschen), Startseite mit „Im Fokus“, Statistik-Kacheln, Carousels
-- **Steam-Import:** installierte Steam-Spiele automatisch finden (alle Bibliotheken), mit Bildern aus Steams Cache,
-  Start über Steam, Rescan ohne Datenverlust
+- **Import aus allen Launchern:** Steam (auch nicht installierte Spiele, Steam-Spielzeit, Bilder und Infos),
+  Epic, Ubisoft Connect, EA App, GOG, Xbox/Microsoft Store und Battle.net – Rescan ohne Datenverlust
+- **Statistiken:** Zeiträume, Diagramme (Tag/Woche/Monat, Tageszeit, Plattform, Genre), Aktivitätskalender, Sitzungsverlauf
+- **Erfolge:** Steam-Erfolge (mit eigenem API-Schlüssel) und eigene Herausforderungen
+- **Galerie:** Screenshots und Videos (Steam + eigene Ordner), Vollbild, Filter, Tags – Originale bleiben unangetastet
+- **Datensicherung:** tägliche Sicherung nach `Dokumente\GAMEVAULT\Backups`, Wiederherstellung nach Neuinstallation
 - **Spielzeit-Erfassung:** erkennt laufende Spiele automatisch, Sitzungsverlauf, Statistik pro Spiel, Absturz-sicher
 - **Einrichtungsassistent** beim ersten Start
 - **Auto-Updater** über GitHub Releases (Einrichtung: [`UPDATES.md`](UPDATES.md))

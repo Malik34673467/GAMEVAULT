@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import {
+  Download,
   Edit3,
   FolderOpen,
   Heart,
@@ -16,10 +17,10 @@ import {
 } from "lucide-react";
 import { useLanguage, useT } from "../i18n";
 import { actions } from "../lib/actions";
-import { fileUrl, pickFile } from "../lib/api";
+import { api, fileUrl, pickFile } from "../lib/api";
 import { data, isDemo } from "../lib/data";
 import { cn, formatBytes, formatDate, formatPlaytime, formatRelative, hueFor } from "../lib/format";
-import { launchGame, openGameFolder, toggleFavorite } from "../lib/gameActions";
+import { canInstall, installGame, launchGame, openGameFolder, toggleFavorite } from "../lib/gameActions";
 import { openMenuAt, type MenuItem } from "../components/ui/Menu";
 import { openDialog } from "../stores/dialogs";
 import { useLibrary } from "../stores/library";
@@ -28,13 +29,14 @@ import { useSettings } from "../stores/settings";
 import { toast } from "../stores/toast";
 import type { CompletionStatus, GameDetails } from "../types/api";
 import { GameCover } from "../components/games/GameCover";
-import { StatsTab } from "../components/games/StatsTab";
+const StatsTab = lazy(() => import("../components/games/StatsTab").then((m) => ({ default: m.StatsTab })));
+import { ChallengeList, GameAchievements } from "../components/insights/AchievementParts";
 import { useTracking } from "../stores/tracking";
 import { Button, IconButton } from "../components/ui/Button";
 import { Badge, EmptyState, Skeleton } from "../components/ui/Feedback";
 import { Select, TextArea } from "../components/ui/Form";
 
-type Tab = "overview" | "stats" | "personal";
+type Tab = "overview" | "stats" | "achievements" | "personal";
 
 export function GameDetailsPage({ gameId }: { gameId: number }) {
   const t = useT();
@@ -75,7 +77,7 @@ export function GameDetailsPage({ gameId }: { gameId: number }) {
       <Header game={game} />
       <div className="px-8">
         <div role="tablist" className="mb-7 flex gap-6 border-b border-line">
-          {(["overview", "stats", "personal"] as Tab[]).map((id) => (
+          {(["overview", "stats", "achievements", "personal"] as Tab[]).map((id) => (
             <button
               key={id}
               role="tab"
@@ -92,7 +94,12 @@ export function GameDetailsPage({ gameId }: { gameId: number }) {
           ))}
         </div>
         {tab === "overview" && <Overview game={game} />}
-        {tab === "stats" && <StatsTab game={game} onChange={setGame} />}
+        {tab === "stats" && (
+          <Suspense fallback={null}>
+            <StatsTab game={game} onChange={setGame} />
+          </Suspense>
+        )}
+        {tab === "achievements" && <AchievementsTab game={game} />}
         {tab === "personal" && <Personal game={game} onChange={setGame} />}
       </div>
     </div>
@@ -106,7 +113,7 @@ function Header({ game }: { game: GameDetails }) {
   const waiting = useTracking((s) => game.id in s.waiting);
   const logo = fileUrl(game.logoPath);
   const bg = fileUrl(game.backgroundPath);
-  const coverBlur = !bg ? fileUrl(game.coverPath) : null;
+  const coverBlur = !bg ? (fileUrl(game.coverPath) ?? fileUrl(game.bannerPath)) : null;
   const hue = hueFor(game.title);
 
   const chooseArtwork = async (kind: "cover" | "background") => {
@@ -156,7 +163,7 @@ function Header({ game }: { game: GameDetails }) {
 
       <div className="relative flex items-end gap-8 px-8 pt-24 pb-8">
         <div className="w-48 shrink-0 shadow-2xl">
-          <GameCover title={game.title} path={game.coverPath} className="text-[18px] ring-1 ring-white/10" />
+          <GameCover title={game.title} path={game.coverPath} banner={game.bannerPath} className="text-[18px] ring-1 ring-white/10" />
         </div>
         <div className="min-w-0 flex-1 pb-1">
           <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -190,6 +197,11 @@ function Header({ game }: { game: GameDetails }) {
           </div>
 
           <div className="mt-6 flex flex-wrap items-center gap-2.5">
+            {canInstall(game) ? (
+              <Button variant="primary" size="lg" className="min-w-40" icon={<Download className="size-5" />} onClick={() => void installGame(game)}>
+                {t("game.install").toUpperCase()}
+              </Button>
+            ) : (
             <Button
               variant="primary"
               size="lg"
@@ -201,6 +213,7 @@ function Header({ game }: { game: GameDetails }) {
             >
               {running ? t("game.running").toUpperCase() : t("game.play").toUpperCase()}
             </Button>
+            )}
             <IconButton
               label={game.isFavorite ? t("game.unfavorite") : t("game.favorite")}
               className="size-11 border border-line bg-elevated/70"
@@ -228,6 +241,20 @@ function Header({ game }: { game: GameDetails }) {
         </div>
       </div>
     </section>
+  );
+}
+
+function AchievementsTab({ game }: { game: GameDetails }) {
+  const [keySet, setKeySet] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (isDemo()) return setKeySet(false);
+    api.integrationsInfo().then((i) => setKeySet(i.steamApiKeySet)).catch(() => setKeySet(false));
+  }, []);
+  return (
+    <div className="space-y-8 pb-10">
+      {keySet != null && <GameAchievements game={game} apiKeySet={keySet} />}
+      <ChallengeList gameId={game.id} />
+    </div>
   );
 }
 
@@ -321,7 +348,15 @@ function Overview({ game }: { game: GameDetails }) {
           {game.sizeBytes != null && <InfoRow label={t("game.size")}>{formatBytes(game.sizeBytes, lang)}</InfoRow>}
           <InfoRow label={t("game.playtime")}>
             {formatPlaytime(game.playtimeSeconds, lang)}
-            {game.sessionCount === 0 && <span className="block text-xs text-muted">{t("game.notTracked")}</span>}
+            {game.externalPlaytimeSeconds != null && (
+              <span className="block text-xs text-muted">
+                {t("game.playtimeSources", {
+                  tracked: formatPlaytime(game.trackedSeconds, lang),
+                  steam: formatPlaytime(game.externalPlaytimeSeconds, lang),
+                })}
+              </span>
+            )}
+            {game.sessionCount === 0 && game.externalPlaytimeSeconds == null && <span className="block text-xs text-muted">{t("game.notTracked")}</span>}
           </InfoRow>
           <InfoRow label={t("game.lastPlayed")}>{formatRelative(game.lastPlayedAt, lang)}</InfoRow>
           <InfoRow label={t("game.addedAt")}>{formatDate(game.addedAt, lang)}</InfoRow>

@@ -25,6 +25,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "tracking",
         sql: include_str!("../../migrations/0002_tracking.sql"),
     },
+    Migration {
+        version: 3,
+        name: "platforms_stats_media",
+        sql: include_str!("../../migrations/0003_platforms_stats_media.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {
@@ -139,7 +144,7 @@ mod tests {
         )
         .unwrap();
         migrate(&mut conn).unwrap();
-        assert_eq!(current_version(&conn).unwrap(), 2);
+        assert_eq!(current_version(&conn).unwrap(), latest_version());
         let (title, secs): (String, i64) = conn
             .query_row(
                 "SELECT g.title, s.duration_seconds FROM games g JOIN game_sessions s ON s.game_id = g.id",
@@ -153,6 +158,12 @@ mod tests {
         conn.execute(
             "INSERT INTO process_mappings(game_id, process_name) VALUES (1, 'hades.exe')",
             [],
+        )
+        .unwrap();
+        // v3 tables accept data for the old game
+        conn.execute_batch(
+            "INSERT INTO external_playtime(game_id, source, minutes) VALUES (1, 'steam', 90);
+             INSERT INTO challenges(game_id, title, kind, target_minutes) VALUES (1, 'Escape', 'playtime', 600);",
         )
         .unwrap();
     }

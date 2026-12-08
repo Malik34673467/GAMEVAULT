@@ -17,6 +17,24 @@ use gamevault_core::Database;
 use crate::commands;
 use crate::state::{AppPaths, AppState};
 
+/// `library_import` without the follow-up background job (needs the real runtime).
+#[tauri::command]
+async fn library_import_no_events(
+    state: tauri::State<'_, AppState>,
+    items: Vec<gamevault_core::services::import::ImportItem>,
+) -> crate::state::ApiResult<gamevault_core::services::steam::ImportReport> {
+    let (scan, _) = state
+        .last_scan
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| crate::state::payload("validation", Some("scan_required"), "no scan"))?;
+    let art = state.paths.artwork_dir.clone();
+    state
+        .with_db(move |db| gamevault_core::services::import::import(db, &art, &scan, &items))
+        .await
+}
+
 struct Harness {
     _dir: tempfile::TempDir,
     window: WebviewWindow<MockRuntime>,
@@ -28,7 +46,13 @@ fn harness() -> Harness {
         data_dir: dir.path().to_path_buf(),
         db_file: dir.path().join("gamevault.db"),
         artwork_dir: dir.path().join("artwork"),
+        thumbs_dir: dir.path().join("thumbs"),
         log_dir: dir.path().join("logs"),
+        default_backup_dir: dir
+            .path()
+            .join("Documents")
+            .join("GAMEVAULT")
+            .join("Backups"),
     };
     let db = Database::open(&paths.db_file).unwrap();
     let app = mock_builder()
@@ -41,6 +65,9 @@ fn harness() -> Harness {
             scan_cancel: Arc::default(),
             last_scan: Arc::default(),
             pending_update: Default::default(),
+            http: Arc::new(gamevault_core::http::NetHttp::new("test")),
+            jobs: Default::default(),
+            restore_outcome: Default::default(),
         })
         // Every command that does not need the real window/opener.
         .invoke_handler(tauri::generate_handler![
@@ -73,10 +100,29 @@ fn harness() -> Harness {
             commands::notifications_list,
             commands::notifications_mark_read,
             commands::notifications_clear,
-            commands::integrations_info,
-            commands::steam_scan,
-            commands::steam_scan_cancel,
-            commands::steam_import,
+            crate::platform_cmds::integrations_info,
+            crate::platform_cmds::steam_set_api_key,
+            crate::platform_cmds::library_scan,
+            crate::platform_cmds::library_scan_cancel,
+            crate::platform_cmds::jobs_state,
+            crate::insight_cmds::stats_dashboard,
+            crate::insight_cmds::stats_calendar,
+            crate::insight_cmds::stats_sessions,
+            crate::insight_cmds::achievements_overview,
+            crate::insight_cmds::achievements_for_game,
+            crate::insight_cmds::challenges_list,
+            crate::insight_cmds::challenge_create,
+            crate::insight_cmds::challenge_update,
+            crate::insight_cmds::challenge_set_done,
+            crate::insight_cmds::challenge_delete,
+            crate::media_cmds::media_query,
+            crate::media_cmds::media_games,
+            crate::media_cmds::media_update,
+            crate::media_cmds::media_remove,
+            crate::media_cmds::media_thumbnail,
+            crate::backup_cmds::backups_overview,
+            crate::backup_cmds::backup_delete,
+            library_import_no_events,
             commands::tracking_running,
             commands::sessions_list,
             commands::session_delete,
@@ -461,8 +507,8 @@ fn steam_scan_and_import_through_ipc() {
     // Import before any scan is refused.
     let err = call(
         &h,
-        "steam_import",
-        json!({ "items": [{ "appId": "359550", "linkToGameId": null }] }),
+        "library_import_no_events",
+        json!({ "items": [{ "platformId": "steam", "externalId": "359550", "linkToGameId": null }] }),
     )
     .unwrap_err();
     assert_eq!(err["reason"], "scan_required");
@@ -473,18 +519,22 @@ fn steam_scan_and_import_through_ipc() {
         "settings_set",
         json!({ "key": "steamExtraLibraries", "value": [lib.to_string_lossy()] }),
     );
-    let report = ok(&h, "steam_scan", json!({}));
+    let report = ok(&h, "library_scan", json!({}));
     let games = report["games"].as_array().unwrap();
     assert_eq!(games.len(), 1);
-    assert_eq!(games[0]["appId"], "359550");
-    assert_eq!(games[0]["name"], "Rainbow Six Siege");
+    assert_eq!(games[0]["platformId"], "steam");
+    assert_eq!(games[0]["externalId"], "359550");
+    assert_eq!(games[0]["title"], "Rainbow Six Siege");
+    assert_eq!(games[0]["installed"], true);
     assert_eq!(games[0]["existing"], Value::Null);
-    assert_eq!(report["libraries"][0]["accessible"], true);
+    assert_eq!(report["steam"]["libraries"][0]["accessible"], true);
+    assert_eq!(report["platforms"][0]["status"], "found");
+    assert_eq!(report["platforms"].as_array().unwrap().len(), 7);
 
     let r = ok(
         &h,
-        "steam_import",
-        json!({ "items": [{ "appId": "359550", "linkToGameId": null }] }),
+        "library_import_no_events",
+        json!({ "items": [{ "platformId": "steam", "externalId": "359550", "linkToGameId": null }] }),
     );
     assert_eq!(r["imported"], 1);
     let list = ok(
@@ -493,19 +543,31 @@ fn steam_scan_and_import_through_ipc() {
         json!({ "query": { "platforms": ["steam"] } }),
     );
     assert_eq!(list[0]["title"], "Rainbow Six Siege");
+    assert_eq!(list[0]["bannerPath"], Value::Null);
     let g = ok(&h, "game_get", json!({ "id": list[0]["id"] }));
     assert_eq!(g["launchUri"], "steam://rungameid/359550");
     assert_eq!(g["trackingEnabled"], true);
     assert_eq!(g["processNames"], json!([]));
+    assert_eq!(g["platformGameId"], "359550");
+    assert_eq!(g["trackedSeconds"], 0);
 
     // Rescan marks it as already imported.
-    let again = ok(&h, "steam_scan", json!({}));
+    let again = ok(&h, "library_scan", json!({}));
     assert_eq!(again["games"][0]["existing"]["gameId"], list[0]["id"]);
-    ok(&h, "steam_scan_cancel", json!({}));
+    ok(&h, "library_scan_cancel", json!({}));
 
     let info = ok(&h, "integrations_info", json!({}));
-    assert_eq!(info["steam"]["gameCount"], 1);
+    assert_eq!(info["states"][0]["platformId"], "steam");
+    assert_eq!(info["states"][0]["gameCount"], 1);
     assert_eq!(info["adapters"][0]["capabilities"]["launching"], true);
+    assert_eq!(info["steamApiKeySet"], false);
+    let jobs = ok(&h, "jobs_state", json!({}));
+    assert_eq!(jobs["enrich"], false);
+
+    // Invalid keys are refused before anything is stored.
+    let err = call(&h, "steam_set_api_key", json!({ "key": "nope" })).unwrap_err();
+    assert_eq!(err["reason"], "invalid_api_key");
+    ok(&h, "steam_set_api_key", json!({ "key": null }));
 
     // Personal tracking settings via api.updatePersonal
     let p = ok(
@@ -515,6 +577,100 @@ fn steam_scan_and_import_through_ipc() {
     );
     assert_eq!(p["trackingEnabled"], false);
     assert_eq!(p["processNames"], json!(["RainbowSix.exe"]));
+}
+
+#[test]
+fn statistics_challenges_gallery_and_backups_contract() {
+    let h = harness();
+    let g = ok(
+        &h,
+        "game_add_manual",
+        json!({ "input": { "title": "Hades" }, "allowPossibleDuplicate": false }),
+    );
+    let d = ok(
+        &h,
+        "stats_dashboard",
+        json!({ "range": { "from": "2026-01-01", "to": null } }),
+    );
+    assert_eq!(d["playtimeSeconds"], 0);
+    assert_eq!(d["library"]["totalGames"], 1);
+    assert_eq!(d["daily"], json!([]));
+    let err = call(
+        &h,
+        "stats_dashboard",
+        json!({ "range": { "from": "gestern" } }),
+    )
+    .unwrap_err();
+    assert_eq!(err["reason"], "invalid_date");
+    assert_eq!(ok(&h, "stats_calendar", json!({ "range": {} })), json!([]));
+    let page = ok(
+        &h,
+        "stats_sessions",
+        json!({ "range": {}, "gameId": null, "limit": 50, "offset": 0 }),
+    );
+    assert_eq!(page["total"], 0);
+
+    let o = ok(&h, "achievements_overview", json!({}));
+    assert_eq!(o["total"], 0);
+    assert_eq!(
+        ok(&h, "achievements_for_game", json!({ "gameId": g["id"] })),
+        json!([])
+    );
+
+    let c = ok(
+        &h,
+        "challenge_create",
+        json!({ "input": { "gameId": g["id"], "title": "10 Stunden", "kind": "playtime", "targetMinutes": 600, "notes": null } }),
+    );
+    assert_eq!(c["progress"], 0.0);
+    assert_eq!(c["gameTitle"], "Hades");
+    let c2 = ok(
+        &h,
+        "challenge_update",
+        json!({ "id": c["id"], "input": { "gameId": null, "title": "Frei", "kind": "custom" } }),
+    );
+    assert_eq!(c2["kind"], "custom");
+    let done = ok(
+        &h,
+        "challenge_set_done",
+        json!({ "id": c["id"], "done": true }),
+    );
+    assert!(done["completedAt"].is_string());
+    assert_eq!(
+        ok(&h, "challenges_list", json!({ "gameId": null }))
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    ok(&h, "challenge_delete", json!({ "id": c["id"] }));
+
+    let m = ok(
+        &h,
+        "media_query",
+        json!({ "query": { "favoritesOnly": false } }),
+    );
+    assert_eq!(m["total"], 0);
+    assert_eq!(ok(&h, "media_games", json!({})), json!([]));
+    assert_eq!(
+        call(
+            &h,
+            "media_update",
+            json!({ "id": 1, "update": { "isFavorite": true } })
+        )
+        .unwrap_err()["code"],
+        "not_found"
+    );
+    assert_eq!(ok(&h, "media_remove", json!({ "ids": [1] })), 0);
+
+    let b = ok(&h, "backups_overview", json!({}));
+    assert!(b["dir"].as_str().unwrap().ends_with("Backups"));
+    assert_eq!(b["backups"], json!([]));
+    assert_eq!(b["lastRestore"], Value::Null);
+    assert_eq!(
+        call(&h, "backup_delete", json!({ "fileName": "../../x.db" })).unwrap_err()["code"],
+        "not_found"
+    );
 }
 
 #[test]

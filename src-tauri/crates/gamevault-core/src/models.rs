@@ -74,6 +74,8 @@ pub struct GameSummary {
     pub cover_path: Option<String>,
     pub genres: Vec<String>,
     pub completion_status: CompletionStatus,
+    /// Wide store image, used when no cover exists.
+    pub banner_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -112,6 +114,13 @@ pub struct GameDetails {
     pub process_names: Vec<String>,
     pub session_count: i64,
     pub updated_at: String,
+    /// Playtime recorded by GAMEVAULT itself.
+    pub tracked_seconds: i64,
+    /// Playtime the launcher reports (e.g. Steam), if known.
+    pub external_playtime_seconds: Option<i64>,
+    pub external_last_played_at: Option<String>,
+    /// ID on the platform (Steam App ID …) for imported games.
+    pub platform_game_id: Option<String>,
 }
 
 /// Input for manually adding a game or editing its library data.

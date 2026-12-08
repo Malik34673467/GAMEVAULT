@@ -63,7 +63,7 @@ export function LibraryPage() {
             <p className="mt-0.5 text-[13px] text-muted">{loading ? "…" : t("library.resultCount", { n: games.length })}</p>
           </div>
           <div className="flex gap-2.5">
-            <Button icon={<Download className="size-4" />} onClick={() => openDialog({ kind: "steamImport" })}>
+            <Button icon={<Download className="size-4" />} onClick={() => openDialog({ kind: "import" })}>
               {t("library.importSteam")}
             </Button>
             <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => openDialog({ kind: "addGame" })}>
@@ -95,7 +95,7 @@ export function LibraryPage() {
                 text={t("library.emptyText")}
                 action={
                   <div className="flex gap-2.5">
-                    <Button variant="primary" icon={<Download className="size-4" />} onClick={() => openDialog({ kind: "steamImport" })}>
+                    <Button variant="primary" icon={<Download className="size-4" />} onClick={() => openDialog({ kind: "import" })}>
                       {t("library.importSteam")}
                     </Button>
                     <Button icon={<Plus className="size-4" />} onClick={() => openDialog({ kind: "addGame" })}>

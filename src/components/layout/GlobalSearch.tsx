@@ -205,7 +205,7 @@ export function GlobalSearch() {
               {r.kind === "game" && (
                 <>
                   <div className="w-7 shrink-0">
-                    <GameCover title={r.game.title} path={r.game.coverPath} rounded="rounded" showTitle={false} className="text-[6px]" />
+                    <GameCover title={r.game.title} path={r.game.coverPath} banner={r.game.bannerPath} rounded="rounded" showTitle={false} className="text-[6px]" />
                   </div>
                   <span className="truncate font-medium">{r.game.title}</span>
                   <span className="ml-auto shrink-0 text-xs text-muted">{t(`platforms.${r.game.platformId}`)}</span>

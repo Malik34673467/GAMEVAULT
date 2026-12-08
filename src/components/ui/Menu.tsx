@@ -75,7 +75,7 @@ export function MenuHost() {
       ref={ref}
       role="menu"
       style={{ left: pos.x, top: pos.y }}
-      className="gv-pop-in fixed z-[60] min-w-56 rounded-xl border border-line bg-elevated p-1.5 shadow-gv"
+      className="gv-pop-in fixed z-[88] min-w-56 rounded-xl border border-line bg-elevated p-1.5 shadow-gv"
       onContextMenu={(e) => e.preventDefault()}
     >
       {open.items.map((item, i) => {

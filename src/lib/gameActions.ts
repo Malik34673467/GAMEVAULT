@@ -2,7 +2,7 @@
 // the details page and the dashboard.
 
 import { createElement } from "react";
-import { Edit3, FolderOpen, Heart, HeartOff, Info, Layers, Play, Trash2, X } from "lucide-react";
+import { Download, Edit3, FolderOpen, Heart, HeartOff, Info, Layers, Play, Trash2, X } from "lucide-react";
 import { translate, currentLanguage } from "../i18n";
 import { actions } from "./actions";
 import { openDialog } from "../stores/dialogs";
@@ -41,6 +41,24 @@ export async function launchGame(game: Pick<GameSummary, "id" | "title">) {
   }
 }
 
+/** Uninstalled Steam games: Steam opens its install dialog for the game. */
+export function canInstall(game: Pick<GameSummary, "isInstalled" | "platformId">): boolean {
+  return !game.isInstalled && game.platformId === "steam";
+}
+
+export async function installGame(game: Pick<GameSummary, "id" | "title">) {
+  if (launching.has(game.id)) return;
+  launching.add(game.id);
+  try {
+    await actions.launch(game.id);
+    toast.info(t("game.installViaSteam", { title: game.title }));
+  } catch (e) {
+    toast.error(e);
+  } finally {
+    launching.delete(game.id);
+  }
+}
+
 export async function toggleFavorite(game: Pick<GameSummary, "id" | "isFavorite">) {
   try {
     await actions.setFavorite(game.id, !game.isFavorite);
@@ -60,7 +78,9 @@ export async function openGameFolder(id: number) {
 /** Context menu entries for a game. */
 export function gameMenuItems(game: GameSummary, opts: { collectionId?: number | null } = {}): MenuItem[] {
   const items: MenuItem[] = [
-    { label: t("game.play"), icon: icon(Play), onSelect: () => void launchGame(game), disabled: !game.isInstalled },
+    canInstall(game)
+      ? { label: t("game.install"), icon: icon(Download), onSelect: () => void installGame(game) }
+      : { label: t("game.play"), icon: icon(Play), onSelect: () => void launchGame(game), disabled: !game.isInstalled },
     { label: t("game.details"), icon: icon(Info), onSelect: () => useNav.getState().navigate("game", game.id) },
     { type: "separator" },
     {

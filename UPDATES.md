@@ -103,3 +103,21 @@ Unter **Actions** im Repo siehst du den Build (ca. 10–20 Minuten). Danach gibt
 
 Beim Prüfen auf Updates fragt GAMEVAULT nur die Datei `latest.json` deines GitHub-Repos ab. Es werden keine
 Bibliotheks- oder Nutzungsdaten gesendet. Die automatische Prüfung beim Start lässt sich in den Einstellungen abschalten.
+
+
+## Neue Version veröffentlichen
+
+1. Claude erhöht die Versionsnummer (z. B. 0.4.0 → 0.4.1) und überträgt die Dateien.
+2. Im Projektordner:
+   ```powershell
+   git add -A
+   git commit -m "GAMEVAULT 0.4.1"
+   git push
+   git tag v0.4.1
+   git push origin v0.4.1
+   ```
+3. Unter **Actions** warten, bis der Build grün ist. Das Release erscheint unter **Releases**.
+4. Installierte GAMEVAULT-Versionen zeigen beim nächsten Start das Update an.
+
+> **Hinweis zu 0.3.0 → 0.4.0:** In 0.3.0 war das Update-Plugin nicht aktiv. 0.4.0 muss deshalb **einmal von Hand**
+> installiert werden (Setup aus dem Release herunterladen). Ab 0.4.0 laufen Updates automatisch.

@@ -23,6 +23,18 @@ export const DEFAULT_SETTINGS: Settings = {
   steamEnabled: true,
   steamExtraLibraries: [],
   autoUpdateCheck: true,
+  onlineMetadata: true,
+  disabledPlatforms: [],
+  steamUserId: null,
+  achievementsAutoSync: true,
+  mediaDirs: [],
+  mediaAutoScan: true,
+  mediaSteamScreenshots: true,
+  backupAuto: true,
+  backupKeep: 10,
+  backupDir: null,
+  statsRange: "30d",
+  galleryView: "grid",
 };
 
 interface SettingsState {

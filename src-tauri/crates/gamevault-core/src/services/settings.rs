@@ -55,7 +55,44 @@ fn validate(key: &str, value: &Value) -> CoreResult<()> {
         | "setupCompleted"
         | "trackingEnabled"
         | "steamEnabled"
-        | "autoUpdateCheck" => value.is_boolean(),
+        | "autoUpdateCheck"
+        | "onlineMetadata"
+        | "achievementsAutoSync"
+        | "mediaAutoScan"
+        | "mediaSteamScreenshots"
+        | "backupAuto" => value.is_boolean(),
+        "disabledPlatforms" => {
+            string_list(value, 10, 20)
+                && value
+                    .as_array()
+                    .map(|a| {
+                        a.iter().all(|e| {
+                            crate::integrations::SCANNABLE.contains(&e.as_str().unwrap_or(""))
+                        })
+                    })
+                    .unwrap_or(false)
+        }
+        "mediaDirs" => string_list(value, 20, 500),
+        "steamUserId" => {
+            value.is_null()
+                || value
+                    .as_str()
+                    .map(|s| s.len() == 17 && s.chars().all(|c| c.is_ascii_digit()))
+                    .unwrap_or(false)
+        }
+        "backupKeep" => value
+            .as_i64()
+            .map(|n| (3..=60).contains(&n))
+            .unwrap_or(false),
+        "backupDir" => {
+            value.is_null()
+                || value
+                    .as_str()
+                    .map(|s| !s.trim().is_empty() && s.len() <= 500)
+                    .unwrap_or(false)
+        }
+        "statsRange" => one_of(value, &["today", "7d", "30d", "90d", "12m", "all"]),
+        "galleryView" => one_of(value, &["grid", "list"]),
         "processExclusions" => string_list(value, 50, 100),
         "steamExtraLibraries" => string_list(value, 20, 500),
         "libraryView" => one_of(value, &["grid", "list"]),
@@ -123,7 +160,19 @@ pub fn defaults() -> Map<String, Value> {
         "processExclusions": [],
         "steamEnabled": true,
         "steamExtraLibraries": [],
-        "autoUpdateCheck": true
+        "autoUpdateCheck": true,
+        "onlineMetadata": true,
+        "disabledPlatforms": [],
+        "steamUserId": null,
+        "achievementsAutoSync": true,
+        "mediaDirs": [],
+        "mediaAutoScan": true,
+        "mediaSteamScreenshots": true,
+        "backupAuto": true,
+        "backupKeep": 10,
+        "backupDir": null,
+        "statsRange": "30d",
+        "galleryView": "grid"
         // "language" intentionally has no default: the UI detects the
         // Windows language on first start and stores it.
     });
@@ -170,6 +219,17 @@ pub fn reset(db: &Database, key: &str) -> CoreResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_default_is_valid() {
+        for (k, v) in defaults() {
+            validate(&k, &v).unwrap_or_else(|e| panic!("{k}: {e}"));
+        }
+        assert!(validate("disabledPlatforms", &json!(["epic", "xbox"])).is_ok());
+        assert!(validate("disabledPlatforms", &json!(["manual"])).is_err());
+        assert!(validate("steamUserId", &json!("123")).is_err());
+        assert!(validate("backupKeep", &json!(2)).is_err());
+    }
 
     #[test]
     fn returns_defaults_when_nothing_is_stored() {

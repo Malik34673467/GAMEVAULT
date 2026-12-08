@@ -4,19 +4,48 @@ import { cn, hueFor, initials } from "../../lib/format";
 
 /**
  * Vertical 2:3 cover. Real artwork keeps its aspect ratio (object-cover crops,
- * never stretches). Without artwork a generated placeholder is shown.
+ * never stretches). Without a cover, a wide store image (banner) is shown in
+ * the middle of a blurred copy of itself; without any artwork a generated
+ * placeholder is shown.
  */
 export const GameCover = memo(function GameCover(props: {
   title: string;
   path: string | null;
+  banner?: string | null;
   className?: string;
   rounded?: string;
   showTitle?: boolean;
 }) {
-  const url = fileUrl(props.path);
+  const coverUrl = fileUrl(props.path);
+  const bannerUrl = fileUrl(props.banner ?? null);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [bannerFailed, setBannerFailed] = useState(false);
   const hue = hueFor(props.title);
+  const url = coverUrl && !failed ? coverUrl : null;
+
+  if (!url && bannerUrl && !bannerFailed) {
+    return (
+      <div className={cn("relative aspect-[2/3] w-full overflow-hidden bg-card", props.rounded ?? "rounded-xl", props.className)}>
+        <img src={bannerUrl} alt="" aria-hidden className="absolute inset-0 size-full scale-125 object-cover opacity-60 blur-xl" />
+        <div className="absolute inset-0 bg-black/35" />
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-[0.6em] p-[0.5em]">
+          <img
+            src={bannerUrl}
+            alt={props.title}
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+            onError={() => setBannerFailed(true)}
+            className="w-full rounded-[0.3em] object-contain shadow-lg"
+          />
+          {props.showTitle !== false && (
+            <span className="line-clamp-2 text-center text-[0.8em] leading-tight font-semibold text-white/90">{props.title}</span>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -37,7 +66,7 @@ export const GameCover = memo(function GameCover(props: {
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_80%_10%,rgba(255,255,255,0.14),transparent_45%)]" />
         </div>
       )}
-      {url && !failed && (
+      {url && (
         <img
           src={url}
           alt={props.title}

@@ -31,6 +31,10 @@ pub fn validate_uri(uri: &str) -> CoreResult<String> {
     if u.len() > MAX_URI {
         return Err(CoreError::validation("launchUri", "too_long"));
     }
+    // Microsoft Store / Xbox games: strictly `shell:AppsFolder\<family>!<app>`.
+    if crate::integrations::xbox::is_store_uri(u) {
+        return Ok(u.to_string());
+    }
     let lower = u.to_ascii_lowercase();
     if !ALLOWED_SCHEMES.iter().any(|s| lower.starts_with(s)) {
         return Err(CoreError::validation("launchUri", "unsupported_uri"));

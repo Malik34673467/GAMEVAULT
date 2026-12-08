@@ -587,7 +587,9 @@ mod tests {
         let no = vec![];
         let t0 = 1_800_000_000;
 
-        let ev = t.tick(&db, &targets, &[game.clone()], &no, t0).unwrap();
+        let ev = t
+            .tick(&db, &targets, std::slice::from_ref(&game), &no, t0)
+            .unwrap();
         assert!(matches!(ev[..], [TrackEvent::Started { .. }]));
         assert_eq!(t.running().len(), 1);
         // two processes of the same game -> still one session
@@ -623,7 +625,7 @@ mod tests {
         );
 
         // a 3-second blip is discarded
-        t.tick(&db, &targets, &[game.clone()], &no, t0 + 1000)
+        t.tick(&db, &targets, std::slice::from_ref(&game), &no, t0 + 1000)
             .unwrap();
         let ev = t.tick(&db, &targets, &[], &no, t0 + 1003).unwrap();
         assert!(matches!(
@@ -706,8 +708,9 @@ mod tests {
         let game = proc(42, &dir.join("game.bin").to_string_lossy());
         let mut t = Tracker::default();
         let t0 = 1_800_000_000;
-        t.tick(&db, &targets, &[game.clone()], &[], t0).unwrap();
-        t.tick(&db, &targets, &[game.clone()], &[], t0 + 600)
+        t.tick(&db, &targets, std::slice::from_ref(&game), &[], t0)
+            .unwrap();
+        t.tick(&db, &targets, std::slice::from_ref(&game), &[], t0 + 600)
             .unwrap(); // heartbeat written
         t.tick(&db, &targets, &[game], &[], t0 + 610).unwrap(); // not yet persisted
         drop(t); // GAMEVAULT crashes

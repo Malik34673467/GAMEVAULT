@@ -35,11 +35,21 @@ WITH lib AS (
     COALESCE(p.is_favorite, 0) AS is_favorite,
     COALESCE(p.completion_status, 'none') AS completion_status,
     p.notes AS notes,
-    COALESCE((SELECT SUM(s.duration_seconds) FROM game_sessions s
-              WHERE s.game_id = g.id AND s.duration_seconds IS NOT NULL), 0) AS playtime,
-    (SELECT MAX(s.started_at) FROM game_sessions s WHERE s.game_id = g.id) AS last_played,
+    -- Effective playtime: GAMEVAULT sessions or the launcher's own value,
+    -- whichever is larger (the launcher already counts tracked sessions).
+    MAX(
+      COALESCE((SELECT SUM(s.duration_seconds) FROM game_sessions s
+                WHERE s.game_id = g.id AND s.duration_seconds IS NOT NULL), 0),
+      COALESCE((SELECT MAX(e.minutes) * 60 FROM external_playtime e WHERE e.game_id = g.id), 0)
+    ) AS playtime,
+    (SELECT MAX(x) FROM (
+       SELECT MAX(s.started_at) AS x FROM game_sessions s WHERE s.game_id = g.id
+       UNION ALL
+       SELECT MAX(e.last_played_at) FROM external_playtime e WHERE e.game_id = g.id)) AS last_played,
     (SELECT a.file_path FROM artwork a WHERE a.game_id = g.id AND a.kind = 'cover'
        ORDER BY a.source = 'custom' DESC LIMIT 1) AS cover_path,
+    (SELECT a.file_path FROM artwork a WHERE a.game_id = g.id AND a.kind = 'banner'
+       ORDER BY a.source = 'custom' DESC LIMIT 1) AS banner_path,
     (SELECT group_concat(name, char(31)) FROM (
        SELECT ge.name FROM game_genres gg JOIN genres ge ON ge.id = gg.genre_id
        WHERE gg.game_id = g.id ORDER BY ge.name COLLATE NOCASE)) AS genre_names,
@@ -53,7 +63,7 @@ WITH lib AS (
 
 const SUMMARY_COLUMNS: &str =
     "id, title, platform_id, is_installed, is_favorite, playtime, last_played,
-    created_at, cover_path, genre_names, completion_status";
+    created_at, cover_path, genre_names, completion_status, banner_path";
 
 fn split_names(s: Option<String>) -> Vec<String> {
     s.map(|s| s.split(SEP).map(str::to_string).collect())
@@ -73,6 +83,7 @@ fn summary_from_row(r: &Row<'_>) -> rusqlite::Result<GameSummary> {
         cover_path: r.get(8)?,
         genres: split_names(r.get(9)?),
         completion_status: CompletionStatus::parse(&r.get::<_, String>(10)?),
+        banner_path: r.get(11)?,
     })
 }
 
@@ -204,7 +215,7 @@ pub fn overview(db: &Database) -> CoreResult<LibraryOverview> {
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     let total_playtime_seconds: i64 = conn.query_row(
-        "SELECT COALESCE(SUM(duration_seconds), 0) FROM game_sessions WHERE duration_seconds IS NOT NULL",
+        &format!("{LIBRARY_CTE} SELECT COALESCE(SUM(playtime), 0) FROM lib"),
         [],
         |r| r.get(0),
     )?;
@@ -216,10 +227,10 @@ pub fn overview(db: &Database) -> CoreResult<LibraryOverview> {
     )?;
     let most_played = conn
         .query_row(
-            "SELECT g.id, g.title, SUM(s.duration_seconds) AS t
-             FROM game_sessions s JOIN games g ON g.id = s.game_id
-             WHERE s.duration_seconds IS NOT NULL
-             GROUP BY g.id HAVING t > 0 ORDER BY t DESC LIMIT 1",
+            &format!(
+                "{LIBRARY_CTE} SELECT id, title, playtime FROM lib WHERE playtime > 0
+             ORDER BY playtime DESC, sort_title LIMIT 1"
+            ),
             [],
             |r| {
                 Ok(MostPlayed {
@@ -368,6 +379,23 @@ fn get_game_conn(conn: &Connection, id: i64) -> CoreResult<GameDetails> {
         [id],
         |r| r.get(0),
     )?;
+    let tracked_seconds: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(duration_seconds), 0) FROM game_sessions
+         WHERE game_id = ?1 AND duration_seconds IS NOT NULL",
+        [id],
+        |r| r.get(0),
+    )?;
+    let (external_playtime_seconds, external_last_played_at): (Option<i64>, Option<String>) = conn
+        .query_row(
+            "SELECT MAX(minutes) * 60, MAX(last_played_at) FROM external_playtime WHERE game_id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+    let platform_game_id: Option<String> = conn.query_row(
+        "SELECT platform_game_id FROM games WHERE id = ?1",
+        [id],
+        |r| r.get(0),
+    )?;
 
     Ok(GameDetails {
         summary,
@@ -389,6 +417,10 @@ fn get_game_conn(conn: &Connection, id: i64) -> CoreResult<GameDetails> {
         process_names,
         session_count,
         updated_at,
+        tracked_seconds,
+        external_playtime_seconds,
+        external_last_played_at,
+        platform_game_id,
     })
 }
 

@@ -1,6 +1,6 @@
 [package]
 name = "gamevault-core"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "GAMEVAULT core services (database, library, settings) – independent of the UI layer"
 
@@ -11,6 +11,9 @@ serde_json = "1"
 thiserror = "2"
 log = "0.4"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"

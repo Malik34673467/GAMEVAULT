@@ -1,8 +1,8 @@
 import { memo } from "react";
-import { Heart, Play } from "lucide-react";
+import { Download, Heart, Play } from "lucide-react";
 import { useLanguage, useT } from "../../i18n";
 import { formatPlaytime, cn } from "../../lib/format";
-import { gameMenuItems, launchGame, toggleFavorite } from "../../lib/gameActions";
+import { canInstall, gameMenuItems, installGame, launchGame, toggleFavorite } from "../../lib/gameActions";
 import { useMenu } from "../ui/Menu";
 import { useNav } from "../../stores/nav";
 import { useSettings } from "../../stores/settings";
@@ -35,7 +35,7 @@ export const GameCard = memo(function GameCard({ game, collectionId }: { game: G
           aria-label={game.title}
         >
           <div className={cn("relative", !game.isInstalled && "opacity-60 grayscale-[35%] transition group-hover:opacity-90 group-hover:grayscale-0")}>
-            <GameCover title={game.title} path={game.coverPath} className="ring-1 ring-white/5" />
+            <GameCover title={game.title} path={game.coverPath} banner={game.bannerPath} className="ring-1 ring-white/5" />
             <div className="pointer-events-none absolute inset-0 rounded-xl bg-gradient-to-t from-black/55 via-transparent to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
           </div>
         </button>
@@ -55,6 +55,17 @@ export const GameCard = memo(function GameCard({ game, collectionId }: { game: G
             className="absolute bottom-2.5 left-2.5 flex size-10 translate-y-1 items-center justify-center rounded-full bg-accent text-accent-fg opacity-0 shadow-lg transition-all duration-200 group-focus-within:translate-y-0 group-focus-within:opacity-100 group-hover:translate-y-0 group-hover:opacity-100 hover:brightness-110"
           >
             <Play className="ml-0.5 size-4.5 fill-current" />
+          </button>
+        )}
+        {canInstall(game) && (
+          <button
+            type="button"
+            onClick={() => void installGame(game)}
+            title={t("game.install")}
+            aria-label={`${t("game.install")}: ${game.title}`}
+            className="absolute bottom-2.5 left-2.5 flex size-10 translate-y-1 items-center justify-center rounded-full bg-black/70 text-white opacity-0 shadow-lg backdrop-blur-sm transition-all duration-200 group-focus-within:translate-y-0 group-focus-within:opacity-100 group-hover:translate-y-0 group-hover:opacity-100 hover:bg-accent hover:text-accent-fg"
+          >
+            <Download className="size-4.5" />
           </button>
         )}
         <button

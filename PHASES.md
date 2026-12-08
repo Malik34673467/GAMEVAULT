@@ -27,11 +27,25 @@
 - [ ] Auf Windows bestätigt: Steam-Spiele importiert, gestartet, Spielzeit erfasst *(Test durch Malik)*
 - [ ] GitHub-Repo + Signierschlüssel eingerichtet, erstes Release installiert *(siehe UPDATES.md)*
 
-## Phase 4 – Weitere Plattformen
-- [ ] Epic · [ ] Ubisoft · [ ] EA · [ ] GOG · [ ] Xbox · [ ] Battle.net
+## ✅ Phase 4 – Weitere Plattformen
+- [x] Epic · [x] Ubisoft · [x] EA · [x] GOG · [x] Xbox · [x] Battle.net (je eigener Adapter mit eigenen Tests)
+- [x] Gemeinsamer Import für alle Launcher, Status pro Plattform, abschaltbar
+- [ ] Auf Windows bestätigt: Spiele der installierten Launcher erkannt und gestartet *(Test durch Malik)*
 
-## Phase 5 – Statistiken
-## Phase 6 – Erfolge & Medien
+## ✅ Phase 5 – Statistiken
+- [x] Globales Dashboard, Zeitfilter inkl. eigenem Zeitraum
+- [x] Diagramme (Tag/Woche/Monat, Tageszeit, Plattform, Genre, Top-Spiele), Aktivitätskalender
+- [x] Sitzungsverlauf, Statistik pro Spiel mit Verlauf
+
+## ✅ Phase 6 – Erfolge & Medien
+- [x] Steam-Erfolge (Web API mit eigenem Schlüssel), ehrliche Anzeige für andere Plattformen
+- [x] Eigene Herausforderungen
+- [x] Galerie mit Screenshot-Erkennung (Steam + eigene Ordner), Videos, Vollbild, Filter, Tags
+
+## ✅ Zusätzlich in 0.4.0
+- [x] Steam: nicht installierte Spiele, Steam-Spielzeit, Bilder und Infos aus dem Internet
+- [x] Datensicherung außerhalb des App-Ordners, Wiederherstellung nach Neuinstallation
+
 ## Phase 7 – Mods & Backups
 ## Phase 8 – Anpassung (Dashboard, Themes, Tray, globale Kürzel, Windows-Benachrichtigungen)
 ## Phase 9 – Feinschliff & Release (Auto-Updater bereits in Phase 3 erledigt)

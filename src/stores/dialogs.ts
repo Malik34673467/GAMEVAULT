@@ -9,7 +9,8 @@ type Dialog =
   | { kind: "renameCollection"; id: number; name: string }
   | { kind: "deleteCollection"; id: number; name: string }
   | { kind: "featuredGame" }
-  | { kind: "steamImport" };
+  | { kind: "import" }
+  | { kind: "challenge"; gameId?: number | null; challengeId?: number };
 
 interface DialogState {
   dialog: Dialog | null;

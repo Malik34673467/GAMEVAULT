@@ -16,7 +16,8 @@ import { EmptyState } from "../ui/Feedback";
 import { ConfirmDialog, Modal, PromptDialog } from "../ui/Modal";
 import { GameCover } from "./GameCover";
 import { GameFormDialog } from "./GameFormDialog";
-import { SteamImportDialog } from "./SteamImport";
+import { ImportDialog } from "./ImportGames";
+import { ChallengeDialog } from "../insights/ChallengeDialog";
 
 /** Renders whichever global dialog is open. */
 export function DialogHost() {
@@ -40,8 +41,10 @@ export function DialogHost() {
       return <DeleteCollectionDialog id={dialog.id} name={dialog.name} onClose={onClose} />;
     case "featuredGame":
       return <FeaturedGameDialog onClose={onClose} />;
-    case "steamImport":
-      return <SteamImportDialog onClose={onClose} />;
+    case "import":
+      return <ImportDialog onClose={onClose} />;
+    case "challenge":
+      return <ChallengeDialog gameId={dialog.gameId ?? null} challengeId={dialog.challengeId ?? null} onClose={onClose} />;
   }
 }
 
@@ -224,7 +227,7 @@ function FeaturedGameDialog({ onClose }: { onClose: () => void }) {
             onClick={() => choose(g.id)}
             className={cn("rounded-xl p-1 text-left", featured === g.id ? "ring-2 ring-accent" : "hover:bg-elevated")}
           >
-            <GameCover title={g.title} path={g.coverPath} className="text-[10px]" />
+            <GameCover title={g.title} path={g.coverPath} banner={g.bannerPath} className="text-[10px]" />
             <p className="mt-1.5 truncate px-0.5 text-xs">{g.title}</p>
           </button>
         ))}

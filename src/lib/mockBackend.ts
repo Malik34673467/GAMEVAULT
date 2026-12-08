@@ -5,6 +5,7 @@
 // desktop app; nothing here is persisted.
 
 import type {
+  PlatformId,
   AppNotification,
   Collection,
   ErrorPayload,
@@ -36,6 +37,18 @@ const settings: Record<string, unknown> = {
   steamEnabled: true,
   steamExtraLibraries: [],
   autoUpdateCheck: true,
+  onlineMetadata: true,
+  disabledPlatforms: [],
+  steamUserId: null,
+  achievementsAutoSync: true,
+  mediaDirs: [],
+  mediaAutoScan: true,
+  mediaSteamScreenshots: true,
+  backupAuto: true,
+  backupKeep: 10,
+  backupDir: null,
+  statsRange: "30d",
+  galleryView: "grid",
 };
 
 // Tiny event bus so the preview can show scan progress.
@@ -47,10 +60,13 @@ export function mockListen(name: string, handler: (p: unknown) => void): () => v
 }
 const emit = (name: string, payload: unknown) => listeners.get(name)?.forEach((h) => h(payload));
 
-const previewSteam = [
-  { appId: "1091500", name: "Cyberpunk 2077", installDir: "D:\\SteamLibrary\\steamapps\\common\\Cyberpunk 2077", sizeBytes: 70 * 1024 ** 3, library: "D:\\SteamLibrary" },
-  { appId: "359550", name: "Tom Clancy's Rainbow Six Siege", installDir: "D:\\SteamLibrary\\steamapps\\common\\Tom Clancy's Rainbow Six Siege", sizeBytes: 61 * 1024 ** 3, library: "D:\\SteamLibrary" },
-  { appId: "271590", name: "Grand Theft Auto V Legacy", installDir: "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Grand Theft Auto V", sizeBytes: 95 * 1024 ** 3, library: "C:\\Program Files (x86)\\Steam" },
+const previewCandidates: Array<{ platformId: PlatformId; externalId: string; title: string; installDir: string | null; sizeBytes: number | null; installed: boolean; playtimeMinutes: number | null; uri: string }> = [
+  { platformId: "steam", externalId: "1091500", title: "Cyberpunk 2077", installDir: "D:\\SteamLibrary\\steamapps\\common\\Cyberpunk 2077", sizeBytes: 70 * 1024 ** 3, installed: true, playtimeMinutes: 6120, uri: "steam://rungameid/1091500" },
+  { platformId: "steam", externalId: "359550", title: "Tom Clancy's Rainbow Six Siege", installDir: "D:\\SteamLibrary\\steamapps\\common\\Tom Clancy's Rainbow Six Siege", sizeBytes: 61 * 1024 ** 3, installed: true, playtimeMinutes: 18000, uri: "steam://rungameid/359550" },
+  { platformId: "steam", externalId: "1174180", title: "Red Dead Redemption 2", installDir: null, sizeBytes: null, installed: false, playtimeMinutes: 4200, uri: "steam://rungameid/1174180" },
+  { platformId: "steam", externalId: "292030", title: "The Witcher 3: Wild Hunt", installDir: null, sizeBytes: null, installed: false, playtimeMinutes: 900, uri: "steam://rungameid/292030" },
+  { platformId: "epic", externalId: "Fortnite", title: "Fortnite", installDir: "C:\\Program Files\\Epic Games\\Fortnite", sizeBytes: 32 * 1024 ** 3, installed: true, playtimeMinutes: null, uri: "com.epicgames.launcher://apps/Fortnite?action=launch&silent=true" },
+  { platformId: "ubisoft", externalId: "13504", title: "Assassin's Creed Valhalla", installDir: "D:\\Ubisoft\\ACV", sizeBytes: null, installed: true, playtimeMinutes: null, uri: "uplay://launch/13504/0" },
 ];
 const games: GameDetails[] = [];
 let collections: Collection[] = [];
@@ -138,6 +154,7 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
       lastPlayedAt: null, addedAt: now(), coverPath: null, genres: [], completionStatus: "none", description: null,
       developer: null, publisher: null, releaseDate: null, installPath: null, sizeBytes: null, launch: null, launchUri: null, tags: [], logoPath: null, trackingEnabled: true, processNames: [],
       rating: null, notes: null, backgroundPath: null, collectionIds: [], sessionCount: 0, updatedAt: now(),
+      bannerPath: null, trackedSeconds: 0, externalPlaytimeSeconds: null, externalLastPlayedAt: null, platformGameId: null,
     };
     applyInput(g, input);
     games.push(g);
@@ -217,58 +234,112 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
     c.coverGameId = (a.gameId as number | null) ?? null;
   },
   integrations_info: () => ({
-    adapters: [{ platformId: "steam", available: true, capabilities: { detection: true, installInfo: true, launching: true, metadata: false, artwork: true, achievements: false, externalPlaytime: false } }],
-    steam: { platformId: "steam", lastScanAt: null, status: null, details: null, gameCount: games.filter((g) => g.platformId === "steam").length },
+    adapters: (["steam", "epic", "ubisoft", "ea", "gog", "xbox", "battlenet"] as PlatformId[]).map((p) => ({
+      platformId: p,
+      available: true,
+      capabilities: { detection: true, installInfo: p === "steam" || p === "epic", launching: true, metadata: p === "steam", artwork: p === "steam", achievements: p === "steam", externalPlaytime: p === "steam", ownedGames: p === "steam" },
+    })),
+    states: (["steam", "epic", "ubisoft", "ea", "gog", "xbox", "battlenet"] as PlatformId[]).map((p) => ({
+      platformId: p, lastScanAt: null, status: p === "steam" || p === "epic" || p === "ubisoft" ? "ok" : "not_found", details: null, gameCount: games.filter((g) => g.platformId === p).length,
+    })),
     steamRoot: "C:\\Program Files (x86)\\Steam",
+    steamUsers: [{ steamId64: "76561198000000001", accountId: 39734273, personaName: "Preview", mostRecent: true }],
+    steamUser: { steamId64: "76561198000000001", accountId: 39734273, personaName: "Preview", mostRecent: true },
+    steamApiKeySet: false,
   }),
-  steam_scan: async () => {
-    const libs = ["C:\\Program Files (x86)\\Steam", "D:\\SteamLibrary"];
-    for (let i = 0; i < libs.length; i++) {
-      emit("gv://steam-scan", { library: libs[i], libraryIndex: i, libraryCount: libs.length, found: i });
-      await new Promise((r) => setTimeout(r, 400));
+  steam_set_api_key: (a) => (a.key && String(a.key).length !== 32 ? fail("validation", { reason: "invalid_api_key" }) : undefined),
+  library_scan: async () => {
+    const ids: PlatformId[] = ["steam", "epic", "ubisoft", "ea", "gog", "xbox", "battlenet"];
+    for (let i = 0; i < ids.length; i++) {
+      emit("gv://library-scan", { platformId: ids[i], index: i, count: ids.length });
+      await new Promise((r) => setTimeout(r, 150));
     }
     return {
-      steamRoot: libs[0],
-      libraries: libs.map((path) => ({ path, accessible: true, gameCount: 0 })),
-      games: previewSteam.map((g) => {
-        const existing = games.find((x) => x.platformId === "steam" && x.launchUri?.endsWith(g.appId));
-        const match = games.find((x) => x.platformId === "manual" && x.title.toLowerCase().includes(g.name.split(" ")[0]!.toLowerCase()));
-        return { ...g, existing: existing ? { gameId: existing.id, title: existing.title } : null, possibleMatch: !existing && match ? { gameId: match.id, title: match.title } : null };
+      platforms: ids.map((p) => ({
+        platformId: p,
+        status: p === "steam" || p === "epic" || p === "ubisoft" ? "found" : "notInstalled",
+        found: previewCandidates.filter((c) => c.platformId === p).length,
+        skipped: 0,
+      })),
+      games: previewCandidates.map((c) => {
+        const existing = games.find((x) => x.platformId === c.platformId && x.launchUri === c.uri);
+        const match = games.find((x) => x.platformId === "manual" && x.title.toLowerCase().includes(c.title.split(" ")[0]!.toLowerCase()));
+        return {
+          platformId: c.platformId, externalId: c.externalId, title: c.title, installDir: c.installDir, sizeBytes: c.sizeBytes,
+          installed: c.installed, playtimeMinutes: c.playtimeMinutes,
+          existing: existing ? { gameId: existing.id, title: existing.title } : null,
+          possibleMatch: !existing && match ? { gameId: match.id, title: match.title } : null,
+        };
       }),
-      unreadableManifests: 0,
+      steam: {
+        steamRoot: "C:\\Program Files (x86)\\Steam",
+        libraries: [{ path: "C:\\Program Files (x86)\\Steam", accessible: true, gameCount: 0 }, { path: "D:\\SteamLibrary", accessible: true, gameCount: 2 }],
+        user: { steamId64: "76561198000000001", accountId: 39734273, personaName: "Preview", mostRecent: true },
+        ownedSource: "local", unreadableManifests: 0, appinfoUnsupported: false, webError: null,
+      },
       cancelled: false,
     };
   },
-  steam_scan_cancel: () => undefined,
-  steam_import: (a) => {
+  library_scan_cancel: () => undefined,
+  library_import: (a) => {
     let imported = 0;
     let linked = 0;
-    for (const item of a.items as Array<{ appId: string; linkToGameId: number | null }>) {
-      const s = previewSteam.find((g) => g.appId === item.appId)!;
+    for (const item of a.items as Array<{ platformId: PlatformId; externalId: string; linkToGameId: number | null }>) {
+      const c = previewCandidates.find((g) => g.platformId === item.platformId && g.externalId === item.externalId)!;
       if (item.linkToGameId != null) {
         const g = find(item.linkToGameId);
-        g.platformId = "steam";
-        g.launchUri = `steam://rungameid/${s.appId}`;
+        g.platformId = c.platformId;
+        g.launchUri = c.uri;
         linked++;
         continue;
       }
       games.push({
-        id: nextId++, title: s.name, platformId: "steam", isInstalled: true, isFavorite: false, playtimeSeconds: 0,
-        lastPlayedAt: null, addedAt: now(), coverPath: null, genres: [], completionStatus: "none", description: null,
-        developer: null, publisher: null, releaseDate: null, installPath: s.installDir, sizeBytes: s.sizeBytes, launch: null,
-        launchUri: `steam://rungameid/${s.appId}`, tags: [], logoPath: null, trackingEnabled: true, processNames: [],
+        id: nextId++, title: c.title, platformId: c.platformId, isInstalled: c.installed, isFavorite: false,
+        playtimeSeconds: (c.playtimeMinutes ?? 0) * 60, lastPlayedAt: null, addedAt: now(), coverPath: null, bannerPath: null, genres: [],
+        completionStatus: "none", description: null, developer: null, publisher: null, releaseDate: null, installPath: c.installDir,
+        sizeBytes: c.sizeBytes, launch: null, launchUri: c.uri, tags: [], logoPath: null, trackingEnabled: true, processNames: [],
         rating: null, notes: null, backgroundPath: null, collectionIds: [], sessionCount: 0, updatedAt: now(),
+        trackedSeconds: 0, externalPlaytimeSeconds: c.playtimeMinutes != null ? c.playtimeMinutes * 60 : null, externalLastPlayedAt: null, platformGameId: c.externalId,
       });
       imported++;
     }
-    notifications.unshift({ id: nextId++, kind: "steam_import", params: { count: imported + linked }, isRead: false, createdAt: now() });
+    notifications.unshift({ id: nextId++, kind: "platform_import", params: { count: imported + linked }, isRead: false, createdAt: now() });
     return { imported, linked, updated: 0, markedUninstalled: 0 };
   },
+  enrich_start: () => undefined,
+  jobs_state: () => ({ enrich: false, achievements: false, media: false, backup: false }),
+  stats_dashboard: () => previewDashboard(),
+  stats_calendar: () => previewDays().map((d) => ({ key: d.key, seconds: d.seconds, sessions: d.sessions })),
+  stats_sessions: () => ({ rows: [], total: 0 }),
+  achievements_overview: () => ({ unlocked: 0, total: 0, gamesWithAchievements: 0, perfectGames: 0, recent: [], games: [], lastSyncAt: null }),
+  achievements_for_game: () => [],
+  achievements_sync: () => fail("validation", { reason: "api_key_missing" }),
+  achievements_sync_cancel: () => undefined,
+  challenges_list: () => [],
+  challenge_create: () => fail("validation", { reason: "not_configured" }),
+  challenge_update: () => fail("not_found"),
+  challenge_set_done: () => fail("not_found"),
+  challenge_delete: () => undefined,
+  media_query: () => ({ items: [], total: 0 }),
+  media_games: () => [],
+  media_update: () => fail("not_found"),
+  media_remove: () => 0,
+  media_import: () => 0,
+  media_scan: () => ({ added: 0, updated: 0, removed: 0, missing: 0, unreadableDirs: [] }),
+  media_thumbnail: () => null,
+  media_open: () => undefined,
+  media_reveal: () => undefined,
+  media_suggested_dirs: () => [{ path: "C:\\Users\\Preview\\Videos\\Captures", kind: "xbox" }],
+  backups_overview: () => ({ dir: "C:\\Users\\Preview\\Documents\\GAMEVAULT\\Backups", defaultDir: "", backups: [], lastRestore: null }),
+  backup_create: () => fail("io"),
+  backup_delete: () => undefined,
+  backup_restore: () => undefined,
+  backup_open_folder: () => undefined,
   tracking_running: () => [],
   sessions_list: () => [],
   session_delete: () => undefined,
   session_correct: () => undefined,
-  update_status: () => ({ configured: false, currentVersion: "0.3.0" }),
+  update_status: () => ({ configured: false, currentVersion: "0.4.0" }),
   update_check: () => fail("update", { reason: "not_configured" }),
   update_install: () => fail("update", { reason: "no_update" }),
   notifications_list: () => [...notifications],
@@ -279,6 +350,47 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
     notifications = a.id == null ? [] : notifications.filter((n) => n.id !== a.id);
   },
 };
+
+/** Fictional preview numbers so the statistics layout can be checked in a browser. */
+function previewDays() {
+  const out: Array<{ key: string; seconds: number; sessions: number }> = [];
+  const d = new Date();
+  for (let i = 0; i < 365; i++) {
+    const day = new Date(d.getFullYear(), d.getMonth(), d.getDate() - i);
+    const seed = (day.getDate() * 37 + day.getMonth() * 11) % 10;
+    if (seed < 4) continue;
+    const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+    out.push({ key, seconds: seed * 1500 + (i % 7) * 600, sessions: 1 + (seed % 3) });
+  }
+  return out.reverse();
+}
+
+function previewDashboard() {
+  const days = previewDays().slice(-30);
+  const total = days.reduce((a, b) => a + b.seconds, 0);
+  const sessions = days.reduce((a, b) => a + b.sessions, 0);
+  const months = new Map<string, { seconds: number; sessions: number }>();
+  for (const d of days) {
+    const k = d.key.slice(0, 7);
+    const m = months.get(k) ?? { seconds: 0, sessions: 0 };
+    months.set(k, { seconds: m.seconds + d.seconds, sessions: m.sessions + d.sessions });
+  }
+  return {
+    from: null, to: null, playtimeSeconds: total, sessionCount: sessions, averageSessionSeconds: Math.round(total / Math.max(sessions, 1)),
+    longestSessionSeconds: 4 * 3600, gamesPlayed: 4, activeDays: days.length,
+    mostPlayed: { gameId: 1, title: "Preview Game", platformId: "steam", seconds: Math.round(total * 0.4), sessions: 12, coverPath: null, bannerPath: null },
+    lastPlayed: { gameId: 1, title: "Preview Game", at: new Date().toISOString() },
+    library: { totalGames: games.length, installedGames: games.filter((g) => g.isInstalled).length, totalSessions: sessions, trackedSeconds: total, effectiveSeconds: total * 3, externalSeconds: total * 2.5 },
+    daily: days, weekly: [], monthly: [...months].map(([key, v]) => ({ key, ...v })),
+    hours: [["18", 3], ["19", 5], ["20", 8], ["21", 9], ["22", 6], ["23", 2], ["14", 2]].map(([k, n]) => ({ key: k as string, seconds: (n as number) * 3000, sessions: n as number })),
+    platforms: [{ key: "steam", seconds: Math.round(total * 0.7), games: 3 }, { key: "epic", seconds: Math.round(total * 0.3), games: 1 }],
+    genres: [{ key: "RPG", seconds: Math.round(total * 0.5), games: 2 }, { key: "Shooter", seconds: Math.round(total * 0.3), games: 1 }],
+    topGames: [
+      { gameId: 1, title: "Preview Game", platformId: "steam", seconds: Math.round(total * 0.4), sessions: 12, coverPath: null, bannerPath: null },
+      { gameId: 2, title: "Second Game", platformId: "epic", seconds: Math.round(total * 0.3), sessions: 8, coverPath: null, bannerPath: null },
+    ],
+  };
+}
 
 export async function mockInvoke<T>(cmd: string, args: Args = {}): Promise<T> {
   await new Promise((r) => setTimeout(r, 40));

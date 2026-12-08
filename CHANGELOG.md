@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.4.0 – Phasen 4–6, komplette Steam-Bibliothek, Datensicherung (2026-12-08)
+
+### Steam: alles übernehmen
+- **Auch nicht installierte Spiele:** Steam-Konto wird aus `loginusers.vdf` erkannt; Spiele, die auf diesem PC
+  gespielt wurden, kommen aus `localconfig.vdf`, ihre Namen aus Steams `appinfo.vdf` (Formate v27–v29, offline)
+- **Optionaler Steam-API-Schlüssel:** komplette Bibliothek inkl. nie gestarteter Spiele, genaue Spielzeit über alle PCs,
+  Erfolge. Gespeichert verschlüsselt in der Windows-Anmeldeinformationsverwaltung – nie in Datenbank, Backup oder Log
+- **Steam-Spielzeit & „zuletzt gespielt“** werden übernommen und getrennt von GAMEVAULTs Sitzungen gespeichert;
+  angezeigt wird pro Spiel der größere Wert (nichts zählt doppelt)
+- **Bilder für alle Steam-Spiele:** fehlende Cover, Hintergründe und Logos werden von Valves CDN geladen und lokal
+  gespeichert; ohne Hochformat-Cover wird das breite Store-Bild schön eingepasst
+- **Beschreibung, Entwickler, Publisher, Genres, Erscheinungsjahr** aus dem Steam-Store – nur leere Felder werden gefüllt
+- Online-Abfragen sind abschaltbar, laufen im Hintergrund, respektieren das Steam-Limit und werden nicht wiederholt
+- Nicht installierte Steam-Spiele haben einen **Installieren**-Knopf (öffnet Steams Installationsdialog)
+
+### Phase 4 – Weitere Plattformen
+- Eigene Adapter (jeweils getestet): **Epic** (Launcher-Manifeste), **Ubisoft Connect** (Registry), **EA App**
+  (`installerdata.xml`), **GOG** (Registry, direkter Start), **Xbox / Microsoft Store** (`XboxGames`, `MicrosoftGame.config`,
+  Start über `shell:AppsFolder`), **Battle.net** (Produktcodes)
+- Ein gemeinsamer Import für alle Launcher mit Status pro Plattform, Filtern (installiert/nicht installiert), Suche
+- Geänderte Launcher-Formate werden als „nicht unterstützt“ gemeldet statt zu raten; Plattformen einzeln abschaltbar
+
+### Phase 5 – Statistik-Center
+- Zeiträume: Heute, 7/30/90 Tage, 12 Monate, Gesamt, eigener Zeitraum
+- Kacheln: Spielzeit, Sitzungen, Ø/längste Sitzung, gespielte Spiele, aktive Tage, meistgespielt, zuletzt gespielt
+- Diagramme: Spielzeit pro Tag/Woche/Monat (auch als Tabelle), Tageszeit, Plattformen, Genres, Top-Spiele
+- Aktivitätskalender der letzten 12 Monate, Sitzungsverlauf aller Spiele, Spielzeit-Verlauf pro Spiel
+
+### Phase 6 – Erfolge & Medien
+- Steam-Erfolge mit Symbol, Beschreibung, Freischaltdatum und Seltenheit; Übersicht, zuletzt freigeschaltet,
+  Fortschritt pro Spiel, Erfolge-Tab im Spiel. Andere Plattformen werden ehrlich als „nicht verfügbar“ angezeigt
+- **Eigene Herausforderungen:** Spielzeit erreichen, Spiel abschließen (beides automatisch geprüft), eigenes Ziel
+- **Galerie:** Steam-Screenshots (automatisch dem Spiel zugeordnet), eigene Ordner (z. B. Xbox Game Bar, NVIDIA),
+  einzelne Dateien; Raster/Liste, Vorschaubilder, Vollbild-Ansicht, Suche, Datums-/Spiel-/Favoritenfilter,
+  Beschreibung, Tags, Pfad kopieren, Original öffnen, im Ordner zeigen. Originale werden nie verschoben oder gelöscht
+
+### Datensicherung, die eine Deinstallation übersteht
+- Tägliche automatische Sicherung (Spiele, Spielzeit, Sammlungen, Notizen, Einstellungen, eigene Bilder) nach
+  `Dokumente\GAMEVAULT\Backups` (Ort wählbar), manuelle Sicherungen jederzeit
+- Nach einer Neuinstallation bietet der Einrichtungs-Assistent die Wiederherstellung an; auch der Fehlerbildschirm bei
+  beschädigter Datenbank zeigt die Sicherungen
+- Vor jeder Wiederherstellung wird der aktuelle Stand gesichert; Bildpfade werden danach automatisch repariert
+
+### Behoben
+- **Auto-Updater:** Das Update-Plugin war nicht registriert – die Update-Prüfung lief dadurch ins Leere.
+  Ab 0.4.0 funktioniert sie; 0.4.0 selbst muss deshalb einmal von Hand installiert werden
+- Datenbank-Schema v3 (Migration mit Sicherung vorher, bestehende Daten bleiben erhalten)
+
 ## 0.3.0 – Phase 3: Steam, Spielzeit, Auto-Updater (2026-12-08)
 
 ### Steam-Integration

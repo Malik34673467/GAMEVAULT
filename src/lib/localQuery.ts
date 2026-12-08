@@ -27,6 +27,7 @@ export function toSummary(g: GameDetails): GameSummary {
     coverPath: g.coverPath,
     genres: g.genres,
     completionStatus: g.completionStatus,
+    bannerPath: g.bannerPath,
   };
 }
 

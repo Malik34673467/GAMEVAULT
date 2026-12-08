@@ -1,12 +1,14 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Check, Download, FolderOpen, FolderPlus, RefreshCw, RotateCcw, ShieldCheck, X } from "lucide-react";
+import { Check, Download, FolderOpen, FolderPlus, KeyRound, RefreshCw, RotateCcw, ShieldCheck, X } from "lucide-react";
 import { useLanguage, useT, type TKey } from "../i18n";
 import { api, hasBackend, pickFolder } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { cn, formatRelative } from "../lib/format";
 import { useSettings } from "../stores/settings";
 import { toast } from "../stores/toast";
-import type { AppInfo, CardSize, IntegrationsInfo, Language, LibraryView, SettingKey, Settings, Theme } from "../types/api";
+import type { AppInfo, CardSize, IntegrationsInfo, Language, LibraryView, PlatformId, SettingKey, Settings, Theme } from "../types/api";
+import { PlatformBadge } from "../components/games/PlatformBadge";
+import { BackupSettings } from "../components/insights/Backups";
 import { openDialog } from "../stores/dialogs";
 import { useUpdate } from "../stores/update";
 import { Button } from "../components/ui/Button";
@@ -171,7 +173,9 @@ export function SettingsPage() {
       </Section>
 
       <IntegrationsSection />
+      <SteamAccountSection />
       <TrackingSection />
+      <BackupSection />
       <UpdatesSection version={info?.version ?? null} />
 
       <Section title={t("settings.data")}>
@@ -220,6 +224,8 @@ function ChipList(props: { items: string[]; onRemove: (v: string) => void; mono?
   );
 }
 
+const SCANNABLE: PlatformId[] = ["steam", "epic", "ubisoft", "ea", "gog", "xbox", "battlenet"];
+
 function IntegrationsSection() {
   const t = useT();
   const lang = useLanguage();
@@ -231,44 +237,56 @@ function IntegrationsSection() {
     api.integrationsInfo().then(setInfo).catch(() => setInfo(null));
   }, []);
 
-  const steamCaps = info?.adapters.find((a) => a.platformId === "steam")?.capabilities;
+  const enabled = (p: PlatformId) => !values.disabledPlatforms.includes(p) && (p !== "steam" || values.steamEnabled);
+  const toggle = (p: PlatformId, on: boolean) => {
+    if (p === "steam" && on && !values.steamEnabled) void setSetting("steamEnabled", true).catch(toast.error);
+    const next = on ? values.disabledPlatforms.filter((x) => x !== p) : [...values.disabledPlatforms.filter((x) => x !== p), p];
+    setSetting("disabledPlatforms", next).catch(toast.error);
+  };
+
   return (
     <Section title={t("settings.integrations")}>
-      <div className="py-4">
-        <div className="flex items-start justify-between gap-6">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold">Steam</p>
-            <p className={cn("mt-0.5 truncate text-xs", info?.steamRoot ? "text-success" : "text-warning")}>
-              {info ? (info.steamRoot ? t("settings.steamFound", { path: info.steamRoot }) : t("settings.steamNotFound")) : "…"}
-            </p>
-            <p className="mt-1 text-xs text-muted">
-              {t("settings.lastScan")}: {info?.steam.lastScanAt ? formatRelative(info.steam.lastScanAt, lang) : t("settings.never")} ·{" "}
-              {t("settings.gamesInLibrary", { n: info?.steam.gameCount ?? 0 })}
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-3">
-            <Button size="sm" icon={<RefreshCw className="size-4" />} disabled={!values.steamEnabled} onClick={() => openDialog({ kind: "steamImport" })}>
-              {t("settings.scanNow")}
-            </Button>
-            <Toggle label={t("settings.steamEnabled")} checked={values.steamEnabled} onChange={(v) => setSetting("steamEnabled", v).catch(toast.error)} />
-          </div>
-        </div>
-        {steamCaps && (
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            {(Object.keys(steamCaps) as Array<keyof typeof steamCaps>).map((k) => (
-              <span
-                key={k}
-                className={cn(
-                  "rounded-md border px-2 py-0.5 text-[11px]",
-                  steamCaps[k] ? "border-success/30 bg-success/10 text-success" : "border-line text-muted line-through",
-                )}
-              >
-                {t(`settings.cap.${k}` as TKey)}
-              </span>
-            ))}
-          </div>
-        )}
+      <div className="flex items-center justify-between gap-6 py-4">
+        <p className="text-xs leading-relaxed text-muted">{t("settings.integrationsHint")}</p>
+        <Button size="sm" icon={<RefreshCw className="size-4" />} onClick={() => openDialog({ kind: "import" })}>
+          {t("settings.scanNow")}
+        </Button>
       </div>
+      {SCANNABLE.map((p) => {
+        const state = info?.states.find((s) => s.platformId === p);
+        const caps = info?.adapters.find((a) => a.platformId === p)?.capabilities;
+        const status = state?.status;
+        return (
+          <div key={p} className="py-3.5">
+            <div className="flex items-center justify-between gap-6">
+              <div className="flex min-w-0 items-center gap-3">
+                <PlatformBadge platform={p} />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold">{t(`platforms.${p}` as TKey)}</p>
+                  <p className="mt-0.5 truncate text-xs text-muted">
+                    {status ? t(`settings.platformStatus.${status}` as TKey) : t("settings.notScanned")}
+                    {state?.lastScanAt ? ` · ${t("settings.lastScan")}: ${formatRelative(state.lastScanAt, lang)}` : ""} ·{" "}
+                    {t("settings.gamesInLibrary", { n: state?.gameCount ?? 0 })}
+                  </p>
+                </div>
+              </div>
+              <Toggle label={t(`platforms.${p}` as TKey)} checked={enabled(p)} onChange={(v) => toggle(p, v)} />
+            </div>
+            {caps && (
+              <div className="mt-2 ml-15 flex flex-wrap gap-1">
+                {(Object.keys(caps) as Array<keyof typeof caps>).map((k) => (
+                  <span
+                    key={k}
+                    className={cn("rounded-md border px-1.5 py-px text-[10.5px]", caps[k] ? "border-success/30 bg-success/10 text-success" : "border-line text-muted line-through")}
+                  >
+                    {t(`settings.cap.${k}` as TKey)}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
       <div className="py-4">
         <p className="text-sm font-medium">{t("settings.extraLibraries")}</p>
         <p className="mt-0.5 text-xs text-muted">{t("settings.extraLibrariesHint")}</p>
@@ -293,7 +311,149 @@ function IntegrationsSection() {
           </Button>
         </div>
       </div>
-      <p className="py-4 text-xs text-muted">{t("settings.otherLaunchers")}</p>
+      <p className="py-4 text-xs leading-relaxed text-muted">{t("settings.platformLimits")}</p>
+    </Section>
+  );
+}
+
+function SteamAccountSection() {
+  const t = useT();
+  const values = useSettings((s) => s.values);
+  const setSetting = useSettings((s) => s.set);
+  const [info, setInfo] = useState<IntegrationsInfo | null>(null);
+  const [key, setKey] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const reload = () => api.integrationsInfo().then(setInfo).catch(() => setInfo(null));
+  useEffect(() => {
+    void reload();
+  }, []);
+
+  const saveKey = async (value: string | null) => {
+    setSaving(true);
+    try {
+      await api.steamSetApiKey(value);
+      setKey("");
+      toast.success(value ? t("settings.keySaved") : t("settings.keyRemoved"));
+      await reload();
+      if (value) void api.enrichStart();
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Section title={t("settings.steamAccount")}>
+      <Row label={t("settings.onlineMetadata")} hint={t("settings.onlineMetadataHint")}>
+        <Toggle
+          label={t("settings.onlineMetadata")}
+          checked={values.onlineMetadata}
+          onChange={(v) =>
+            setSetting("onlineMetadata", v)
+              .then(() => {
+                if (v) void api.enrichStart();
+              })
+              .catch(toast.error)
+          }
+        />
+      </Row>
+      <Row label={t("settings.steamUser")} hint={info?.steamUsers.length ? t("settings.steamUserHint") : t("settings.noSteamUser")}>
+        {info && info.steamUsers.length > 1 ? (
+          <Select
+            value={values.steamUserId ?? info.steamUser?.steamId64 ?? ""}
+            onChange={(e) => setSetting("steamUserId", e.target.value || null).catch(toast.error)}
+            className="w-56"
+          >
+            {info.steamUsers.map((u) => (
+              <option key={u.steamId64} value={u.steamId64}>
+                {u.personaName || u.steamId64}
+              </option>
+            ))}
+          </Select>
+        ) : (
+          <span className="text-sm text-fg-2">{info?.steamUser?.personaName ?? "—"}</span>
+        )}
+      </Row>
+      <div className="py-4">
+        <div className="flex items-center justify-between gap-6">
+          <div className="min-w-0">
+            <p className="text-sm font-medium">{t("settings.apiKey")}</p>
+            <p className="mt-0.5 text-xs leading-relaxed text-muted">{t("settings.apiKeyHint")}</p>
+          </div>
+          {info?.steamApiKeySet && (
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-success">
+              <KeyRound className="size-3.5" /> {t("settings.keyStored")}
+            </span>
+          )}
+        </div>
+        <div className="mt-3 flex items-center gap-2">
+          <TextInput
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            placeholder={info?.steamApiKeySet ? t("settings.apiKeyReplace") : t("settings.apiKeyPlaceholder")}
+            className="flex-1 font-mono"
+          />
+          <Button size="sm" variant="primary" loading={saving} disabled={!key.trim()} onClick={() => void saveKey(key.trim())}>
+            {t("common.save")}
+          </Button>
+          {info?.steamApiKeySet && (
+            <Button size="sm" variant="ghost" disabled={saving} onClick={() => void saveKey(null)}>
+              {t("common.remove")}
+            </Button>
+          )}
+        </div>
+        <p className="mt-2 text-[11.5px] leading-relaxed text-muted">{t("settings.apiKeySteps")}</p>
+      </div>
+      <Row label={t("settings.achievementsAutoSync")} hint={t("settings.achievementsAutoSyncHint")}>
+        <Toggle label={t("settings.achievementsAutoSync")} checked={values.achievementsAutoSync} onChange={(v) => setSetting("achievementsAutoSync", v).catch(toast.error)} />
+      </Row>
+    </Section>
+  );
+}
+
+function BackupSection() {
+  const t = useT();
+  const values = useSettings((s) => s.values);
+  const setSetting = useSettings((s) => s.set);
+  return (
+    <Section title={t("backups.title")}>
+      <Row label={t("backups.auto")} hint={t("backups.autoHint")}>
+        <Toggle label={t("backups.auto")} checked={values.backupAuto} onChange={(v) => setSetting("backupAuto", v).catch(toast.error)} />
+      </Row>
+      <Row label={t("backups.keep")} hint={t("backups.keepHint")}>
+        <Select value={values.backupKeep} onChange={(e) => setSetting("backupKeep", Number(e.target.value)).catch(toast.error)} className="w-28">
+          {[5, 10, 20, 30].map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </Select>
+      </Row>
+      <Row label={t("backups.folder")} hint={values.backupDir ?? t("backups.defaultFolder")}>
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            icon={<FolderPlus className="size-4" />}
+            onClick={async () => {
+              const dir = await pickFolder();
+              if (dir) setSetting("backupDir", dir).catch(toast.error);
+            }}
+          >
+            {t("backups.chooseFolder")}
+          </Button>
+          {values.backupDir && (
+            <Button size="sm" variant="ghost" onClick={() => setSetting("backupDir", null).catch(toast.error)}>
+              {t("common.reset")}
+            </Button>
+          )}
+        </div>
+      </Row>
+      <BackupSettings />
     </Section>
   );
 }

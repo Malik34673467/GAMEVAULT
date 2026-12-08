@@ -41,7 +41,7 @@ export function Modal({ open, onClose, title, children, footer, width = "md" }: 
 
   if (!open) return null;
   return createPortal(
-    <div className="gv-fade-in fixed inset-0 z-50 flex items-center justify-center bg-[var(--gv-overlay)] p-6 backdrop-blur-[2px]" onMouseDown={onClose}>
+    <div className="gv-fade-in fixed inset-0 z-[85] flex items-center justify-center bg-[var(--gv-overlay)] p-6 backdrop-blur-[2px]" onMouseDown={onClose}>
       <div
         ref={panel}
         role="dialog"

@@ -30,9 +30,9 @@ interface NavEntry {
 const main: NavEntry[] = [
   { page: "home", label: "nav.home", icon: <Home /> },
   { page: "library", label: "nav.library", icon: <LibraryBig /> },
-  { page: "statistics", label: "nav.statistics", icon: <BarChart3 />, soon: true },
-  { page: "achievements", label: "nav.achievements", icon: <Trophy />, soon: true },
-  { page: "gallery", label: "nav.gallery", icon: <Images />, soon: true },
+  { page: "statistics", label: "nav.statistics", icon: <BarChart3 /> },
+  { page: "achievements", label: "nav.achievements", icon: <Trophy /> },
+  { page: "gallery", label: "nav.gallery", icon: <Images /> },
   { page: "mods", label: "nav.mods", icon: <Puzzle />, soon: true },
   { page: "backups", label: "nav.backups", icon: <Archive />, soon: true },
 ];

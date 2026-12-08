@@ -5,6 +5,10 @@
 //!   games but never touch titles, personal data or sessions.
 //! * Games that disappeared from Steam are marked "not installed", never deleted.
 //! * A manual entry that looks like the same game is only linked when the user says so.
+//! * Games the account owns but has not installed can be imported as "not installed";
+//!   starting them opens Steam's install dialog.
+//! * Steam's own playtime is stored separately (`external_playtime`) and never
+//!   mixed into GAMEVAULT's sessions.
 
 use std::path::Path;
 
@@ -13,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::Database;
 use crate::error::{CoreError, CoreResult};
-use crate::integrations::steam::{self, SteamGame, SteamScan};
+use crate::integrations::steam::{self, OwnedGame, SteamGame, SteamScan};
 use crate::paths;
 use crate::services::notifications;
 
@@ -84,11 +88,27 @@ fn existing_steam_game(conn: &Connection, app_id: &str) -> CoreResult<Option<Gam
 
 /// Manual game that is probably the same: same Steam link, an executable inside
 /// the install folder, or the same title.
+pub(crate) fn possible_match_for(
+    conn: &Connection,
+    app_id: &str,
+    name: &str,
+    install_dir: Option<&str>,
+) -> CoreResult<Option<GameRef>> {
+    let g = SteamGame {
+        app_id: app_id.to_string(),
+        name: name.to_string(),
+        install_dir: install_dir.unwrap_or("").to_string(),
+        size_bytes: None,
+        library: String::new(),
+    };
+    possible_match(conn, &g)
+}
+
 fn possible_match(conn: &Connection, g: &SteamGame) -> CoreResult<Option<GameRef>> {
     let by_uri = conn
         .query_row(
             "SELECT g.id, g.title FROM launch_profiles lp JOIN games g ON g.id = lp.game_id
-             WHERE g.platform_id <> 'steam' AND lp.kind = 'uri' AND lower(lp.target) = lower(?1) LIMIT 1",
+             WHERE g.platform_game_id IS NULL AND lp.kind = 'uri' AND lower(lp.target) = lower(?1) LIMIT 1",
             [uri_for(&g.app_id)],
             |r| Ok(GameRef { game_id: r.get(0)?, title: r.get(1)? }),
         )
@@ -96,27 +116,29 @@ fn possible_match(conn: &Connection, g: &SteamGame) -> CoreResult<Option<GameRef
     if by_uri.is_some() {
         return Ok(by_uri);
     }
-    let dir = format!("{}\\", paths::normalize(&g.install_dir));
-    let mut stmt = conn.prepare(
-        "SELECT g.id, g.title, i.executable_path_norm FROM installations i JOIN games g ON g.id = i.game_id
-         WHERE g.platform_id <> 'steam' AND i.executable_path_norm IS NOT NULL",
-    )?;
-    let rows = stmt.query_map([], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-        ))
-    })?;
-    for row in rows {
-        let (id, title, exe) = row?;
-        if exe.starts_with(&dir) {
-            return Ok(Some(GameRef { game_id: id, title }));
+    if !g.install_dir.trim().is_empty() {
+        let dir = format!("{}\\", paths::normalize(&g.install_dir));
+        let mut stmt = conn.prepare(
+            "SELECT g.id, g.title, i.executable_path_norm FROM installations i JOIN games g ON g.id = i.game_id
+             WHERE g.platform_game_id IS NULL AND i.executable_path_norm IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, title, exe) = row?;
+            if exe.starts_with(&dir) {
+                return Ok(Some(GameRef { game_id: id, title }));
+            }
         }
     }
     Ok(conn
         .query_row(
-            "SELECT id, title FROM games WHERE platform_id <> 'steam' AND sort_title = ?1 LIMIT 1",
+            "SELECT id, title FROM games WHERE platform_game_id IS NULL AND sort_title = ?1 LIMIT 1",
             [g.name.trim().to_lowercase()],
             |r| {
                 Ok(GameRef {
@@ -224,6 +246,36 @@ fn write_install(conn: &Connection, game_id: i64, g: &SteamGame) -> CoreResult<(
     Ok(())
 }
 
+/// Records a game that the account owns but has not installed (keeps a known path).
+fn write_not_installed(conn: &Connection, game_id: i64) -> CoreResult<()> {
+    conn.execute(
+        "INSERT INTO installations(game_id, is_installed) VALUES (?1, 0)
+         ON CONFLICT(game_id) DO UPDATE SET is_installed = 0,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+        [game_id],
+    )?;
+    Ok(())
+}
+
+/// Stores Steam's own playtime for a game (separate from GAMEVAULT sessions).
+/// Unknown values never overwrite known ones.
+pub(crate) fn write_playtime(conn: &Connection, game_id: i64, g: &OwnedGame) -> CoreResult<()> {
+    if g.playtime_minutes.is_none() && g.last_played.is_none() {
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT INTO external_playtime(game_id, source, minutes, last_played_at)
+         VALUES (?1, 'steam', COALESCE(?2, 0), CASE WHEN ?3 IS NULL THEN NULL
+                 ELSE strftime('%Y-%m-%dT%H:%M:%fZ', ?3, 'unixepoch') END)
+         ON CONFLICT(game_id, source) DO UPDATE SET
+           minutes = COALESCE(?2, minutes),
+           last_played_at = COALESCE(excluded.last_played_at, last_played_at),
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+        params![game_id, g.playtime_minutes.map(|m| m.max(0)), g.last_played],
+    )?;
+    Ok(())
+}
+
 fn ensure_steam_uri(conn: &Connection, game_id: i64, app_id: &str) -> CoreResult<()> {
     conn.execute(
         "DELETE FROM launch_profiles WHERE game_id = ?1 AND kind = 'uri'",
@@ -254,18 +306,22 @@ pub fn import(
     let tx = conn.transaction()?;
     for item in items {
         // Only App IDs that the scan really found – never trust paths from the UI.
-        let Some(g) = scan.games.iter().find(|g| g.app_id == item.app_id) else {
-            return Err(CoreError::validation("appId", "not_found"));
+        let installed = scan.games.iter().find(|g| g.app_id == item.app_id);
+        let owned = scan.owned.iter().find(|g| g.app_id == item.app_id);
+        let name = match (installed, owned) {
+            (Some(g), _) => g.name.clone(),
+            (None, Some(o)) => o.name.clone(),
+            (None, None) => return Err(CoreError::validation("appId", "not_found")),
         };
-        let game_id = if let Some(existing) = existing_steam_game(&tx, &g.app_id)? {
+        let game_id = if let Some(existing) = existing_steam_game(&tx, &item.app_id)? {
             report.updated += 1;
             existing.game_id
         } else if let Some(link) = item.link_to_game_id {
             let n = tx.execute(
                 "UPDATE games SET platform_id = 'steam', platform_game_id = ?2,
                    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                 WHERE id = ?1 AND platform_id <> 'steam'",
-                params![link, g.app_id],
+                 WHERE id = ?1 AND platform_game_id IS NULL",
+                params![link, item.app_id],
             )?;
             if n == 0 {
                 return Err(CoreError::not_found("game", link));
@@ -275,17 +331,37 @@ pub fn import(
         } else {
             tx.execute(
                 "INSERT INTO games(title, sort_title, platform_id, platform_game_id) VALUES (?1, ?2, 'steam', ?3)",
-                params![g.name, g.name.trim().to_lowercase(), g.app_id],
+                params![name, name.trim().to_lowercase(), item.app_id],
             )?;
             let id = tx.last_insert_rowid();
             tx.execute("INSERT INTO game_personal(game_id) VALUES (?1)", [id])?;
             report.imported += 1;
             id
         };
-        write_install(&tx, game_id, g)?;
-        ensure_steam_uri(&tx, game_id, &g.app_id)?;
+        match installed {
+            Some(g) => write_install(&tx, game_id, g)?,
+            None => {
+                let has_install: bool = tx
+                    .query_row(
+                        "SELECT is_installed FROM installations WHERE game_id = ?1",
+                        [game_id],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .optional()?
+                    .map(|v| v == 1)
+                    .unwrap_or(false);
+                // A linked manual game that is still installed keeps its state.
+                if !has_install {
+                    write_not_installed(&tx, game_id)?;
+                }
+            }
+        }
+        ensure_steam_uri(&tx, game_id, &item.app_id)?;
+        if let Some(o) = owned {
+            write_playtime(&tx, game_id, o)?;
+        }
         if let Some(root) = steam_root {
-            copy_steam_artwork(&tx, artwork_dir, root, game_id, &g.app_id);
+            copy_steam_artwork(&tx, artwork_dir, root, game_id, &item.app_id);
         }
     }
     if report.imported + report.linked > 0 {
@@ -322,6 +398,9 @@ pub fn refresh_installed(
         rows.collect::<Result<_, _>>()?
     };
     for (game_id, app_id) in existing {
+        if let Some(o) = scan.owned.iter().find(|g| g.app_id == app_id) {
+            write_playtime(&tx, game_id, o)?;
+        }
         match scan.games.iter().find(|g| g.app_id == app_id) {
             Some(g) => {
                 write_install(&tx, game_id, g)?;
@@ -339,6 +418,26 @@ pub fn refresh_installed(
             }
             None => {
                 // Only mark uninstalled if its library was readable (not an unplugged drive).
+                let path: Option<String> = tx
+                    .query_row(
+                        "SELECT install_path FROM installations WHERE game_id = ?1",
+                        [game_id],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .flatten();
+                let on_missing_drive = path
+                    .map(|p| paths::normalize(&p))
+                    .map(|p| {
+                        scan.libraries.iter().filter(|l| !l.accessible).any(|l| {
+                            p.starts_with(&format!("{}\\", paths::normalize(&l.path)))
+                                || p.starts_with(&format!("{}/", paths::normalize(&l.path)))
+                        })
+                    })
+                    .unwrap_or(false);
+                if on_missing_drive {
+                    continue;
+                }
                 let n = tx.execute(
                     "UPDATE installations SET is_installed = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                      WHERE game_id = ?1 AND is_installed = 1",
@@ -353,7 +452,7 @@ pub fn refresh_installed(
     Ok(report)
 }
 
-fn record_scan(conn: &Connection, scan: &SteamScan) -> CoreResult<()> {
+pub(crate) fn record_scan(conn: &Connection, scan: &SteamScan) -> CoreResult<()> {
     let status = if scan.steam_root.is_some() {
         "ok"
     } else {
@@ -363,6 +462,9 @@ fn record_scan(conn: &Connection, scan: &SteamScan) -> CoreResult<()> {
         "steamRoot": scan.steam_root,
         "libraries": scan.libraries.len(),
         "games": scan.games.len(),
+        "owned": scan.owned.len(),
+        "ownedSource": scan.owned_source,
+        "user": scan.user.as_ref().map(|u| &u.persona_name),
     });
     conn.execute(
         "INSERT INTO integration_states(platform_id, enabled, last_scan_at, status, details)
@@ -632,5 +734,73 @@ mod tests {
             "executable kept for process tracking"
         );
         assert_eq!(library::overview(&db).unwrap().total_games, 1);
+    }
+
+    #[test]
+    fn imports_uninstalled_games_and_steam_playtime() {
+        let (tmp, root) = fake_steam();
+        let art = tmp.path().join("artwork");
+        let db = Database::open_in_memory().unwrap();
+        let scan = do_scan(&root);
+        let r = import(
+            &db,
+            &art,
+            &scan,
+            &[
+                ImportItem {
+                    app_id: "292030".into(),
+                    link_to_game_id: None,
+                },
+                ImportItem {
+                    app_id: "359550".into(),
+                    link_to_game_id: None,
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(r.imported, 2);
+        let all = library::query_games(&db, &Default::default()).unwrap();
+        let witcher = all
+            .iter()
+            .find(|g| g.title.starts_with("The Witcher"))
+            .unwrap();
+        assert!(!witcher.is_installed);
+        assert_eq!(
+            witcher.playtime_seconds,
+            6000 * 60,
+            "Steam playtime counts when nothing was tracked"
+        );
+        let d = library::get_game(&db, witcher.id).unwrap();
+        assert_eq!(d.launch_uri.as_deref(), Some("steam://rungameid/292030"));
+        assert_eq!(d.external_playtime_seconds, Some(6000 * 60));
+
+        let r6 = all.iter().find(|g| g.title.contains("Rainbow")).unwrap();
+        assert!(r6.is_installed);
+        assert!(r6
+            .last_played_at
+            .as_deref()
+            .unwrap()
+            .starts_with("2025-11-24"));
+
+        // a refresh with an unknown playtime keeps the stored value
+        let mut later = do_scan(&root);
+        later
+            .owned
+            .iter_mut()
+            .for_each(|o| o.playtime_minutes = None);
+        refresh_installed(&db, &art, &later).unwrap();
+        assert_eq!(
+            library::get_game(&db, witcher.id)
+                .unwrap()
+                .external_playtime_seconds,
+            Some(6000 * 60)
+        );
+        // still not installed in Steam -> stays "not installed"
+        assert!(
+            !library::get_game(&db, witcher.id)
+                .unwrap()
+                .summary
+                .is_installed
+        );
     }
 }
