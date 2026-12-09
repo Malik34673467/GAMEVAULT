@@ -30,6 +30,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "platforms_stats_media",
         sql: include_str!("../../migrations/0003_platforms_stats_media.sql"),
     },
+    Migration {
+        version: 4,
+        name: "roblox_mods_saves",
+        sql: include_str!("../../migrations/0004_roblox_mods_saves.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {
@@ -83,7 +88,7 @@ mod tests {
         let platforms: i64 = conn
             .query_row("SELECT COUNT(*) FROM platforms", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(platforms, 9);
+        assert_eq!(platforms, 10);
     }
 
     #[test]

@@ -110,6 +110,17 @@ fn harness() -> Harness {
             crate::insight_cmds::stats_sessions,
             crate::insight_cmds::achievements_overview,
             crate::insight_cmds::achievements_for_game,
+            crate::insight_cmds::steam_profile,
+            crate::saves_cmds::folders_overview,
+            crate::saves_cmds::folders_list,
+            crate::saves_cmds::folder_add,
+            crate::saves_cmds::folder_remove,
+            crate::saves_cmds::save_backups_list,
+            crate::saves_cmds::save_backup_delete,
+            crate::saves_cmds::mods_list,
+            crate::saves_cmds::mod_set_enabled,
+            crate::saves_cmds::mods_install,
+            crate::saves_cmds::mod_notes,
             crate::insight_cmds::challenges_list,
             crate::insight_cmds::challenge_create,
             crate::insight_cmds::challenge_update,
@@ -209,7 +220,7 @@ fn full_library_flow_matches_frontend_contract() {
             .as_array()
             .unwrap()
             .len(),
-        9
+        10
     );
 
     // add (api.addManualGame)
@@ -529,7 +540,7 @@ fn steam_scan_and_import_through_ipc() {
     assert_eq!(games[0]["existing"], Value::Null);
     assert_eq!(report["steam"]["libraries"][0]["accessible"], true);
     assert_eq!(report["platforms"][0]["status"], "found");
-    assert_eq!(report["platforms"].as_array().unwrap().len(), 7);
+    assert_eq!(report["platforms"].as_array().unwrap().len(), 8);
 
     let r = ok(
         &h,
@@ -698,4 +709,56 @@ fn sessions_and_updater_contract() {
     assert_eq!(status["configured"], false);
     let err = call(&h, "update_check", json!({})).unwrap_err();
     assert_eq!(err["reason"], "not_configured");
+}
+
+#[test]
+fn mods_and_save_folders_contract() {
+    let h = harness();
+    let game = ok(
+        &h,
+        "game_add_manual",
+        json!({ "input": { "title": "Red Dead Redemption 2" }, "allowPossibleDuplicate": false }),
+    );
+    let id = game["id"].clone();
+    let mods = h._dir.path().join("rdr2").join("lml");
+    std::fs::create_dir_all(mods.join("Better Horses")).unwrap();
+    let f = ok(
+        &h,
+        "folder_add",
+        json!({ "gameId": id, "kind": "mods", "path": mods.to_string_lossy() }),
+    );
+    assert_eq!(f["kind"], "mods");
+    assert_eq!(f["exists"], true);
+    let list = ok(&h, "mods_list", json!({ "gameId": id }));
+    assert_eq!(list[0]["name"], "Better Horses");
+    assert_eq!(list[0]["enabled"], true);
+    assert_eq!(list[0]["isDir"], true);
+    ok(
+        &h,
+        "mod_set_enabled",
+        json!({ "gameId": id, "folderId": f["id"], "name": "Better Horses", "enabled": false }),
+    );
+    ok(
+        &h,
+        "mod_notes",
+        json!({ "gameId": id, "name": "Better Horses", "notes": "Pferde!" }),
+    );
+    let list = ok(&h, "mods_list", json!({ "gameId": id }));
+    assert_eq!(
+        (list[0]["enabled"].clone(), list[0]["notes"].clone()),
+        (json!(false), json!("Pferde!"))
+    );
+    let overview = ok(&h, "folders_overview", json!({}));
+    assert_eq!(overview[0]["mods"], 1);
+    assert_eq!(
+        ok(&h, "save_backups_list", json!({ "gameId": id })),
+        json!([])
+    );
+    let e = call(
+        &h,
+        "folder_add",
+        json!({ "gameId": id, "kind": "saves", "path": "Z:/does/not/exist" }),
+    )
+    .unwrap_err();
+    assert_eq!(e["reason"], "folder_missing");
 }

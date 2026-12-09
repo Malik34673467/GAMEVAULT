@@ -306,11 +306,57 @@ export function ImportPanel({ onImported, listHeight = "max-h-[44vh]" }: { onImp
   );
 }
 
+/** Adds a Roblox experience by link – Roblox itself has no list of games. */
+export function RobloxAdd({ onAdded }: { onAdded?: () => void }) {
+  const t = useT();
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const add = async () => {
+    if (!value.trim()) return;
+    setBusy(true);
+    try {
+      guardDemo();
+      await api.robloxAdd(value.trim());
+      setValue("");
+      useLibrary.getState().bump();
+      toast.success(t("import.robloxAdded"));
+      onAdded?.();
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mt-5 rounded-lg border border-line bg-bg-2/60 p-3">
+      <div className="mb-2 flex items-center gap-2 text-[13px] font-medium">
+        <PlatformBadge platform="roblox" /> {t("import.robloxTitle")}
+      </div>
+      <p className="mb-2 text-[11.5px] text-muted">{t("import.robloxHint")}</p>
+      <div className="flex gap-2">
+        <input
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void add();
+          }}
+          placeholder="https://www.roblox.com/games/…"
+          className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-bg px-3 text-[13px] outline-none focus:border-accent"
+        />
+        <Button loading={busy} disabled={!value.trim()} onClick={() => void add()}>
+          {t("import.robloxAdd")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function ImportDialog({ onClose }: { onClose: () => void }) {
   const t = useT();
   return (
     <Modal open onClose={onClose} title={t("import.title")} width="lg">
       <ImportPanel onImported={onClose} />
+      <RobloxAdd />
     </Modal>
   );
 }

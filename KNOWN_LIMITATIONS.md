@@ -1,14 +1,9 @@
-# Bekannte Einschränkungen (Stand 0.4.0)
+# Bekannte Einschränkungen (Stand 0.5.0)
 
 ## Noch nicht gebaut (geplant)
 
-| Bereich | Phase |
-|---|---|
-| Mods, Savegame-Backups | 7 |
-| Dashboard anpassen, Tray, globale Windows-Tastenkürzel, Windows-Benachrichtigungen | 8 |
-| Weitere Metadaten-Anbieter (SteamGridDB, IGDB) für Nicht-Steam-Spiele, virtuelle Listen, Benutzerhandbuch | 9 |
-
-Diese Bereiche sind in der Seitenleiste mit „Bald“ markiert und zeigen eine ehrliche Platzhalterseite.
+Alle geplanten Phasen (1–9) sind gebaut. Mögliche spätere Erweiterungen: weitere Bildquellen (z. B. SteamGridDB) für
+Spiele, die es nicht auf Steam gibt, echte Listen-Virtualisierung für sehr große Bibliotheken, Mod-Profile.
 
 ## Plattformen
 
@@ -22,7 +17,12 @@ Diese Bereiche sind in der Seitenleiste mit „Bald“ markiert und zeigen eine 
   Battle.net-Produkte öffnet sich nur Battle.net. Beides ist auf Windows noch nicht mit echten Launchern bestätigt.
 - **Xbox/Store-Spiele** werden nur in `XboxGames`-Ordnern gefunden (Standard für PC Game Pass seit 2021). Ältere
   Store-Spiele unter `WindowsApps` sind geschützt und werden nicht erkannt.
-- **Erfolge** gibt es nur für Steam.
+- **Erfolge** gibt es nur für Steam. Steam-Level und Abzeichen brauchen ein öffentliches Steam-Profil.
+- **Bilder für Nicht-Steam-Spiele** kommen aus dem Steam-Store, wenn es dort ein Spiel mit exakt gleichem Namen gibt.
+  Spiele, die es nicht auf Steam gibt (z. B. Fortnite), bleiben ohne Bild – eigene Bilder gehen immer.
+- **Roblox:** Erkannt werden Spiele, die in den Roblox-Protokollen stehen. Roblox löscht alte Protokolle nach einigen
+  Tagen; GAMEVAULT merkt sich jede gelesene Sitzung, aber Spielzeit von vor der ersten Installation von GAMEVAULT 0.5.0
+  ist nur so weit vorhanden, wie die Protokolle zurückreichen. Roblox-Studio-Protokolle werden ignoriert.
 
 ## Galerie
 
@@ -42,8 +42,16 @@ Diese Bereiche sind in der Seitenleiste mit „Bald“ markiert und zeigen eine 
   verweigern. Dann hilft ein eigener Prozessname im Statistik-Tab (Abgleich über den Namen).
 - **Anti-Cheat-Spiele** (z. B. mit BattlEye/EasyAntiCheat) werden nur über ihren Prozess beobachtet – GAMEVAULT
   greift nie in Spielprozesse ein.
-- **Auto-Updater:** In 0.3.0 war das Update-Plugin nicht aktiv. 0.4.0 muss daher einmal von Hand installiert werden;
-  ab dann kommen Updates automatisch.
+- **Auto-Updater:** In 0.3.0 war das Update-Plugin nicht aktiv. 0.4.0 musste daher einmal von Hand installiert werden;
+  ab 0.4.0 kommen Updates über die App. Windows zeigt beim Installieren kurz das Setup-Fenster (passiver Modus).
+- **Mods:** GAMEVAULT verwaltet Dateien/Ordner in einem Mod-Ordner (an/aus durch Verschieben). Mods, die Dateien des
+  Spiels selbst ersetzen (z. B. manche GTA-V-Mods im Spielordner), lassen sich so nur verwalten, wenn sie in einem eigenen
+  Ordner liegen (z. B. `scripts`, `lml`, `mods`). Das Ladeverhalten bestimmt das Spiel bzw. sein Mod-Loader.
+- **Spielstände:** Die Ordner-Vorschläge beruhen auf dem Spielnamen und sollten kurz geprüft werden. Wiederherstellen
+  überschreibt nur Dateien aus der Sicherung, andere Dateien bleiben – vorher wird automatisch gesichert.
+- **Infobereich & Benachrichtigungen:** Wenn Windows Benachrichtigungen unterdrückt (Fokus-Assistent/„Nicht stören“),
+  erscheinen sie nicht. Das globale Tastenkürzel funktioniert nicht, wenn ein anderes Programm es schon belegt
+  (GAMEVAULT meldet das in den Einstellungen).
 - **„Installiert“** bedeutet bei manuellen Spielen: Es ist eine `.exe` hinterlegt. Ob die Datei noch
   existiert, wird beim Start geprüft (verständliche Meldung, falls nicht) – eine Hintergrundprüfung folgt später.
 - **Spiele mit Pflicht-Launcher** (z. B. Rockstar-, Ubisoft-, EA-, viele Epic-Spiele) beenden sich sofort, wenn man ihre
@@ -53,8 +61,8 @@ Diese Bereiche sind in der Seitenleiste mit „Bald“ markiert und zeigen eine 
 - **Mehrere Startprofile** pro Spiel sind in der Datenbank vorbereitet, in der Oberfläche gibt es vorerst eines.
 - **Cover-Bilder** werden in Originalgröße geladen (lazy); Vorschaubilder gibt es bisher nur in der Galerie.
 - **Sehr große Bibliotheken:** Abfragen sind mit 2000 Spielen getestet (< 2 s im Debug-Build). Das Raster nutzt
-  `content-visibility`; echte Listen-Virtualisierung folgt in Phase 9.
-- **Strg + K** ist ein In-App-Kürzel (nur wenn GAMEVAULT im Vordergrund ist). Ein systemweites Kürzel folgt in Phase 8.
+  `content-visibility`; echte Listen-Virtualisierung ist eine mögliche spätere Erweiterung.
+- **Strg + K** ist ein In-App-Kürzel (nur wenn GAMEVAULT im Vordergrund ist); systemweit gibt es das globale Tastenkürzel.
 - **Sammlungen sortieren** geht über „Nach oben / Nach unten“ im Menü, nicht per Drag & Drop.
 - **Demo-Beschreibungen** der Beispielspiele sind nur auf Deutsch.
 - Die Steam-Registry-Abfrage und der Windows-Installer konnten in der Entwicklungsumgebung nicht ausgeführt werden;

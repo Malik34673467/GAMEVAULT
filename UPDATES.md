@@ -89,12 +89,12 @@ Unter **Actions** im Repo siehst du den Build (ca. 10–20 Minuten). Danach gibt
 1. Versionsnummer erhöhen (macht normalerweise Claude): `package.json`, `src-tauri\tauri.conf.json`, `src-tauri\Cargo.toml`
 2. ```powershell
    git add .
-   git commit -m "GAMEVAULT 0.4.0"
+   git commit -m "GAMEVAULT 0.5.0"
    git push
-   git tag v0.4.0
-   git push origin v0.4.0
+   git tag v0.5.0
+   git push origin v0.5.0
    ```
-3. Nach dem Build meldet deine App: „GAMEVAULT 0.4.0 ist verfügbar“.
+3. Nach dem Build meldet deine App: „GAMEVAULT 0.5.0 ist verfügbar“.
 
 > Tipp: Wenn du GitHub unter claude.ai → Einstellungen → Connectors verbindest, kann Claude Schritt 5 und
 > neue Versionen direkt für dich hochladen.
@@ -107,7 +107,7 @@ Bibliotheks- oder Nutzungsdaten gesendet. Die automatische Prüfung beim Start l
 
 ## Neue Version veröffentlichen
 
-1. Claude erhöht die Versionsnummer (z. B. 0.4.0 → 0.4.1) und überträgt die Dateien.
+1. Claude erhöht die Versionsnummer (z. B. 0.5.0 → 0.5.1) und überträgt die Dateien.
 2. Im Projektordner:
    ```powershell
    git add -A
@@ -121,3 +121,6 @@ Bibliotheks- oder Nutzungsdaten gesendet. Die automatische Prüfung beim Start l
 
 > **Hinweis zu 0.3.0 → 0.4.0:** In 0.3.0 war das Update-Plugin nicht aktiv. 0.4.0 muss deshalb **einmal von Hand**
 > installiert werden (Setup aus dem Release herunterladen). Ab 0.4.0 laufen Updates automatisch.
+
+> **Ab 0.5.0** sucht GAMEVAULT alle 6 Stunden nach Updates – auch im Hintergrund – und meldet neue Versionen per
+> Windows-Benachrichtigung. Unter Einstellungen → Updates kannst du „Updates automatisch installieren“ einschalten.

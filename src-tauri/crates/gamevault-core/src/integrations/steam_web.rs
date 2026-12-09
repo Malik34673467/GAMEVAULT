@@ -47,7 +47,7 @@ impl From<HttpError> for WebError {
     }
 }
 
-fn get_json(http: &dyn Http, url: &str) -> Result<Value, WebError> {
+pub(crate) fn get_json(http: &dyn Http, url: &str) -> Result<Value, WebError> {
     let resp = http.get(url, MAX_JSON)?;
     match resp.status {
         200 => serde_json::from_slice(&resp.body).map_err(|_| WebError::Unexpected),
@@ -135,6 +135,8 @@ pub struct StoreDetails {
     pub release_date: Option<String>,
     pub genres: Vec<String>,
     pub header_image: Option<String>,
+    /// Wide store background (`background_raw`), used when there is no library hero.
+    pub background_image: Option<String>,
 }
 
 /// Store page data. `Ok(None)` if the store has no page for the app.
@@ -248,6 +250,78 @@ pub fn parse_details(v: &Value, app_id: &str) -> Option<StoreDetails> {
             })
             .unwrap_or_default(),
         header_image,
+        background_image: ["background_raw", "background"]
+            .iter()
+            .filter_map(|k| d.get(*k).and_then(Value::as_str))
+            .find(|u| is_steam_image_url(u))
+            .map(str::to_string),
+    })
+}
+
+// ----- Store search (for games from other launchers) ------------------------------
+
+/// Lower-case words without symbols: "The Witcher® 3: Wild Hunt" → "the witcher 3 wild hunt".
+pub fn normalize_title(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut space = true;
+    for c in s.chars() {
+        if c.is_alphanumeric() {
+            out.extend(c.to_lowercase());
+            space = false;
+        } else if matches!(c, '™' | '®' | '©') {
+            continue;
+        } else if !space {
+            out.push(' ');
+            space = true;
+        }
+    }
+    out.trim_end().to_string()
+}
+
+/// Percent-encoding for query values.
+pub fn encode_query(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 3);
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// Finds the Steam App ID of a game by its exact (normalized) title.
+/// Only an exact match is accepted, so a wrong picture is never chosen.
+pub fn store_search(http: &dyn Http, title: &str) -> Result<Option<String>, WebError> {
+    let wanted = normalize_title(title);
+    if wanted.len() < 2 {
+        return Ok(None);
+    }
+    let url = format!(
+        "https://store.steampowered.com/api/storesearch/?term={}&l=english&cc=US",
+        encode_query(title.trim())
+    );
+    let v = match get_json(http, &url) {
+        Ok(v) => v,
+        Err(WebError::Unexpected | WebError::BadKey) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    Ok(parse_search(&v, &wanted))
+}
+
+pub fn parse_search(v: &Value, wanted: &str) -> Option<String> {
+    v.get("items")?.as_array()?.iter().find_map(|item| {
+        let name = item.get("name")?.as_str()?;
+        if normalize_title(name) != wanted {
+            return None;
+        }
+        let id = item.get("id")?;
+        let id = id
+            .as_u64()
+            .map(|n| n.to_string())
+            .or_else(|| id.as_str().map(str::to_string))?;
+        valid_app_id(&id).then_some(id)
     })
 }
 
@@ -282,6 +356,32 @@ pub fn artwork_urls(app_id: &str, kind: &str) -> Vec<String> {
         .iter()
         .flat_map(|f| hosts.iter().map(move |h| format!("{h}/{app_id}/{f}")))
         .collect()
+}
+
+/// CDN URLs built from the asset paths Steam lists in `appinfo.vdf`
+/// (these include the hash folder newer games need), then the classic names.
+pub fn asset_urls(
+    app_id: &str,
+    assets: &crate::integrations::appinfo::AppAssets,
+    kind: &str,
+) -> Vec<String> {
+    if !valid_app_id(app_id) {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = assets
+        .for_kind(kind)
+        .iter()
+        .filter(|p| crate::integrations::appinfo::is_safe_asset_path(p))
+        .map(|p| {
+            format!("https://shared.steamstatic.com/store_item_assets/steam/apps/{app_id}/{p}")
+        })
+        .collect();
+    for u in artwork_urls(app_id, kind) {
+        if !out.contains(&u) {
+            out.push(u);
+        }
+    }
+    out
 }
 
 /// Downloads the first candidate that exists. `Ok(None)` if none exists.
@@ -355,10 +455,19 @@ pub fn achievements(
     );
     let schema = match schema {
         Ok(v) => v,
-        // Games without stats answer 400/403 here.
-        Err(WebError::Unexpected) => return Ok(None),
+        // Games without stats (or removed apps) answer 400/403/500 here. The key
+        // itself was checked when it was saved, so this only skips this game.
+        Err(WebError::Unexpected | WebError::BadKey) => return Ok(None),
         Err(e) => return Err(e),
     };
+    if schema
+        .pointer("/game/availableGameStats/achievements")
+        .and_then(Value::as_array)
+        .map(|a| a.is_empty())
+        .unwrap_or(true)
+    {
+        return Ok(None);
+    }
     let player = match http.get(
         &format!("https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/?key={key}&steamid={steam_id}&appid={app_id}"),
         MAX_JSON,
@@ -366,9 +475,11 @@ pub fn achievements(
         r if r.status == 200 => serde_json::from_slice(&r.body).map_err(|_| WebError::Unexpected)?,
         r if r.status == 429 => return Err(WebError::RateLimited),
         r if r.status == 401 => return Err(WebError::BadKey),
-        // 403 = private game details; 400 = game has no achievements.
+        // 403 = private game details; 400 = never started / no stats for this player.
         r if r.status == 403 => return Err(WebError::Private),
-        _ => Value::Null,
+        r if r.status == 400 => Value::Null,
+        // Server hiccup: keep what is stored instead of showing everything as locked.
+        _ => return Err(WebError::Unexpected),
     };
     let global = get_json(
         http,
@@ -462,6 +573,79 @@ pub fn merge_achievements(
             })
             .collect(),
     )
+}
+
+// ----- Steam level & badges ("Abzeichen") ---------------------------------------
+
+#[derive(Debug, Clone, Serialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WebBadge {
+    pub badge_id: i64,
+    /// Set for game badges (trading cards); `None` for Steam event/community badges.
+    pub app_id: Option<String>,
+    pub level: i64,
+    pub xp: i64,
+    pub completed_at: Option<i64>,
+    pub foil: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WebBadges {
+    pub level: i64,
+    pub xp: i64,
+    pub xp_to_next: i64,
+    pub xp_current_level: i64,
+    pub badges: Vec<WebBadge>,
+}
+
+pub fn badges(http: &dyn Http, key: &str, steam_id: &str) -> Result<WebBadges, WebError> {
+    if !valid_key(key) {
+        return Err(WebError::BadKey);
+    }
+    if !valid_steam_id(steam_id) {
+        return Err(WebError::Unexpected);
+    }
+    let v = get_json(
+        http,
+        &format!("https://api.steampowered.com/IPlayerService/GetBadges/v1/?key={key}&steamid={steam_id}"),
+    )?;
+    parse_badges(&v).ok_or(WebError::Private)
+}
+
+pub fn parse_badges(v: &Value) -> Option<WebBadges> {
+    let r = v.get("response")?;
+    let num = |k: &str| r.get(k).and_then(Value::as_i64);
+    // A private profile answers with an empty response object.
+    let level = num("player_level")?;
+    let badges = r
+        .get("badges")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|b| {
+                    Some(WebBadge {
+                        badge_id: b.get("badgeid")?.as_i64()?,
+                        app_id: b
+                            .get("appid")
+                            .and_then(Value::as_u64)
+                            .map(|n| n.to_string()),
+                        level: b.get("level").and_then(Value::as_i64).unwrap_or(0),
+                        xp: b.get("xp").and_then(Value::as_i64).unwrap_or(0),
+                        completed_at: b.get("completion_time").and_then(Value::as_i64),
+                        foil: b.get("border_color").and_then(Value::as_i64).unwrap_or(0) == 1,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(WebBadges {
+        level,
+        xp: num("player_xp").unwrap_or(0),
+        xp_to_next: num("player_xp_needed_to_level_up").unwrap_or(0),
+        xp_current_level: num("player_xp_needed_current_level").unwrap_or(0),
+        badges,
+    })
 }
 
 #[cfg(test)]
@@ -614,5 +798,51 @@ mod tests {
             got[0].rarity_percent, None,
             "global percentages are optional"
         );
+    }
+
+    #[test]
+    fn store_search_accepts_only_exact_titles() {
+        assert_eq!(
+            normalize_title("The Witcher® 3: Wild Hunt"),
+            "the witcher 3 wild hunt"
+        );
+        let v = json!({"items": [
+            {"type": "app", "name": "The Witcher 3: Wild Hunt - Hearts of Stone", "id": 378648},
+            {"type": "app", "name": "The Witcher® 3: Wild Hunt", "id": 292030}
+        ]});
+        assert_eq!(
+            parse_search(&v, "the witcher 3 wild hunt").as_deref(),
+            Some("292030")
+        );
+        assert_eq!(parse_search(&v, "witcher"), None);
+        assert_eq!(encode_query("A&B ü"), "A%26B%20%C3%BC");
+    }
+
+    #[test]
+    fn asset_urls_prefer_appinfo_paths() {
+        let a = crate::integrations::appinfo::AppAssets {
+            capsule: vec!["abc/library_capsule_2x.jpg".into(), "../evil.jpg".into()],
+            ..Default::default()
+        };
+        let urls = asset_urls("1174180", &a, "cover");
+        assert_eq!(
+            urls[0],
+            "https://shared.steamstatic.com/store_item_assets/steam/apps/1174180/abc/library_capsule_2x.jpg"
+        );
+        assert!(urls.iter().all(|u| !u.contains("..")));
+        assert!(urls.len() > 1, "classic names follow as fallback");
+    }
+
+    #[test]
+    fn parses_badges_and_private_profiles() {
+        let v = json!({"response": {"player_xp": 1234, "player_level": 12,
+            "player_xp_needed_to_level_up": 66, "player_xp_needed_current_level": 1200,
+            "badges": [{"badgeid": 1, "level": 5, "completion_time": 1700000000, "xp": 500, "scarcity": 1},
+                       {"badgeid": 1, "appid": 1174180, "level": 1, "xp": 100, "border_color": 1}]}});
+        let b = parse_badges(&v).unwrap();
+        assert_eq!((b.level, b.xp, b.badges.len()), (12, 1234, 2));
+        assert_eq!(b.badges[1].app_id.as_deref(), Some("1174180"));
+        assert!(b.badges[1].foil);
+        assert_eq!(parse_badges(&json!({"response": {}})), None);
     }
 }

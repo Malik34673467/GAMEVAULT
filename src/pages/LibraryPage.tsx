@@ -32,7 +32,7 @@ import { Button, IconButton } from "../components/ui/Button";
 import { Segmented, Select } from "../components/ui/Form";
 import { EmptyState, Skeleton } from "../components/ui/Feedback";
 
-const PLATFORMS: PlatformId[] = ["steam", "epic", "ubisoft", "ea", "gog", "xbox", "battlenet", "emulator", "manual"];
+const PLATFORMS: PlatformId[] = ["steam", "epic", "ubisoft", "ea", "gog", "xbox", "battlenet", "roblox", "emulator", "manual"];
 
 export function LibraryPage() {
   const t = useT();

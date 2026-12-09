@@ -147,6 +147,8 @@ pub async fn library_import(
         .with_db(move |db| import::import(db, &art, &scan, &items))
         .await?;
     let _ = app.emit("gv://library-changed", ());
+    // Newly imported Roblox games get their play time from the logs right away.
+    background::spawn("roblox", &app, background::sync_roblox_playtime);
     background::spawn("enrich", &app, background::enrich);
     // Steam screenshots can now be matched to the new games.
     background::spawn("media", &app, |app| {
@@ -179,4 +181,28 @@ pub async fn jobs_state(state: State<'_, AppState>) -> ApiResult<JobsState> {
         media: state.jobs.media.is_running(),
         backup: state.jobs.backup.is_running(),
     })
+}
+
+/// Adds a Roblox experience from a link or place ID.
+#[tauri::command]
+pub async fn roblox_add(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: String,
+) -> ApiResult<i64> {
+    let db = state
+        .db
+        .clone()
+        .ok_or_else(|| payload("internal", Some("no_database"), "database unavailable"))?;
+    let http = state.http.clone();
+    let id = tauri::async_runtime::spawn_blocking(move || {
+        gamevault_core::services::roblox::add_by_input(&db, &*http, &input)
+    })
+    .await
+    .map_err(|e| payload("internal", None, e.to_string()))?
+    .map_err(|e| gamevault_core::ErrorPayload::from(&e))?;
+    let _ = app.emit("gv://library-changed", ());
+    crate::background::spawn("roblox", &app, crate::background::sync_roblox_playtime);
+    crate::background::spawn("enrich", &app, crate::background::enrich);
+    Ok(id)
 }

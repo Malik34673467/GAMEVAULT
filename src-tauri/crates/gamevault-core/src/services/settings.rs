@@ -20,6 +20,35 @@ pub const PAGES: &[&str] = &[
     "game",
 ];
 
+pub const HOME_WIDGETS: &[&str] = &[
+    "featured",
+    "overview",
+    "continue",
+    "recentlyAdded",
+    "favorites",
+    "activity",
+    "weekStats",
+];
+
+/// `Ctrl+Shift+G` style: modifiers joined with `+`, one key at the end.
+fn is_shortcut(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('+').collect();
+    if parts.len() < 2 {
+        return false;
+    }
+    let (key, mods) = parts.split_last().expect("len >= 2");
+    let mods_ok = mods
+        .iter()
+        .all(|m| matches!(*m, "Ctrl" | "Alt" | "Shift" | "Super"));
+    let key_ok = (key.len() == 1 && key.chars().all(|c| c.is_ascii_alphanumeric()))
+        || (key.starts_with('F')
+            && key[1..]
+                .parse::<u8>()
+                .map(|n| (1..=12).contains(&n))
+                .unwrap_or(false));
+    mods_ok && key_ok && mods.iter().any(|m| *m != "Shift")
+}
+
 fn is_hex_color(s: &str) -> bool {
     s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
 }
@@ -60,7 +89,37 @@ fn validate(key: &str, value: &Value) -> CoreResult<()> {
         | "achievementsAutoSync"
         | "mediaAutoScan"
         | "mediaSteamScreenshots"
-        | "backupAuto" => value.is_boolean(),
+        | "backupAuto"
+        | "closeToTray"
+        | "trayHintShown"
+        | "startWithWindows"
+        | "startMinimized"
+        | "autoInstallUpdates"
+        | "notifyAchievements"
+        | "notifySessionEnd"
+        | "notifyUpdates"
+        | "notifyBackups"
+        | "saveBackupAuto" => value.is_boolean(),
+        "globalShortcut" => {
+            value.is_null()
+                || value
+                    .as_str()
+                    .map(|s| s.len() <= 40 && is_shortcut(s))
+                    .unwrap_or(false)
+        }
+        "homeWidgets" => value
+            .as_array()
+            .map(|a| {
+                a.len() <= HOME_WIDGETS.len()
+                    && a.iter().all(|e| one_of(e, HOME_WIDGETS))
+                    && a.iter().collect::<std::collections::HashSet<_>>().len() == a.len()
+            })
+            .unwrap_or(false),
+        "uiDensity" => one_of(value, &["comfortable", "compact"]),
+        "saveBackupKeep" => value
+            .as_i64()
+            .map(|n| (1..=50).contains(&n))
+            .unwrap_or(false),
         "disabledPlatforms" => {
             string_list(value, 10, 20)
                 && value
@@ -176,8 +235,27 @@ pub fn defaults() -> Map<String, Value> {
         // "language" intentionally has no default: the UI detects the
         // Windows language on first start and stores it.
     });
-    match v {
-        Value::Object(m) => m,
+    let more = json!({
+        "closeToTray": true,
+        "trayHintShown": false,
+        "startWithWindows": false,
+        "startMinimized": true,
+        "autoInstallUpdates": false,
+        "notifyAchievements": true,
+        "notifySessionEnd": false,
+        "notifyUpdates": true,
+        "notifyBackups": true,
+        "globalShortcut": "Ctrl+Shift+G",
+        "homeWidgets": ["featured", "overview", "continue", "recentlyAdded", "favorites", "activity"],
+        "uiDensity": "comfortable",
+        "saveBackupAuto": true,
+        "saveBackupKeep": 10
+    });
+    match (v, more) {
+        (Value::Object(mut m), Value::Object(extra)) => {
+            m.extend(extra);
+            m
+        }
         _ => unreachable!(),
     }
 }
@@ -289,5 +367,17 @@ mod tests {
         set(&db, "theme", json!("light")).unwrap();
         reset(&db, "theme").unwrap();
         assert_eq!(get_all(&db).unwrap()["theme"], "dark");
+    }
+
+    #[test]
+    fn shortcuts_and_home_widgets_are_validated() {
+        assert!(is_shortcut("Ctrl+Shift+G"));
+        assert!(is_shortcut("Alt+F5"));
+        assert!(!is_shortcut("Shift+G"), "needs a real modifier");
+        assert!(!is_shortcut("G"));
+        assert!(!is_shortcut("Ctrl+Space+X"));
+        assert!(validate("homeWidgets", &json!(["overview", "featured"])).is_ok());
+        assert!(validate("homeWidgets", &json!(["overview", "overview"])).is_err());
+        assert!(validate("homeWidgets", &json!(["ads"])).is_err());
     }
 }

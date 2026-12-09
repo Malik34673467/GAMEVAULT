@@ -623,6 +623,70 @@ fn collect_files(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     }
 }
 
+// ----- Local library images ------------------------------------------------------
+
+/// File name prefixes Steam uses in `appcache/librarycache` per artwork kind.
+fn cache_names(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "cover" => &[
+            "library_600x900_2x",
+            "library_capsule_2x",
+            "library_600x900",
+            "library_capsule",
+        ],
+        "background" => &["library_hero_2x", "library_hero"],
+        "logo" => &["logo_2x", "logo", "library_logo"],
+        "banner" => &["header_2x", "header", "library_header"],
+        _ => &[],
+    }
+}
+
+fn is_image_name(name: &str, stem: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    ["jpg", "jpeg", "png", "webp"]
+        .iter()
+        .any(|ext| lower == format!("{stem}.{ext}"))
+}
+
+/// Finds an image the Steam client already downloaded for its library view.
+/// Supports the old flat layout (`<appid>_library_600x900.jpg`) and the newer one
+/// (`<appid>/library_600x900.jpg` or `<appid>/<hash>/library_capsule.jpg`).
+pub fn local_artwork(steam_root: &Path, app_id: &str, kind: &str) -> Option<PathBuf> {
+    if app_id.is_empty() || !app_id.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let cache = steam_root.join("appcache").join("librarycache");
+    let dir = cache.join(app_id);
+    let mut sub_dirs: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect()
+        })
+        .unwrap_or_default();
+    sub_dirs.sort();
+    for stem in cache_names(kind) {
+        for ext in ["jpg", "png", "webp"] {
+            let flat = cache.join(format!("{app_id}_{stem}.{ext}"));
+            if flat.is_file() {
+                return Some(flat);
+            }
+        }
+        for d in std::iter::once(&dir).chain(sub_dirs.iter()) {
+            if let Ok(rd) = std::fs::read_dir(d) {
+                for e in rd.flatten() {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    if is_image_name(&name, stem) && e.path().is_file() {
+                        return Some(e.path());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -938,5 +1002,36 @@ pub(crate) mod tests {
         assert!(!is_game("228980", "Steamworks Common Redistributables"));
         assert!(!is_game("1", "Proton 9.0"));
         assert!(is_game("359550", "Tom Clancy's Rainbow Six Siege"));
+    }
+
+    #[test]
+    fn finds_local_library_images_in_both_layouts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("appcache").join("librarycache");
+        std::fs::create_dir_all(cache.join("1174180").join("a1b2c3")).unwrap();
+        std::fs::write(cache.join("292030_library_600x900.jpg"), [0xFF, 0xD8, 0xFF]).unwrap();
+        std::fs::write(
+            cache
+                .join("1174180")
+                .join("a1b2c3")
+                .join("library_capsule.jpg"),
+            [0xFF, 0xD8, 0xFF],
+        )
+        .unwrap();
+        std::fs::write(
+            cache.join("1174180").join("library_hero.jpg"),
+            [0xFF, 0xD8, 0xFF],
+        )
+        .unwrap();
+        let root = tmp.path();
+        assert!(local_artwork(root, "292030", "cover")
+            .unwrap()
+            .ends_with("292030_library_600x900.jpg"));
+        assert!(local_artwork(root, "1174180", "cover")
+            .unwrap()
+            .ends_with("library_capsule.jpg"));
+        assert!(local_artwork(root, "1174180", "background").is_some());
+        assert_eq!(local_artwork(root, "1174180", "logo"), None);
+        assert_eq!(local_artwork(root, "../x", "cover"), None);
     }
 }

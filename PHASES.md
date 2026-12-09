@@ -46,6 +46,23 @@
 - [x] Steam: nicht installierte Spiele, Steam-Spielzeit, Bilder und Infos aus dem Internet
 - [x] Datensicherung außerhalb des App-Ordners, Wiederherstellung nach Neuinstallation
 
-## Phase 7 – Mods & Backups
-## Phase 8 – Anpassung (Dashboard, Themes, Tray, globale Kürzel, Windows-Benachrichtigungen)
-## Phase 9 – Feinschliff & Release (Auto-Updater bereits in Phase 3 erledigt)
+## ✅ Phase 7 – Mods & Backups
+- [x] Spielstand-Ordner pro Spiel mit Vorschlägen, ZIP-Sicherungen (manuell + automatisch nach dem Spielen), Wiederherstellen
+- [x] Mod-Ordner pro Spiel, Mods an/aus, hinzufügen (Dateien, Ordner, ZIP), Notizen, wiederherstellbares Entfernen
+- [x] GAMEVAULT-Datensicherung (seit 0.4.0) auf der Backups-Seite
+- [ ] Auf Windows bestätigt: Spielstand gesichert und wiederhergestellt, Mod an/aus im echten Spiel *(Test durch Malik)*
+
+## ✅ Phase 8 – Anpassung
+- [x] Startseite anpassbar (Bereiche, Reihenfolge), Theme, Akzentfarbe, Dichte
+- [x] Infobereich/Hintergrundbetrieb, Start mit Windows, globales Tastenkürzel, Windows-Benachrichtigungen
+- [ ] Auf Windows bestätigt: X → läuft im Infobereich weiter, Tastenkürzel, Benachrichtigungen *(Test durch Malik)*
+
+## ✅ Phase 9 – Feinschliff & Release
+- [x] Updater: regelmäßige Prüfung, Benachrichtigung, optional automatische Installation
+- [x] App-Symbol für alle Größen, Diagnose kopieren, Dokumentation
+- [ ] Release 0.5.0 veröffentlicht und per Auto-Update von 0.4.0 installiert *(Test durch Malik)*
+
+## ✅ Zusätzlich in 0.5.0
+- [x] Roblox (automatisch aus den Protokollen + per Link), Roblox-Spielzeit
+- [x] Bilder-Korrektur (lokaler Steam-Cache, neue CDN-Pfade, Titelsuche für andere Launcher)
+- [x] Erfolge aller Steam-Spiele, Steam-Level & Abzeichen

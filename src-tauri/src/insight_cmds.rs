@@ -45,6 +45,13 @@ pub async fn achievements_overview(state: State<'_, AppState>) -> ApiResult<Over
 }
 
 #[tauri::command]
+pub async fn steam_profile(
+    state: State<'_, AppState>,
+) -> ApiResult<Option<achievements::SteamProfile>> {
+    state.with_db(achievements::steam_profile).await
+}
+
+#[tauri::command]
 pub async fn achievements_for_game(
     state: State<'_, AppState>,
     game_id: i64,
@@ -64,7 +71,7 @@ pub async fn achievements_sync(app: AppHandle, game_id: Option<i64>) -> ApiResul
             "no steam web api key",
         ));
     }
-    tauri::async_runtime::spawn_blocking(move || background::sync_achievements(&app, game_id, 500))
+    tauri::async_runtime::spawn_blocking(move || background::sync_achievements(&app, game_id, 5000))
         .await
         .map_err(|e| payload("internal", None, e.to_string()))?
         .ok_or_else(|| {

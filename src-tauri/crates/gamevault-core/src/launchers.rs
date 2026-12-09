@@ -18,6 +18,7 @@ const ALLOWED_SCHEMES: &[&str] = &[
     "link2ea://",
     "goggalaxy://",
     "battlenet://",
+    "roblox://",
 ];
 
 const MAX_URI: usize = 300;

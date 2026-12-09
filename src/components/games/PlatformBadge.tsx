@@ -11,6 +11,7 @@ const STYLE: Record<PlatformId, { short: string; color: string }> = {
   gog: { short: "GOG", color: "#b46cff" },
   xbox: { short: "XBOX", color: "#3fb950" },
   battlenet: { short: "B.NET", color: "#38b6ff" },
+  roblox: { short: "RBX", color: "#e2231a" },
   emulator: { short: "EMU", color: "#e3b341" },
   manual: { short: "EXE", color: "#9aa0aa" },
 };

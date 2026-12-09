@@ -7,7 +7,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::db::Database;
@@ -223,24 +223,127 @@ pub fn overview(db: &Database) -> CoreResult<Overview> {
     })
 }
 
-/// Steam games that were played and were not synced in the last day.
+/// Steam games due for a sync: played games once a day, the rest once a week.
+/// Played games come first.
 pub fn sync_pending(db: &Database, game_id: Option<i64>) -> CoreResult<Vec<(i64, String)>> {
     let conn = db.conn()?;
     let mut stmt = conn.prepare(
-        "SELECT g.id, g.platform_game_id FROM games g
+        "WITH played AS (
+           SELECT g.id,
+             (EXISTS (SELECT 1 FROM game_sessions s WHERE s.game_id = g.id)
+              OR EXISTS (SELECT 1 FROM external_playtime e WHERE e.game_id = g.id AND e.minutes > 0)) AS played,
+             (SELECT MAX(x) FROM (
+                SELECT MAX(s.started_at) AS x FROM game_sessions s WHERE s.game_id = g.id
+                UNION ALL SELECT MAX(e.last_played_at) FROM external_playtime e WHERE e.game_id = g.id)) AS last
+           FROM games g WHERE g.platform_id = 'steam' AND g.platform_game_id IS NOT NULL)
+         SELECT g.id, g.platform_game_id FROM games g
+         JOIN played p ON p.id = g.id
          LEFT JOIN provider_fetches f ON f.game_id = g.id AND f.what = 'achievements'
-         WHERE g.platform_id = 'steam' AND g.platform_game_id IS NOT NULL
-           AND (?1 IS NOT NULL AND g.id = ?1
-                OR ?1 IS NULL
-                   AND (f.attempted_at IS NULL OR f.attempted_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day'))
-                   AND (EXISTS (SELECT 1 FROM game_sessions s WHERE s.game_id = g.id)
-                        OR EXISTS (SELECT 1 FROM external_playtime e WHERE e.game_id = g.id AND e.minutes > 0)))
-         ORDER BY (SELECT MAX(x) FROM (
-                     SELECT MAX(s.started_at) AS x FROM game_sessions s WHERE s.game_id = g.id
-                     UNION ALL SELECT MAX(e.last_played_at) FROM external_playtime e WHERE e.game_id = g.id)) DESC",
+         WHERE (?1 IS NOT NULL AND g.id = ?1)
+            OR (?1 IS NULL AND (f.attempted_at IS NULL
+                OR f.attempted_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now',
+                     CASE WHEN p.played THEN '-1 day' ELSE '-7 days' END)))
+         ORDER BY p.played DESC, p.last DESC, g.sort_title",
     )?;
     let rows = stmt.query_map([game_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+// ----- Steam level & badges ----------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BadgeRow {
+    pub badge_id: i64,
+    pub app_id: Option<String>,
+    pub game_id: Option<i64>,
+    pub game_title: Option<String>,
+    pub level: i64,
+    pub xp: i64,
+    pub completed_at: Option<String>,
+    pub foil: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamProfile {
+    pub level: i64,
+    pub xp: i64,
+    pub xp_to_next: i64,
+    pub xp_current_level: i64,
+    pub badges: Vec<BadgeRow>,
+    pub updated_at: String,
+}
+
+pub fn store_badges(db: &Database, b: &steam_web::WebBadges) -> CoreResult<()> {
+    let mut conn = db.conn()?;
+    let tx = conn.transaction()?;
+    tx.execute(
+        "INSERT INTO steam_profile(id, level, xp, xp_to_next, xp_current_level) VALUES (1, ?1, ?2, ?3, ?4)
+         ON CONFLICT(id) DO UPDATE SET level = excluded.level, xp = excluded.xp,
+           xp_to_next = excluded.xp_to_next, xp_current_level = excluded.xp_current_level,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+        params![b.level, b.xp, b.xp_to_next, b.xp_current_level],
+    )?;
+    tx.execute("DELETE FROM steam_badges", [])?;
+    for x in &b.badges {
+        tx.execute(
+            "INSERT OR REPLACE INTO steam_badges(badge_id, app_id, level, xp, completed_at, foil)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                x.badge_id,
+                x.app_id.clone().unwrap_or_default(),
+                x.level,
+                x.xp,
+                x.completed_at.map(crate::services::media::unix_to_iso),
+                x.foil as i64
+            ],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn steam_profile(db: &Database) -> CoreResult<Option<SteamProfile>> {
+    let conn = db.conn()?;
+    let head: Option<(i64, i64, i64, i64, String)> = conn
+        .query_row(
+            "SELECT level, xp, xp_to_next, xp_current_level, updated_at FROM steam_profile WHERE id = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()?;
+    let Some((level, xp, xp_to_next, xp_current_level, updated_at)) = head else {
+        return Ok(None);
+    };
+    let mut stmt = conn.prepare(
+        "SELECT b.badge_id, NULLIF(b.app_id, ''), g.id, g.title, b.level, b.xp, b.completed_at, b.foil
+         FROM steam_badges b
+         LEFT JOIN games g ON g.platform_id = 'steam' AND g.platform_game_id = b.app_id AND b.app_id <> ''
+         ORDER BY b.completed_at DESC, b.xp DESC",
+    )?;
+    let badges = stmt
+        .query_map([], |r| {
+            Ok(BadgeRow {
+                badge_id: r.get(0)?,
+                app_id: r.get(1)?,
+                game_id: r.get(2)?,
+                game_title: r.get(3)?,
+                level: r.get(4)?,
+                xp: r.get(5)?,
+                completed_at: r.get(6)?,
+                foil: r.get::<_, i64>(7)? == 1,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(Some(SteamProfile {
+        level,
+        xp,
+        xp_to_next,
+        xp_current_level,
+        badges,
+        updated_at,
+    }))
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -248,6 +351,9 @@ pub fn sync_pending(db: &Database, game_id: Option<i64>) -> CoreResult<Vec<(i64,
 pub struct SyncReport {
     pub games: usize,
     pub newly_unlocked: usize,
+    /// Newly unlocked in games that were synced before (for notifications;
+    /// the very first sync of a game is not "new" for the player).
+    pub newly_unlocked_known: usize,
     pub failed: usize,
     /// Stop reason, if the run ended early (`private_profile`, `bad_key`, `rate_limited`, `network`).
     pub stopped: Option<String>,
@@ -270,7 +376,14 @@ pub fn run_sync(
     on_progress: &dyn Fn(usize, usize),
 ) -> CoreResult<SyncReport> {
     let mut report = SyncReport::default();
+    if opts.game_id.is_none() {
+        match steam_web::badges(http, opts.key, opts.steam_id) {
+            Ok(b) => store_badges(db, &b)?,
+            Err(e) => log::info!("steam badges: {}", e.reason()),
+        }
+    }
     let mut todo = sync_pending(db, opts.game_id)?;
+    let mut private_in_row = 0;
     todo.truncate(opts.max_games);
     let total = todo.len();
     for (i, (game_id, app_id)) in todo.into_iter().enumerate() {
@@ -280,12 +393,28 @@ pub fn run_sync(
         on_progress(i, total);
         match steam_web::achievements(http, opts.key, opts.steam_id, &app_id, opts.lang) {
             Ok(Some(list)) => {
-                report.newly_unlocked += store(&mut *db.conn()?, game_id, &list)?;
+                private_in_row = 0;
+                let known: i64 = db.conn()?.query_row(
+                    "SELECT COUNT(*) FROM achievements WHERE game_id = ?1",
+                    [game_id],
+                    |r| r.get(0),
+                )?;
+                let n = store(&mut *db.conn()?, game_id, &list)?;
+                report.newly_unlocked += n;
+                if known > 0 {
+                    report.newly_unlocked_known += n;
+                }
                 report.games += 1;
             }
             Ok(None) => {
                 // The game has no achievements – remember that, don't ask again today.
                 store(&mut *db.conn()?, game_id, &[])?;
+            }
+            // A single game can refuse its stats; only a series means a private profile.
+            Err(WebError::Private) if private_in_row < 2 => {
+                private_in_row += 1;
+                report.failed += 1;
+                record(&*db.conn()?, game_id, false)?;
             }
             Err(
                 e @ (WebError::Private
@@ -385,10 +514,19 @@ mod tests {
     }
 
     #[test]
-    fn sync_only_played_steam_games_and_stop_on_private_profile() {
+    fn sync_all_steam_games_played_first_and_stop_on_private_profile() {
         let db = Database::open_in_memory().unwrap();
         seed(&db);
-        assert_eq!(sync_pending(&db, None).unwrap(), vec![(1, "620".into())]);
+        db.conn()
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO games(id, title, sort_title, platform_id, platform_game_id) VALUES
+                   (8, 'Z1', 'z1', 'steam', '8'), (9, 'Z2', 'z2', 'steam', '9');",
+            )
+            .unwrap();
+        let pending = sync_pending(&db, None).unwrap();
+        assert_eq!(pending[0], (1, "620".into()), "played game first");
+        assert_eq!(pending.len(), 4, "unplayed Steam games are included too");
         assert_eq!(
             sync_pending(&db, Some(2)).unwrap(),
             vec![(2, "70".into())],
@@ -415,12 +553,17 @@ mod tests {
             game_id: None,
         };
         let r = run_sync(&db, &http, &opts, &AtomicBool::new(false), &|_, _| {}).unwrap();
-        assert_eq!(r.stopped.as_deref(), Some("private_profile"));
         assert_eq!(
-            sync_pending(&db, None).unwrap().len(),
-            1,
-            "still pending after a stop"
+            r.stopped.as_deref(),
+            Some("private_profile"),
+            "three refusals in a row"
         );
+        assert_eq!(r.failed, 2);
+        assert_eq!(sync_pending(&db, None).unwrap().len(), 2, "not tried yet");
+        db.conn()
+            .unwrap()
+            .execute("DELETE FROM provider_fetches", [])
+            .unwrap();
 
         http.route(
             "https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements",
@@ -428,7 +571,7 @@ mod tests {
             json!({"playerstats": {"achievements": [{"apiname": "A", "achieved": 1, "unlocktime": 1700000000}]}}).to_string(),
         );
         let r = run_sync(&db, &http, &opts, &AtomicBool::new(false), &|_, _| {}).unwrap();
-        assert_eq!((r.games, r.newly_unlocked, r.stopped), (1, 1, None));
+        assert_eq!((r.games, r.newly_unlocked, r.stopped), (4, 4, None));
         assert!(sync_pending(&db, None).unwrap().is_empty(), "synced today");
     }
 }

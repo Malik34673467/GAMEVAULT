@@ -1,7 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, Clock, Download, Gamepad2, Heart, LibraryBig, Pencil, Play, Plus, Sparkles, Trophy } from "lucide-react";
-import { useLanguage, useT } from "../i18n";
-import { fileUrl } from "../lib/api";
+import { ArrowRight, ChevronDown, ChevronUp, Clock, Download, Gamepad2, Heart, LibraryBig, Pencil, Play, Plus, SlidersHorizontal, Sparkles, Trophy } from "lucide-react";
+import { useLanguage, useT, type TKey } from "../i18n";
+import { api, fileUrl, hasBackend } from "../lib/api";
+import { cn } from "../lib/format";
+import { Toggle } from "../components/ui/Form";
+import { Modal } from "../components/ui/Modal";
 import { data } from "../lib/data";
 import { formatHours, formatPlaytime, formatRelative, hueFor } from "../lib/format";
 import { launchGame, toggleFavorite } from "../lib/gameActions";
@@ -12,7 +15,7 @@ import { useNotifications } from "../stores/notifications";
 import { useSettings } from "../stores/settings";
 import { useIsRunning } from "../stores/tracking";
 import { toast } from "../stores/toast";
-import type { GameDetails, GameSummary, LibraryOverview } from "../types/api";
+import { HOME_WIDGETS, type Dashboard, type GameDetails, type GameSummary, type HomeWidget, type LibraryOverview } from "../types/api";
 import { GameCard } from "../components/games/GameCard";
 import { GameCover } from "../components/games/GameCover";
 import { Button } from "../components/ui/Button";
@@ -54,6 +57,8 @@ export function HomePage() {
   const demo = useSettings((s) => s.values.demoMode);
   const version = useLibrary((s) => s.version);
   const [home, setHome] = useState<HomeData | null>(null);
+  const widgets = useSettings((s) => s.values.homeWidgets);
+  const [customize, setCustomize] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -71,22 +76,25 @@ export function HomePage() {
     return <Welcome />;
   }
 
-  return (
-    <div className="space-y-10">
-      {home.featured && <FeaturedHero game={home.featured} />}
-      <OverviewTiles overview={home.overview} />
-
-      <section>
-        <SectionHeader title={t("home.continuePlaying")} />
-        {home.recentlyPlayed.length ? (
-          <Carousel games={home.recentlyPlayed} />
-        ) : (
-          <p className="rounded-xl border border-dashed border-line px-5 py-6 text-sm text-muted">{t("home.continueEmpty")}</p>
-        )}
-      </section>
-
-      <div className="grid grid-cols-1 gap-10 2xl:grid-cols-[1fr_360px]">
-        <div className="min-w-0 space-y-10">
+  const widget = (w: HomeWidget): ReactNode => {
+    switch (w) {
+      case "featured":
+        return home.featured ? <FeaturedHero game={home.featured} /> : null;
+      case "overview":
+        return <OverviewTiles overview={home.overview} />;
+      case "continue":
+        return (
+          <section>
+            <SectionHeader title={t("home.continuePlaying")} />
+            {home.recentlyPlayed.length ? (
+              <Carousel games={home.recentlyPlayed} />
+            ) : (
+              <p className="rounded-xl border border-dashed border-line px-5 py-6 text-sm text-muted">{t("home.continueEmpty")}</p>
+            )}
+          </section>
+        );
+      case "recentlyAdded":
+        return (
           <section>
             <SectionHeader
               title={t("home.recentlyAdded")}
@@ -94,6 +102,9 @@ export function HomePage() {
             />
             <Carousel games={home.recentlyAdded} />
           </section>
+        );
+      case "favorites":
+        return (
           <section>
             <SectionHeader
               title={t("home.favorites")}
@@ -105,10 +116,129 @@ export function HomePage() {
               <p className="rounded-xl border border-dashed border-line px-5 py-6 text-sm text-muted">{t("home.favoritesEmpty")}</p>
             )}
           </section>
-        </div>
-        <RecentActivity />
+        );
+      case "activity":
+        return <RecentActivity />;
+      case "weekStats":
+        return <WeekStats />;
+    }
+  };
+
+  return (
+    <div className="space-y-10">
+      <div className="-mb-6 flex justify-end">
+        <button type="button" onClick={() => setCustomize(true)} className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-fg">
+          <SlidersHorizontal className="size-3.5" /> {t("home.customize")}
+        </button>
       </div>
+      {widgets.map((w) => (
+        <div key={w}>{widget(w)}</div>
+      ))}
+      {widgets.length === 0 && <p className="py-16 text-center text-sm text-muted">{t("home.allHidden")}</p>}
+      {customize && <CustomizeHome onClose={() => setCustomize(false)} />}
     </div>
+  );
+}
+
+/** Play time of the last 7 days. */
+function WeekStats() {
+  const t = useT();
+  const lang = useLanguage();
+  const version = useLibrary((s) => s.version);
+  const [d, setD] = useState<Dashboard | null>(null);
+  useEffect(() => {
+    if (!hasBackend) return;
+    const to = new Date();
+    const from = new Date(Date.now() - 6 * 86400000);
+    const day = (x: Date) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+    api.statsDashboard({ from: day(from), to: day(to) }).then(setD).catch(() => setD(null));
+  }, [version]);
+  return (
+    <section className="rounded-xl border border-line bg-card p-5">
+      <SectionHeader
+        title={t("home.weekStats")}
+        action={<ShowAll onClick={() => useNav.getState().navigate("statistics")} />}
+      />
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <Stat label={t("home.weekPlaytime")} value={d ? formatPlaytime(d.playtimeSeconds, lang) : "—"} />
+        <Stat label={t("home.weekSessions")} value={d ? String(d.sessionCount) : "—"} />
+        <Stat label={t("home.weekDays")} value={d ? `${d.activeDays} / 7` : "—"} />
+        <Stat label={t("home.weekTop")} value={d?.mostPlayed?.title ?? "—"} />
+      </div>
+    </section>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0">
+      <p className="text-[11.5px] text-muted">{label}</p>
+      <p className="mt-0.5 truncate text-lg font-semibold tabular-nums" title={value}>
+        {value}
+      </p>
+    </div>
+  );
+}
+
+function CustomizeHome({ onClose }: { onClose: () => void }) {
+  const t = useT();
+  const current = useSettings((s) => s.values.homeWidgets);
+  const setSetting = useSettings((s) => s.set);
+  const [order, setOrder] = useState<HomeWidget[]>([...current, ...HOME_WIDGETS.filter((w) => !current.includes(w))]);
+  const [shown, setShown] = useState<Set<HomeWidget>>(new Set(current));
+  const move = (i: number, dir: -1 | 1) => {
+    const j = i + dir;
+    if (j < 0 || j >= order.length) return;
+    const next = [...order];
+    [next[i], next[j]] = [next[j]!, next[i]!];
+    setOrder(next);
+  };
+  const save = () => {
+    setSetting("homeWidgets", order.filter((w) => shown.has(w)))
+      .then(onClose)
+      .catch(toast.error);
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={t("home.customize")}
+      width="sm"
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => { setOrder([...HOME_WIDGETS]); setShown(new Set(["featured", "overview", "continue", "recentlyAdded", "favorites", "activity"])); }}>
+            {t("common.reset")}
+          </Button>
+          <Button variant="primary" onClick={save}>
+            {t("common.save")}
+          </Button>
+        </>
+      }
+    >
+      <ul className="space-y-1.5">
+        {order.map((w, i) => (
+          <li key={w} className="flex items-center gap-3 rounded-lg border border-line px-3 py-2">
+            <Toggle
+              label={t(`home.widgets.${w}` as TKey)}
+              checked={shown.has(w)}
+              onChange={(v) => {
+                const next = new Set(shown);
+                if (v) next.add(w);
+                else next.delete(w);
+                setShown(next);
+              }}
+            />
+            <span className={cn("flex-1 text-[13px]", !shown.has(w) && "text-muted")}>{t(`home.widgets.${w}` as TKey)}</span>
+            <button type="button" aria-label="↑" disabled={i === 0} onClick={() => move(i, -1)} className="rounded p-1 text-muted hover:bg-elevated disabled:opacity-30">
+              <ChevronUp className="size-4" />
+            </button>
+            <button type="button" aria-label="↓" disabled={i === order.length - 1} onClick={() => move(i, 1)} className="rounded p-1 text-muted hover:bg-elevated disabled:opacity-30">
+              <ChevronDown className="size-4" />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Modal>
   );
 }
 

@@ -5,9 +5,8 @@
 GAMEVAULT ist ein Gaming-Launcher für Windows 10/11: alle Spiele, alle Plattformen, alle Infos an einem Ort.
 Gebaut mit Tauri 2, React + TypeScript, Rust und SQLite. Alle Daten bleiben lokal auf deinem PC.
 
-> Stand: **Version 0.4.0 – Phase 1 bis 6 fertig** (Fundament, Kern-Bibliothek, Steam + Spielzeit, alle Launcher,
-> Statistiken, Erfolge & Galerie) plus Datensicherung, die eine Deinstallation übersteht.
-> Was noch fehlt, steht in [`PHASES.md`](PHASES.md) und [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md).
+> Stand: **Version 0.5.0 – Phase 1 bis 9 fertig** (Fundament, Bibliothek, Steam + Spielzeit, alle Launcher + Roblox,
+> Statistiken, Erfolge & Galerie, Mods & Spielstand-Backups, Anpassung & Hintergrundbetrieb, Feinschliff).
 
 ## Was schon funktioniert
 

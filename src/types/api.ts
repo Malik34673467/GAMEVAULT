@@ -9,6 +9,7 @@ export type PlatformId =
   | "gog"
   | "xbox"
   | "battlenet"
+  | "roblox"
   | "emulator"
   | "manual";
 
@@ -249,7 +250,24 @@ export interface Settings {
   backupDir: string | null;
   statsRange: StatsPreset;
   galleryView: LibraryView;
+  closeToTray: boolean;
+  trayHintShown: boolean;
+  startWithWindows: boolean;
+  startMinimized: boolean;
+  autoInstallUpdates: boolean;
+  notifyAchievements: boolean;
+  notifySessionEnd: boolean;
+  notifyUpdates: boolean;
+  notifyBackups: boolean;
+  globalShortcut: string | null;
+  homeWidgets: HomeWidget[];
+  uiDensity: "comfortable" | "compact";
+  saveBackupAuto: boolean;
+  saveBackupKeep: number;
 }
+
+export type HomeWidget = "featured" | "overview" | "continue" | "recentlyAdded" | "favorites" | "activity" | "weekStats";
+export const HOME_WIDGETS: HomeWidget[] = ["featured", "overview", "continue", "recentlyAdded", "favorites", "activity", "weekStats"];
 
 export type StatsPreset = "today" | "7d" | "30d" | "90d" | "12m" | "all";
 
@@ -492,6 +510,26 @@ export interface AchievementOverview {
   lastSyncAt: string | null;
 }
 
+export interface SteamBadge {
+  badgeId: number;
+  appId: string | null;
+  gameId: number | null;
+  gameTitle: string | null;
+  level: number;
+  xp: number;
+  completedAt: string | null;
+  foil: boolean;
+}
+
+export interface SteamProfile {
+  level: number;
+  xp: number;
+  xpToNext: number;
+  xpCurrentLevel: number;
+  badges: SteamBadge[];
+  updatedAt: string;
+}
+
 export interface SyncReport {
   games: number;
   newlyUnlocked: number;
@@ -647,4 +685,51 @@ export interface UpdateInfo {
 export interface UpdateProgress {
   downloaded: number;
   total: number | null;
+}
+
+// ----- Desktop shell (tray, autostart, shortcut) -------------------------------------
+
+export interface ShellState {
+  autostart: boolean;
+  shortcutOk: boolean;
+  shortcutError: string | null;
+}
+
+// ----- Saves & mods (Phase 7) --------------------------------------------------------
+
+export type FolderKind = "saves" | "mods";
+
+export interface GameFolder {
+  id: number;
+  gameId: number;
+  kind: FolderKind;
+  path: string;
+  exists: boolean;
+}
+
+export interface GameWithFolders {
+  gameId: number;
+  title: string;
+  saves: number;
+  mods: number;
+}
+
+export interface SaveBackup {
+  fileName: string;
+  path: string;
+  sizeBytes: number;
+  createdAt: string;
+  kind: "manual" | "auto" | "pre-restore";
+  files: number;
+}
+
+export interface ModEntry {
+  folderId: number;
+  folder: string;
+  name: string;
+  enabled: boolean;
+  isDir: boolean;
+  sizeBytes: number;
+  modifiedAt: string | null;
+  notes: string | null;
 }

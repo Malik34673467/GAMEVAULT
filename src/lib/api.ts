@@ -29,6 +29,13 @@ import type {
   StatsRange,
   SuggestedFolder,
   SyncReport,
+  SteamProfile,
+  ShellState,
+  FolderKind,
+  GameFolder,
+  GameWithFolders,
+  SaveBackup,
+  ModEntry,
   UpdateInfo,
   UpdateStatus,
   ArtworkKind,
@@ -144,6 +151,30 @@ export const api = {
     call<SessionPage>("stats_sessions", { range, gameId, limit, offset }),
 
   achievementsOverview: () => call<AchievementOverview>("achievements_overview"),
+  steamProfile: () => call<SteamProfile | null>("steam_profile"),
+  // Desktop shell
+  shellApply: () => call<ShellState>("shell_apply"),
+  shellTestNotification: () => call<void>("shell_test_notification"),
+  appQuit: () => call<void>("app_quit"),
+  robloxAdd: (input: string) => call<number>("roblox_add", { input }),
+  // Saves & mods
+  foldersOverview: () => call<GameWithFolders[]>("folders_overview"),
+  foldersList: (gameId: number, kind: FolderKind) => call<GameFolder[]>("folders_list", { gameId, kind }),
+  folderAdd: (gameId: number, kind: FolderKind, path: string) => call<GameFolder>("folder_add", { gameId, kind, path }),
+  folderRemove: (id: number) => call<void>("folder_remove", { id }),
+  folderOpen: (id: number) => call<void>("folder_open", { id }),
+  saveSuggestions: (gameId: number) => call<string[]>("save_suggestions", { gameId }),
+  saveBackupsList: (gameId: number) => call<SaveBackup[]>("save_backups_list", { gameId }),
+  saveBackupCreate: (gameId: number) => call<SaveBackup>("save_backup_create", { gameId }),
+  saveBackupRestore: (gameId: number, fileName: string) => call<number>("save_backup_restore", { gameId, fileName }),
+  saveBackupDelete: (gameId: number, fileName: string) => call<void>("save_backup_delete", { gameId, fileName }),
+  saveBackupsOpen: (gameId: number) => call<void>("save_backups_open", { gameId }),
+  modsList: (gameId: number) => call<ModEntry[]>("mods_list", { gameId }),
+  modSetEnabled: (gameId: number, folderId: number, name: string, enabled: boolean) =>
+    call<void>("mod_set_enabled", { gameId, folderId, name, enabled }),
+  modsInstall: (gameId: number, folderId: number, sources: string[]) => call<number>("mods_install", { gameId, folderId, sources }),
+  modRemove: (gameId: number, folderId: number, name: string) => call<string>("mod_remove", { gameId, folderId, name }),
+  modNotes: (gameId: number, name: string, notes: string | null) => call<void>("mod_notes", { gameId, name, notes }),
   achievementsForGame: (gameId: number) => call<Achievement[]>("achievements_for_game", { gameId }),
   achievementsSync: (gameId: number | null) => call<SyncReport>("achievements_sync", { gameId }),
   achievementsSyncCancel: () => call<void>("achievements_sync_cancel"),
@@ -200,6 +231,18 @@ export async function pickFiles(filterName: string, extensions: string[]): Promi
   }
   const { open } = await import("@tauri-apps/plugin-dialog");
   const res = await open({ multiple: true, directory: false, filters: [{ name: filterName, extensions }] });
+  if (Array.isArray(res)) return res;
+  return typeof res === "string" ? [res] : [];
+}
+
+/** Native picker for several files or folders (mods). */
+export async function pickPaths(directory: boolean): Promise<string[]> {
+  if (!hasBackend) {
+    const r = window.prompt(directory ? "Folder" : "File");
+    return r ? [r] : [];
+  }
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const res = await open({ multiple: true, directory });
   if (Array.isArray(res)) return res;
   return typeof res === "string" ? [res] : [];
 }

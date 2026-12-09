@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.5.0 – Phasen 7–9, Roblox, Hintergrundbetrieb, Bilder- und Erfolge-Korrekturen (2026-12-09)
+
+### Korrekturen
+- **Bilder:** Steam hat die Bildadressen neuerer Spiele geändert (mit Hash-Ordner) – deshalb blieben viele Spiele ohne Bild.
+  GAMEVAULT nimmt jetzt zuerst die Bilder, die der Steam-Client schon auf dem PC hat (`appcache\librarycache`, alte und
+  neue Ablage), dann die richtigen Adressen aus `appinfo.vdf`, dann die klassischen. Zuerst alle Bilder (schnell),
+  danach die Store-Infos (langsam, wegen des Steam-Limits). Fehlgeschlagene Versuche von 0.4.0 werden sofort wiederholt
+- **Bilder auch für Epic, Ubisoft, EA, GOG, Xbox, Battle.net und manuelle Spiele:** Suche im Steam-Store mit exakt
+  gleichem Titel (nur bei eindeutigem Treffer, damit nie ein falsches Bild erscheint)
+- **Erfolge:** Es werden jetzt alle Steam-Spiele synchronisiert (gespielte täglich, andere wöchentlich), nicht mehr nur
+  40 kürzlich gespielte. Ein einzelnes Spiel ohne Statistiken bricht die Synchronisierung nicht mehr ab, Serverfehler
+  überschreiben keine Erfolge mehr. Die Synchronisierung läuft parallel zur Bildersuche
+- **Steam-Level & Abzeichen** auf der Erfolge-Seite (Level, XP, alle Abzeichen inkl. Glanz-Abzeichen)
+- **Updater:** sucht jetzt alle 6 Stunden (auch im Hintergrund), meldet neue Versionen per Windows-Benachrichtigung
+  und kann Updates auf Wunsch automatisch installieren (beim Start oder im Hintergrund, nie während eines Spiels)
+- **App-Symbol:** eigene, vereinfachte Varianten für kleine Größen (16–48 px); der Installer lässt Windows die Symbole
+  neu laden, damit Desktop-Verknüpfung und Taskleiste sofort das GAMEVAULT-Logo zeigen
+
+### Roblox
+- Gespielte Roblox-Spiele werden automatisch aus den Roblox-Protokollen erkannt (auch Bloxstrap/Fishstrap), mit
+  Namen, Bildern und Beschreibung (öffentliche Roblox-Schnittstelle, kein Konto nötig)
+- Spielzeit pro Roblox-Spiel aus den Protokollen (Beitritt bis Verlassen), Unterorte werden dem Spiel zugeordnet
+- Weitere Roblox-Spiele per Link oder Place-ID hinzufügen; Start direkt ins Spiel über `roblox://`
+
+### Phase 7 – Mods & Backups
+- **Spielstände sichern:** Spielstand-Ordner pro Spiel (mit Vorschlägen anhand des Spielnamens und Steam-Cloud-Ordnern),
+  ZIP-Sicherungen in `Dokumente\GAMEVAULT\Spielstände`, automatisch nach jedem Spielen, Wiederherstellen mit
+  vorheriger Sicherung des aktuellen Stands – es wird nie etwas gelöscht
+- **Mods:** Mod-Ordner pro Spiel, Mods an/aus (Verschieben in `.gamevault-disabled`), Dateien/Ordner/ZIPs hinzufügen,
+  Notizen, Entfernen in `Dokumente\GAMEVAULT\Entfernte Mods` (wiederherstellbar). Änderungen nur bei geschlossenem Spiel
+- Seiten **Mods** und **Backups** (Spielstände + GAMEVAULT-Daten) sind jetzt freigeschaltet
+
+### Phase 8 – Anpassung
+- **Hintergrundbetrieb:** Das X lässt GAMEVAULT im Infobereich weiterlaufen (Spielzeit wird weiter erfasst); Menü mit
+  Öffnen, Bibliothek, Statistiken, Update-Suche und Beenden. Ein zweiter Start holt nur das vorhandene Fenster nach vorn
+- **Mit Windows starten**, auf Wunsch versteckt
+- **Globales Tastenkürzel** (Standard `Strg+Umschalt+G`) zum Öffnen/Verstecken, frei belegbar
+- **Windows-Benachrichtigungen:** neue Erfolge, Zusammenfassung nach dem Spielen, neue Version, fehlgeschlagene Sicherung
+- **Startseite anpassen:** Bereiche ein-/ausblenden und sortieren, neuer Bereich „Deine Woche“
+- Kompakte Darstellung (Dichte) zusätzlich zu Theme und Akzentfarbe
+
+### Phase 9 – Feinschliff
+- Diagnose kopieren (Version und Einstellungen ohne Schlüssel, Pfade oder Spielnamen) für Fehlerberichte
+- Neue Tests: Roblox-Protokolle, Bilderquellen, Spielstand-Sicherung/-Wiederherstellung, Mods, Einstellungen, IPC-Vertrag
+
 ## 0.4.0 – Phasen 4–6, komplette Steam-Bibliothek, Datensicherung (2026-12-08)
 
 ### Steam: alles übernehmen

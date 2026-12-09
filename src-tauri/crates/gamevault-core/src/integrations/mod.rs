@@ -7,6 +7,7 @@ pub mod ea;
 pub mod epic;
 pub mod gog;
 pub mod registry;
+pub mod roblox;
 pub mod steam;
 pub mod steam_web;
 pub mod ubisoft;
@@ -54,7 +55,16 @@ const fn caps(launching: bool, size: bool) -> Capabilities {
 }
 
 /// Platforms GAMEVAULT can scan, in display order.
-pub const SCANNABLE: &[&str] = &["steam", "epic", "ubisoft", "ea", "gog", "xbox", "battlenet"];
+pub const SCANNABLE: &[&str] = &[
+    "steam",
+    "epic",
+    "ubisoft",
+    "ea",
+    "gog",
+    "xbox",
+    "battlenet",
+    "roblox",
+];
 
 pub fn adapters() -> Vec<AdapterInfo> {
     let mut out = vec![AdapterInfo {
@@ -78,6 +88,7 @@ pub fn adapters() -> Vec<AdapterInfo> {
         ("gog", false),
         ("xbox", false),
         ("battlenet", false),
+        ("roblox", false),
     ] {
         out.push(AdapterInfo {
             platform_id: id,
@@ -161,6 +172,7 @@ pub fn detect(platform_id: &str) -> AdapterResult {
         "gog" => gog::detect(),
         "xbox" => xbox::detect(),
         "battlenet" => battlenet::detect(),
+        "roblox" => roblox::detect(),
         other => AdapterResult::new(other, DetectStatus::NotInstalled),
     }
 }

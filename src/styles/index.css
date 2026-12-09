@@ -176,3 +176,8 @@ textarea,
 /* Hide scrollbar for horizontal carousels while keeping them scrollable. */
 .gv-no-scrollbar { scrollbar-width: none; }
 .gv-no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* Compact density: everything sized in rem shrinks a little. */
+html[data-density="compact"] {
+  font-size: 14.5px;
+}

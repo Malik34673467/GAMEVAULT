@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 use gamevault_core::http::Http;
 use gamevault_core::integrations::{self, steam, steam_web, AdapterResult, DetectStatus};
 use gamevault_core::services::import::{self, FullScan};
-use gamevault_core::services::{achievements, backup, media, provider, settings};
+use gamevault_core::services::{achievements, backup, media, provider, roblox, settings};
 use gamevault_core::tracking::{self, ProcessSource, TrackEvent};
 use gamevault_core::Database;
 
@@ -135,12 +135,18 @@ pub fn start_tracking(app: &AppHandle) {
                             session_id,
                             duration_secs,
                             discarded,
-                        } => TrackingEvent {
-                            game_id,
-                            running: false,
-                            session_id,
-                            duration_secs: (!discarded).then_some(duration_secs),
-                        },
+                        } => {
+                            if !discarded {
+                                crate::shell::notify_session_end(&app, game_id, duration_secs);
+                                crate::saves_cmds::auto_save_backup(&app, game_id);
+                            }
+                            TrackingEvent {
+                                game_id,
+                                running: false,
+                                session_id,
+                                duration_secs: (!discarded).then_some(duration_secs),
+                            }
+                        }
                     };
                     let _ = app.emit("gv://tracking", payload);
                 }
@@ -235,6 +241,15 @@ pub fn full_scan(
                 },
             );
             scan.steam = Some(s);
+        } else if *id == "roblox" && platform_enabled(&m, id) {
+            let (mut r, visits) = integrations::roblox::detect_with_visits();
+            if let Err(e) = roblox::sync_visits(db, &visits) {
+                log::warn!("roblox play time: {e}");
+            }
+            if flag(&m, "onlineMetadata") {
+                roblox::resolve_scan(db, http, &mut r, &visits);
+            }
+            scan.others.push(r);
         } else if platform_enabled(&m, id) {
             scan.others.push(integrations::detect(id));
         } else {
@@ -303,6 +318,7 @@ pub fn auto_backup(app: &AppHandle) {
         Err(e) => {
             log::error!("automatic backup failed: {e}");
             let _ = app.emit("gv://backup-failed", e.code());
+            crate::shell::notify_backup_failed(app);
         }
     }
 }
@@ -357,12 +373,15 @@ pub fn enrich(app: &AppHandle) {
         return;
     };
     let lang = language(&m);
+    let steam_root = steam::find_steam_root(&steam::steam_root_candidates());
     let opts = provider::EnrichOptions {
         artwork: true,
         metadata: true,
         lang: &lang,
         store_delay: Duration::from_millis(1600),
-        max_games: 400,
+        max_games: 2000,
+        steam_root: steam_root.as_deref(),
+        other_platforms: true,
     };
     let emitter = app.clone();
     let last_emit = std::sync::Mutex::new(Instant::now());
@@ -398,6 +417,35 @@ pub fn enrich(app: &AppHandle) {
             }
         }
         Err(e) => log::warn!("enrichment failed: {e}"),
+    }
+    let _ = roblox::fill_metadata(&db);
+    match roblox::fetch_artwork(&db, &*state.http, &state.paths.artwork_dir) {
+        Ok(n) if n > 0 => {
+            let _ = app.emit("gv://library-changed", ());
+        }
+        Ok(_) => {}
+        Err(e) => log::info!("roblox artwork: {}", e.reason()),
+    }
+}
+
+/// Reads new Roblox visits from the player logs (cheap; runs every few minutes).
+pub fn sync_roblox_playtime(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let Some(db) = state.db.clone() else { return };
+    let m = settings_map(&db);
+    if !platform_enabled(&m, "roblox") {
+        return;
+    }
+    let Some(local) = integrations::roblox::local_app_data() else {
+        return;
+    };
+    let visits = integrations::roblox::read_visits(&integrations::roblox::data_dirs(&local));
+    match roblox::sync_visits(&db, &visits) {
+        Ok(n) if n > 0 => {
+            let _ = app.emit("gv://library-changed", ());
+        }
+        Ok(_) => {}
+        Err(e) => log::warn!("roblox play time: {e}"),
     }
 }
 
@@ -452,6 +500,7 @@ pub fn sync_achievements(
         Ok(r) => {
             log::info!("achievement sync: {r:?}");
             let _ = app.emit("gv://achievements-changed", &r);
+            crate::shell::notify_achievements(app, r.newly_unlocked_known);
             Some(r)
         }
         Err(e) => {
@@ -559,10 +608,16 @@ pub fn start_background(app: &AppHandle) {
             if flag(&m, "mediaAutoScan") {
                 scan_media(&app);
             }
-            enrich(&app);
+            // Achievements run alongside the (slower) picture lookup.
             if flag(&m, "achievementsAutoSync") {
-                sync_achievements(&app, None, 40);
+                let a = app.clone();
+                let _ = std::thread::Builder::new()
+                    .name("gv-achievements".into())
+                    .spawn(move || {
+                        sync_achievements(&a, None, 5000);
+                    });
             }
+            enrich(&app);
         })
         .map(|_| ())
         .unwrap_or_else(|e| log::error!("could not start background jobs: {e}"));

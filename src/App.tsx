@@ -11,7 +11,7 @@ import { toast } from "./stores/toast";
 import { useTracking } from "./stores/tracking";
 import { useUpdate } from "./stores/update";
 import { SetupWizard } from "./components/setup/SetupWizard";
-import type { AppInfo, PageState } from "./types/api";
+import type { AppInfo, PageState, UpdateInfo, UpdateProgress } from "./types/api";
 import { DialogHost } from "./components/games/DialogHost";
 import { Sidebar } from "./components/layout/Sidebar";
 import { TopBar } from "./components/layout/TopBar";
@@ -27,6 +27,8 @@ import { SettingsPage } from "./pages/SettingsPage";
 const StatisticsPage = lazy(() => import("./pages/StatisticsPage").then((m) => ({ default: m.StatisticsPage })));
 const AchievementsPage = lazy(() => import("./pages/AchievementsPage").then((m) => ({ default: m.AchievementsPage })));
 const GalleryPage = lazy(() => import("./pages/GalleryPage").then((m) => ({ default: m.GalleryPage })));
+const ModsPage = lazy(() => import("./pages/ModsPage").then((m) => ({ default: m.ModsPage })));
+const BackupsPage = lazy(() => import("./pages/BackupsPage").then((m) => ({ default: m.BackupsPage })));
 import { BackupList, useBackups } from "./components/insights/Backups";
 import logo from "./assets/logo-mark.svg";
 
@@ -84,6 +86,19 @@ async function watchBackground() {
     }, 400);
   });
   await onEvent<string>("gv://backup-failed", () => toast.warning(t("backups.autoFailed")));
+  // Tray menu and background update checks.
+  await onEvent<string>("gv://navigate", (page) => {
+    if (page === "library" || page === "statistics") useNav.getState().navigate(page);
+  });
+  await onEvent("gv://check-update", () => void useUpdate.getState().check(false));
+  await onEvent<UpdateInfo>("gv://update-available", (info) =>
+    useUpdate.setState({ available: info, lastResult: "available", dismissed: false }),
+  );
+  await onEvent<string>("gv://update-installing", () =>
+    useUpdate.setState({ installing: true, progress: { downloaded: 0, total: null } }),
+  );
+  await onEvent<UpdateProgress>("gv://update-progress", (p) => useUpdate.setState({ progress: p }));
+  await onEvent("gv://update-failed", (error) => useUpdate.setState({ installing: false, progress: null, error }));
   try {
     const o = await api.backupsOverview();
     if (o.lastRestore?.ok) toast.success(t("backups.restored"));
@@ -133,6 +148,10 @@ function useAppearance() {
   useEffect(() => {
     document.documentElement.dataset.reducedMotion = String(reduced);
   }, [reduced]);
+  const density = useSettings((s) => s.values.uiDensity);
+  useEffect(() => {
+    document.documentElement.dataset.density = density;
+  }, [density]);
 
   useEffect(() => {
     if (lang) document.documentElement.lang = lang;
@@ -177,6 +196,8 @@ function Shell() {
     case "statistics": page = <StatisticsPage />; break;
     case "achievements": page = <AchievementsPage />; break;
     case "gallery": page = <GalleryPage />; break;
+    case "mods": page = <ModsPage />; break;
+    case "backups": page = <BackupsPage />; break;
     case "game": page = current.gameId != null ? <GameDetailsPage gameId={current.gameId} /> : <LibraryPage />; break;
     default: page = <ComingSoonPage page={current.page} />;
   }

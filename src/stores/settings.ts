@@ -35,7 +35,24 @@ export const DEFAULT_SETTINGS: Settings = {
   backupDir: null,
   statsRange: "30d",
   galleryView: "grid",
+  closeToTray: true,
+  trayHintShown: false,
+  startWithWindows: false,
+  startMinimized: true,
+  autoInstallUpdates: false,
+  notifyAchievements: true,
+  notifySessionEnd: false,
+  notifyUpdates: true,
+  notifyBackups: true,
+  globalShortcut: "Ctrl+Shift+G",
+  homeWidgets: ["featured", "overview", "continue", "recentlyAdded", "favorites", "activity"],
+  uiDensity: "comfortable",
+  saveBackupAuto: true,
+  saveBackupKeep: 10,
 };
+
+/** Settings that the desktop shell (tray, autostart, shortcut) must re-read. */
+const SHELL_KEYS: SettingKey[] = ["language", "startWithWindows", "globalShortcut"];
 
 interface SettingsState {
   values: Settings;
@@ -57,6 +74,10 @@ export const useSettings = create<SettingsState>((set, get) => ({
     set((s) => ({ values: { ...s.values, [key]: value } }));
     try {
       await api.settingsSet(key, value);
+      if (SHELL_KEYS.includes(key)) {
+        const r = await api.shellApply().catch(() => null);
+        if (r && key === "globalShortcut" && !r.shortcutOk) throw { code: "validation", reason: r.shortcutError ?? "shortcut_taken" };
+      }
     } catch (e) {
       set((s) => ({ values: { ...s.values, [key]: previous } }));
       throw e;

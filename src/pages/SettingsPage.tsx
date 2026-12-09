@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Check, Download, FolderOpen, FolderPlus, KeyRound, RefreshCw, RotateCcw, ShieldCheck, X } from "lucide-react";
+import { Bell, Check, ClipboardCopy, Download, FolderOpen, FolderPlus, Keyboard, KeyRound, RefreshCw, RotateCcw, ShieldCheck, X } from "lucide-react";
 import { useLanguage, useT, type TKey } from "../i18n";
 import { api, hasBackend, pickFolder } from "../lib/api";
 import { errorMessage } from "../lib/errors";
@@ -114,6 +114,17 @@ export function SettingsPage() {
         <Row label={t("settings.reducedMotion")} hint={t("settings.reducedMotionHint")}>
           <Toggle label={t("settings.reducedMotion")} checked={values.reducedMotion} onChange={(v) => set("reducedMotion", v)} />
         </Row>
+        <Row label={t("settings.density")} hint={t("settings.densityHint")}>
+          <Segmented<"comfortable" | "compact">
+            label={t("settings.density")}
+            value={values.uiDensity}
+            onChange={(v) => set("uiDensity", v)}
+            options={[
+              { value: "comfortable", label: t("settings.densities.comfortable") },
+              { value: "compact", label: t("settings.densities.compact") },
+            ]}
+          />
+        </Row>
         <Row label={t("settings.sidebarCollapsed")}>
           <Toggle label={t("settings.sidebarCollapsed")} checked={values.sidebarCollapsed} onChange={(v) => set("sidebarCollapsed", v)} />
         </Row>
@@ -175,6 +186,8 @@ export function SettingsPage() {
       <IntegrationsSection />
       <SteamAccountSection />
       <TrackingSection />
+      <DesktopSection />
+      <NotificationsSection />
       <BackupSection />
       <UpdatesSection version={info?.version ?? null} />
 
@@ -202,6 +215,11 @@ export function SettingsPage() {
           <span className="font-mono text-[13px] text-fg-2">
             {info ? `${info.version} · ${t("settings.schema")} v${info.schemaVersion ?? "?"}` : "…"}
           </span>
+        </Row>
+        <Row label={t("settings.diagnostics")} hint={t("settings.diagnosticsHint")}>
+          <Button size="sm" icon={<ClipboardCopy className="size-4" />} onClick={() => void copyDiagnostics(info, values).then(() => toast.success(t("settings.diagnosticsCopied")))}>
+            {t("settings.diagnosticsCopy")}
+          </Button>
         </Row>
       </Section>
     </div>
@@ -516,6 +534,14 @@ function UpdatesSection({ version }: { version: string | null }) {
       <Row label={t("settings.autoUpdate")} hint={t("settings.autoUpdateHint")}>
         <Toggle label={t("settings.autoUpdate")} checked={values.autoUpdateCheck} onChange={(v) => setSetting("autoUpdateCheck", v).catch(toast.error)} />
       </Row>
+      <Row label={t("settings.autoInstall")} hint={t("settings.autoInstallHint")}>
+        <Toggle
+          label={t("settings.autoInstall")}
+          checked={values.autoInstallUpdates}
+          disabled={!values.autoUpdateCheck}
+          onChange={(v) => setSetting("autoInstallUpdates", v).catch(toast.error)}
+        />
+      </Row>
       <div className="flex items-center justify-between gap-6 py-4">
         <p className="text-sm">
           {error ? (
@@ -538,6 +564,122 @@ function UpdatesSection({ version }: { version: string | null }) {
           </Button>
         )}
       </div>
+    </Section>
+  );
+}
+
+/** Copies versions and non-personal settings – no keys, paths or game names. */
+async function copyDiagnostics(info: AppInfo | null, values: Settings) {
+  const safe = {
+    version: info?.version,
+    schema: info?.schemaVersion,
+    language: values.language,
+    theme: values.theme,
+    tracking: values.trackingEnabled,
+    onlineMetadata: values.onlineMetadata,
+    disabledPlatforms: values.disabledPlatforms,
+    closeToTray: values.closeToTray,
+    startWithWindows: values.startWithWindows,
+    autoUpdateCheck: values.autoUpdateCheck,
+    autoInstallUpdates: values.autoInstallUpdates,
+    userAgent: navigator.userAgent,
+  };
+  const integrations = await api.integrationsInfo().catch(() => null);
+  const states = integrations?.states.map((s) => `${s.platformId}: ${s.status ?? "-"}`).join(", ");
+  const text = `GAMEVAULT diagnostics\n${JSON.stringify(safe, null, 2)}\nplatforms: ${states ?? "?"}\n`;
+  await navigator.clipboard.writeText(text);
+}
+
+/** Captures a key combination like Ctrl+Shift+G. */
+function ShortcutInput({ value, onChange }: { value: string | null; onChange: (v: string | null) => void }) {
+  const t = useT();
+  const [recording, setRecording] = useState(false);
+  return (
+    <div className="flex items-center gap-2">
+      <button
+        type="button"
+        onClick={() => setRecording(true)}
+        onBlur={() => setRecording(false)}
+        onKeyDown={(e) => {
+          if (!recording) return;
+          e.preventDefault();
+          if (e.key === "Escape") return setRecording(false);
+          const key = /^[a-z0-9]$/i.test(e.key) ? e.key.toUpperCase() : /^F([1-9]|1[0-2])$/.test(e.key) ? e.key : null;
+          if (!key) return;
+          const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super"].filter(Boolean) as string[];
+          if (!mods.some((m) => m !== "Shift")) return;
+          setRecording(false);
+          onChange([...mods, key].join("+"));
+        }}
+        className={cn(
+          "inline-flex h-8 min-w-36 items-center justify-center gap-2 rounded-lg border px-3 font-mono text-[12.5px]",
+          recording ? "border-accent bg-accent/10 text-accent-2" : "border-line bg-bg-2",
+        )}
+      >
+        <Keyboard className="size-3.5" />
+        {recording ? t("settings.shortcutPress") : value ?? t("settings.shortcutOff")}
+      </button>
+      {value && (
+        <Button size="sm" variant="ghost" onClick={() => onChange(null)}>
+          {t("settings.shortcutDisable")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function DesktopSection() {
+  const t = useT();
+  const values = useSettings((s) => s.values);
+  const setSetting = useSettings((s) => s.set);
+  const set = <K extends SettingKey>(key: K, value: Settings[K]) => {
+    setSetting(key, value).catch(toast.error);
+  };
+  return (
+    <Section title={t("settings.desktop")}>
+      <Row label={t("settings.closeToTray")} hint={t("settings.closeToTrayHint")}>
+        <Toggle label={t("settings.closeToTray")} checked={values.closeToTray} onChange={(v) => set("closeToTray", v)} />
+      </Row>
+      <Row label={t("settings.startWithWindows")} hint={t("settings.startWithWindowsHint")}>
+        <Toggle label={t("settings.startWithWindows")} checked={values.startWithWindows} onChange={(v) => set("startWithWindows", v)} />
+      </Row>
+      <Row label={t("settings.startMinimized")} hint={t("settings.startMinimizedHint")}>
+        <Toggle label={t("settings.startMinimized")} checked={values.startMinimized} disabled={!values.startWithWindows} onChange={(v) => set("startMinimized", v)} />
+      </Row>
+      <Row label={t("settings.shortcut")} hint={t("settings.shortcutHint")}>
+        <ShortcutInput value={values.globalShortcut} onChange={(v) => set("globalShortcut", v)} />
+      </Row>
+      <Row label={t("settings.quitNow")} hint={t("settings.quitNowHint")}>
+        <Button size="sm" disabled={!hasBackend} onClick={() => api.appQuit().catch(toast.error)}>
+          {t("settings.quitNow")}
+        </Button>
+      </Row>
+    </Section>
+  );
+}
+
+function NotificationsSection() {
+  const t = useT();
+  const values = useSettings((s) => s.values);
+  const setSetting = useSettings((s) => s.set);
+  const items: { key: "notifyAchievements" | "notifySessionEnd" | "notifyUpdates" | "notifyBackups"; label: TKey }[] = [
+    { key: "notifyAchievements", label: "settings.notify.achievements" },
+    { key: "notifySessionEnd", label: "settings.notify.sessionEnd" },
+    { key: "notifyUpdates", label: "settings.notify.updates" },
+    { key: "notifyBackups", label: "settings.notify.backups" },
+  ];
+  return (
+    <Section title={t("settings.notifications")}>
+      {items.map((i) => (
+        <Row key={i.key} label={t(i.label)}>
+          <Toggle label={t(i.label)} checked={values[i.key]} onChange={(v) => setSetting(i.key, v).catch(toast.error)} />
+        </Row>
+      ))}
+      <Row label={t("settings.notify.test")} hint={t("settings.notify.testHint")}>
+        <Button size="sm" icon={<Bell className="size-4" />} disabled={!hasBackend} onClick={() => api.shellTestNotification().catch(toast.error)}>
+          {t("settings.notify.testButton")}
+        </Button>
+      </Row>
     </Section>
   );
 }

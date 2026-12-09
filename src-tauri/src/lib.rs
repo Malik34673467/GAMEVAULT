@@ -9,7 +9,9 @@ mod commands;
 mod insight_cmds;
 mod media_cmds;
 mod platform_cmds;
+mod saves_cmds;
 mod secrets;
+mod shell;
 mod state;
 mod updater;
 
@@ -28,6 +30,11 @@ use state::{AppPaths, AppState};
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // A second start (e.g. desktop icon while GAMEVAULT sits in the tray)
+        // only brings the running window to the front.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            shell::show_main(app);
+        }))
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
@@ -39,6 +46,13 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         // Required for `app.updater()` – without it the update check cannot run.
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![shell::MINIMIZED_ARG]),
+        ))
+        .plugin(shell::shortcut_plugin())
+        .on_window_event(shell::on_window_event)
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let log_dir = app.path().app_log_dir()?;
@@ -91,8 +105,23 @@ pub fn run() {
                 jobs: Default::default(),
                 restore_outcome: std::sync::Mutex::new(restored),
             });
+            // The window starts hidden (see tauri.conf.json) and is shown here,
+            // unless Windows started GAMEVAULT with "start minimized".
+            if !shell::start_hidden(app.handle()) {
+                shell::show_main(app.handle());
+            }
+            if let Err(e) = shell::setup_tray(app.handle()) {
+                log::error!("tray icon could not be created: {e}");
+                // Without a tray icon the window must never disappear.
+                shell::show_main(app.handle());
+            }
+            shell::sync_autostart(app.handle());
+            if let Err(reason) = shell::apply_shortcut(app.handle()) {
+                log::warn!("global shortcut not active: {reason}");
+            }
             background::start_tracking(app.handle());
             background::start_background(app.handle());
+            shell::start_periodic(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -140,6 +169,7 @@ pub fn run() {
             insight_cmds::stats_sessions,
             insight_cmds::achievements_overview,
             insight_cmds::achievements_for_game,
+            insight_cmds::steam_profile,
             insight_cmds::achievements_sync,
             insight_cmds::achievements_sync_cancel,
             insight_cmds::challenges_list,
@@ -169,6 +199,26 @@ pub fn run() {
             updater::update_status,
             updater::update_check,
             updater::update_install,
+            shell::shell_apply,
+            shell::shell_test_notification,
+            shell::app_quit,
+            platform_cmds::roblox_add,
+            saves_cmds::folders_overview,
+            saves_cmds::folders_list,
+            saves_cmds::folder_add,
+            saves_cmds::folder_remove,
+            saves_cmds::folder_open,
+            saves_cmds::save_suggestions,
+            saves_cmds::save_backups_list,
+            saves_cmds::save_backup_create,
+            saves_cmds::save_backup_restore,
+            saves_cmds::save_backup_delete,
+            saves_cmds::save_backups_open,
+            saves_cmds::mods_list,
+            saves_cmds::mod_set_enabled,
+            saves_cmds::mods_install,
+            saves_cmds::mod_remove,
+            saves_cmds::mod_notes,
         ])
         .build(tauri::generate_context!())
         .expect("error while building GAMEVAULT")

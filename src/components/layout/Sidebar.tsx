@@ -33,8 +33,8 @@ const main: NavEntry[] = [
   { page: "statistics", label: "nav.statistics", icon: <BarChart3 /> },
   { page: "achievements", label: "nav.achievements", icon: <Trophy /> },
   { page: "gallery", label: "nav.gallery", icon: <Images /> },
-  { page: "mods", label: "nav.mods", icon: <Puzzle />, soon: true },
-  { page: "backups", label: "nav.backups", icon: <Archive />, soon: true },
+  { page: "mods", label: "nav.mods", icon: <Puzzle /> },
+  { page: "backups", label: "nav.backups", icon: <Archive /> },
 ];
 
 export function Sidebar() {

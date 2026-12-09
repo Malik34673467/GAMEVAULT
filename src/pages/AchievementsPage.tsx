@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Award, KeyRound, Percent, RefreshCw, Sparkles, Trophy, X } from "lucide-react";
+import { Award, BadgeCheck, KeyRound, Percent, RefreshCw, Sparkles, Trophy, X } from "lucide-react";
 import { useLanguage, useT } from "../i18n";
 import { api } from "../lib/api";
 import { isDemo } from "../lib/data";
@@ -7,7 +7,7 @@ import { cn, formatDate, formatRelative } from "../lib/format";
 import { useLibrary } from "../stores/library";
 import { useNav } from "../stores/nav";
 import { useSettings } from "../stores/settings";
-import type { AchievementOverview, IntegrationsInfo } from "../types/api";
+import type { AchievementOverview, IntegrationsInfo, SteamProfile } from "../types/api";
 import { AchievementIcon, ChallengeList, useAchievementSync } from "../components/insights/AchievementParts";
 import { StatTile } from "../components/insights/Charts";
 import { GameCover } from "../components/games/GameCover";
@@ -22,12 +22,14 @@ export function AchievementsPage() {
   const navigate = useNav((s) => s.navigate);
   const [o, setO] = useState<AchievementOverview | null>(null);
   const [info, setInfo] = useState<IntegrationsInfo | null>(null);
+  const [profile, setProfile] = useState<SteamProfile | null>(null);
   const { sync, busy, progress } = useAchievementSync();
 
   useEffect(() => {
     if (demo || isDemo()) return;
     api.achievementsOverview().then(setO).catch(() => setO(null));
     api.integrationsInfo().then(setInfo).catch(() => setInfo(null));
+    api.steamProfile().then(setProfile).catch(() => setProfile(null));
   }, [version, demo]);
 
   if (demo) return <EmptyState icon={<Trophy />} title={t("achievementsPage.title")} text={t("statsPage.demo")} />;
@@ -81,6 +83,8 @@ export function AchievementsPage() {
         <StatTile icon={<Sparkles />} label={t("achievementsPage.gamesWith")} value={o ? String(o.gamesWithAchievements) : "—"} />
       </div>
       <p className="text-xs text-muted">{t("achievementsPage.limits")}</p>
+
+      {profile && <SteamBadges profile={profile} />}
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1fr_420px]">
         <section className="rounded-xl border border-line bg-card p-5">
@@ -143,5 +147,66 @@ export function AchievementsPage() {
         <p className="mt-3 text-xs text-muted">{t("challenges.separateHint")}</p>
       </section>
     </div>
+  );
+}
+
+function SteamBadges({ profile }: { profile: SteamProfile }) {
+  const t = useT();
+  const lang = useLanguage();
+  const navigate = useNav((s) => s.navigate);
+  const [all, setAll] = useState(false);
+  const span = profile.xpToNext + (profile.xp - profile.xpCurrentLevel);
+  const pct = span > 0 ? Math.round(((profile.xp - profile.xpCurrentLevel) / span) * 100) : 0;
+  const shown = all ? profile.badges : profile.badges.slice(0, 12);
+  return (
+    <section className="rounded-xl border border-line bg-card p-5">
+      <div className="mb-4 flex flex-wrap items-center gap-4">
+        <div className="grid size-12 place-items-center rounded-full border-2 border-accent text-lg font-bold tabular-nums">{profile.level}</div>
+        <div className="min-w-48 flex-1">
+          <h2 className="text-[15px] font-semibold">{t("achievementsPage.badgesTitle")}</h2>
+          <p className="text-xs text-fg-2">
+            {t("achievementsPage.badgesSummary", { level: profile.level, xp: profile.xp.toLocaleString(lang), badges: profile.badges.length })}
+          </p>
+          <div className="mt-2 h-1.5 max-w-80 overflow-hidden rounded-full bg-elevated" title={t("achievementsPage.xpToNext", { xp: profile.xpToNext })}>
+            <div className="h-full rounded-full bg-accent" style={{ width: `${Math.max(pct, 1)}%` }} />
+          </div>
+        </div>
+      </div>
+      {profile.badges.length === 0 ? (
+        <p className="text-sm text-muted">{t("achievementsPage.noBadges")}</p>
+      ) : (
+        <>
+          <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            {shown.map((b) => (
+              <li key={`${b.badgeId}-${b.appId}-${b.foil}`}>
+                <button
+                  type="button"
+                  disabled={!b.gameId}
+                  onClick={() => b.gameId && navigate("game", b.gameId)}
+                  className="flex w-full items-center gap-3 rounded-lg border border-line px-3 py-2 text-left enabled:hover:bg-elevated/60"
+                >
+                  <BadgeCheck className={cn("size-5 shrink-0", b.foil ? "text-warning" : "text-accent")} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-medium">
+                      {b.gameTitle ?? (b.appId ? t("achievementsPage.gameBadge", { id: b.appId }) : t("achievementsPage.steamBadge"))}
+                      {b.foil && <span className="ml-1.5 text-[11px] text-warning">{t("achievementsPage.foil")}</span>}
+                    </p>
+                    <p className="text-[11.5px] text-muted">
+                      {t("achievementsPage.badgeLevel", { level: b.level, xp: b.xp })}
+                      {b.completedAt && ` · ${formatDate(b.completedAt, lang)}`}
+                    </p>
+                  </div>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {profile.badges.length > 12 && (
+            <button type="button" onClick={() => setAll(!all)} className="mt-3 text-xs text-accent-2 hover:underline">
+              {all ? t("achievementsPage.showLess") : t("achievementsPage.showAllBadges", { count: profile.badges.length })}
+            </button>
+          )}
+        </>
+      )}
+    </section>
   );
 }

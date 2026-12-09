@@ -25,6 +25,8 @@ pub mod services {
     pub mod notifications;
     pub mod platforms;
     pub mod provider;
+    pub mod roblox;
+    pub mod saves_mods;
     pub mod settings;
     pub mod stats;
     pub mod steam;

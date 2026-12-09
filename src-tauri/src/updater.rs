@@ -110,8 +110,18 @@ pub async fn update_install<R: Runtime>(
         .unwrap_or_else(|p| p.into_inner())
         .take()
         .ok_or_else(|| payload("update", Some("no_update"), "no pending update"))?;
+    install(&app, update).await
+}
+
+async fn install<R: Runtime>(
+    app: &AppHandle<R>,
+    update: tauri_plugin_updater::Update,
+) -> ApiResult<()> {
     let emitter = app.clone();
     let mut downloaded: u64 = 0;
+    let _ = app.emit("gv://update-installing", &update.version);
+    // Close play sessions cleanly first: on Windows the installer ends this process.
+    crate::background::stop_tracking_for(&app.state::<AppState>());
     update
         .download_and_install(
             move |chunk, total| {
@@ -125,7 +135,78 @@ pub async fn update_install<R: Runtime>(
             log::error!("update install failed: {e}");
             payload("update", Some("install_failed"), e.to_string())
         })?;
-    // Close play sessions cleanly before restarting.
-    crate::background::stop_tracking_for(&app.state::<AppState>());
     app.restart();
+}
+
+/// Regular check while GAMEVAULT runs (also in the tray). Tells the window,
+/// shows a Windows notification when the window is hidden, and installs right
+/// away if the user chose automatic updates and no game is running.
+pub async fn background_check(app: AppHandle, just_started: bool) {
+    if !is_configured(&app) {
+        return;
+    }
+    let updater = match app.updater() {
+        Ok(u) => u,
+        Err(e) => {
+            log::warn!("updater unavailable: {e}");
+            return;
+        }
+    };
+    let found = match updater.check().await {
+        Ok(Some(u)) => u,
+        Ok(None) => return,
+        Err(e) => {
+            log::info!("background update check failed: {e}");
+            return;
+        }
+    };
+    let info = UpdateInfo {
+        current_version: found.current_version.clone(),
+        version: found.version.clone(),
+        notes: found.body.clone(),
+        date: found.date.map(|d| d.to_string()),
+    };
+    log::info!(
+        "update available: {} -> {}",
+        info.current_version,
+        info.version
+    );
+    let state = app.state::<AppState>();
+    let Some(db) = state.db.clone() else { return };
+    let m = crate::background::settings_map(&db);
+    let auto = crate::background::flag(&m, "autoInstallUpdates");
+    let playing = !state
+        .tracker
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .running()
+        .is_empty();
+    let hidden = crate::shell::window_hidden(&app);
+    if auto && !playing && (just_started || hidden) {
+        log::info!("installing update {} automatically", info.version);
+        if let Err(e) = install(&app, found).await {
+            let _ = app.emit("gv://update-failed", e);
+        }
+        return;
+    }
+    *state
+        .pending_update
+        .lock()
+        .unwrap_or_else(|p| p.into_inner()) = Some(found);
+    let _ = app.emit("gv://update-available", &info);
+    if hidden {
+        let de = crate::background::language(&m) == "de";
+        let (title, body) = if de {
+            (
+                format!("GAMEVAULT {} ist da", info.version),
+                "Öffne GAMEVAULT, um das Update zu installieren.".to_string(),
+            )
+        } else {
+            (
+                format!("GAMEVAULT {} is available", info.version),
+                "Open GAMEVAULT to install the update.".to_string(),
+            )
+        };
+        crate::shell::notify(&app, "notifyUpdates", &title, &body);
+    }
 }

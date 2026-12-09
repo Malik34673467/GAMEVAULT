@@ -18,6 +18,81 @@ pub struct AppMeta {
     pub name: String,
     /// Lower-case Steam type: `game`, `tool`, `application`, `dlc`, `demo` …
     pub kind: String,
+    /// Library images as Steam lists them (relative CDN paths, often with a hash folder).
+    pub assets: AppAssets,
+}
+
+/// Relative CDN paths like `0a1b…/library_capsule_2x.jpg` (English variant first).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AppAssets {
+    pub capsule: Vec<String>,
+    pub hero: Vec<String>,
+    pub logo: Vec<String>,
+    pub header: Vec<String>,
+}
+
+impl AppAssets {
+    pub fn for_kind(&self, kind: &str) -> &[String] {
+        match kind {
+            "cover" => &self.capsule,
+            "background" => &self.hero,
+            "logo" => &self.logo,
+            "banner" => &self.header,
+            _ => &[],
+        }
+    }
+}
+
+/// Picks the English (or first) entry of a per-language value map.
+fn localized(node: Option<&Node>) -> Option<String> {
+    match node? {
+        Node::Value(s) if !s.is_empty() => Some(s.clone()),
+        Node::Value(_) => None,
+        Node::Map(items) => node?
+            .str("english")
+            .map(str::to_string)
+            .or_else(|| {
+                items.iter().find_map(|(_, v)| match v {
+                    Node::Value(s) if !s.is_empty() => Some(s.clone()),
+                    _ => None,
+                })
+            })
+            .filter(|s| !s.is_empty()),
+    }
+}
+
+fn read_assets(common: &Node) -> AppAssets {
+    let full = common.get("library_assets_full");
+    let pick = |key: &str| -> Vec<String> {
+        let Some(n) = full.and_then(|f| f.get(key)) else {
+            return Vec::new();
+        };
+        ["image2x", "image"]
+            .iter()
+            .filter_map(|v| localized(n.get(v)))
+            .filter(|p| is_safe_asset_path(p))
+            .collect()
+    };
+    let mut header = pick("library_header");
+    if let Some(h) = localized(common.get("header_image")).filter(|p| is_safe_asset_path(p)) {
+        header.push(h);
+    }
+    AppAssets {
+        capsule: pick("library_capsule"),
+        hero: pick("library_hero"),
+        logo: pick("library_logo"),
+        header,
+    }
+}
+
+/// Only plain relative file paths (`hash/name.jpg`) are used to build URLs.
+pub fn is_safe_asset_path(p: &str) -> bool {
+    !p.is_empty()
+        && p.len() < 200
+        && !p.starts_with('/')
+        && !p.contains("..")
+        && p.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '.'))
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -202,6 +277,7 @@ pub fn read(path: &Path, wanted: &HashSet<u32>) -> Result<HashMap<u32, AppMeta>,
             AppMeta {
                 name,
                 kind: common.str("type").unwrap_or("").to_ascii_lowercase(),
+                assets: read_assets(common),
             },
         );
         if out.len() == wanted.len() {
@@ -251,6 +327,27 @@ pub(crate) mod tests {
             kv.push(0x07);
             key("gameid", &mut kv);
             kv.extend((*id as u64).to_le_bytes());
+            if *id == 1174180 {
+                // common > library_assets_full > library_capsule > image2x > english
+                kv.push(0x00);
+                key("library_assets_full", &mut kv);
+                kv.push(0x00);
+                key("library_capsule", &mut kv);
+                kv.push(0x00);
+                key("image2x", &mut kv);
+                kv.push(0x01);
+                key("english", &mut kv);
+                kv.extend(b"abc123/library_capsule_2x.jpg\0");
+                kv.push(0x08);
+                kv.push(0x08);
+                kv.push(0x08);
+                kv.push(0x00);
+                key("header_image", &mut kv);
+                kv.push(0x01);
+                key("english", &mut kv);
+                kv.extend(b"header.jpg\0");
+                kv.push(0x08);
+            }
             kv.push(0x08); // end common
             kv.push(0x08); // end appinfo
             kv.push(0x08); // end root
@@ -307,6 +404,12 @@ pub(crate) mod tests {
             assert_eq!(got.len(), 2, "version {v}");
             assert_eq!(got[&1174180].name, "Red Dead Redemption 2");
             assert_eq!(got[&1174180].kind, "game");
+            assert_eq!(
+                got[&1174180].assets.capsule,
+                vec!["abc123/library_capsule_2x.jpg"]
+            );
+            assert_eq!(got[&1174180].assets.header, vec!["header.jpg"]);
+            assert!(got[&228980].assets.capsule.is_empty());
             assert_eq!(got[&228980].kind, "tool");
             assert!(!got.contains_key(&10), "unwanted entries are skipped");
         }
