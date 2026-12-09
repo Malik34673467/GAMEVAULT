@@ -20,6 +20,8 @@ pub struct AppMeta {
     pub kind: String,
     /// Library images as Steam lists them (relative CDN paths, often with a hash folder).
     pub assets: AppAssets,
+    /// App IDs of the game's DLCs (`extended > listofdlc`).
+    pub dlcs: Vec<u32>,
 }
 
 /// Relative CDN paths like `0a1b…/library_capsule_2x.jpg` (English variant first).
@@ -278,6 +280,11 @@ pub fn read(path: &Path, wanted: &HashSet<u32>) -> Result<HashMap<u32, AppMeta>,
                 name,
                 kind: common.str("type").unwrap_or("").to_ascii_lowercase(),
                 assets: read_assets(common),
+                dlcs: info
+                    .get("extended")
+                    .and_then(|e| e.str("listofdlc"))
+                    .map(|l| l.split(',').filter_map(|x| x.trim().parse().ok()).collect())
+                    .unwrap_or_default(),
             },
         );
         if out.len() == wanted.len() {

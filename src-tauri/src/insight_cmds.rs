@@ -1,10 +1,11 @@
 //! Commands for statistics, achievements and personal challenges.
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use gamevault_core::services::achievements::{self, Achievement, Overview, SyncReport};
 use gamevault_core::services::challenges::{self, Challenge, ChallengeInput};
 use gamevault_core::services::stats::{self, Bucket, Dashboard, SessionPage, StatsRange};
+use gamevault_core::ErrorPayload;
 
 use crate::background;
 use crate::secrets;
@@ -45,6 +46,29 @@ pub async fn achievements_overview(state: State<'_, AppState>) -> ApiResult<Over
 }
 
 #[tauri::command]
+pub async fn dlcs_for_game(
+    state: State<'_, AppState>,
+    game_id: i64,
+) -> ApiResult<Vec<gamevault_core::services::dlc::Dlc>> {
+    state
+        .with_db(move |db| gamevault_core::services::dlc::list(db, game_id))
+        .await
+}
+
+/// Opens a Steam DLC's store page in the Steam client.
+#[tauri::command]
+pub async fn dlc_open_store(external_id: String) -> ApiResult<()> {
+    if external_id.is_empty()
+        || external_id.len() > 12
+        || !external_id.chars().all(|c| c.is_ascii_digit())
+    {
+        return Err(payload("validation", Some("invalid"), "invalid app id"));
+    }
+    gamevault_core::services::launch::system_open_uri(&format!("steam://store/{external_id}"))
+        .map_err(|e| payload("internal", Some("open_failed"), e.to_string()))
+}
+
+#[tauri::command]
 pub async fn steam_profile(
     state: State<'_, AppState>,
 ) -> ApiResult<Option<achievements::SteamProfile>> {
@@ -63,13 +87,22 @@ pub async fn achievements_for_game(
 
 /// Synchronizes Steam achievements now. Needs the user's Steam Web API key.
 #[tauri::command]
-pub async fn achievements_sync(app: AppHandle, game_id: Option<i64>) -> ApiResult<SyncReport> {
+pub async fn achievements_sync(
+    app: AppHandle,
+    game_id: Option<i64>,
+    force: Option<bool>,
+) -> ApiResult<SyncReport> {
     if secrets::steam_key().is_none() {
         return Err(payload(
             "validation",
             Some("api_key_missing"),
             "no steam web api key",
         ));
+    }
+    if force.unwrap_or(false) {
+        if let Some(db) = app.state::<AppState>().db.clone() {
+            achievements::reset_sync(&db, game_id).map_err(|e| ErrorPayload::from(&e))?;
+        }
     }
     tauri::async_runtime::spawn_blocking(move || background::sync_achievements(&app, game_id, 5000))
         .await

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.5.2 – DLCs, Mods übersichtlicher, Roblox auf der Startseite, echte Spielzeit (2026-12-09)
+
+- **Nur echtes Spielen zählt:** Ein Spiel gilt nur als „läuft“, solange es ein sichtbares Fenster hat. Programme, die
+  im Hintergrund weiterlaufen (z. B. Roblox nach dem Schließen), beenden die Sitzung nach 2 Minuten – die Spielzeit
+  endet beim letzten sichtbaren Moment
+- **Battle.net** (und andere Launcher wie EA app, Ubisoft Connect) werden nicht mehr als Spiel erkannt; der bereits
+  importierte Eintrag wird beim Update entfernt
+- **Epic-Bilder:** Epic-Spiele bekommen ihre offiziellen Bilder (Hochformat-Cover, breites Titelbild, Logo) aus dem
+  Katalog-Cache des Epic Launchers, dazu Beschreibung und Entwickler
+- **Roblox:** Der Roblox-Eintrag wird automatisch angelegt, sobald es Erlebnisse gibt, und zeigt die Bilder des
+  meistgespielten Erlebnisses. Startseite: eigener Bereich „Roblox“ mit Roblox und den 5 zuletzt gespielten
+  Erlebnissen – die übrigen liegen unter Roblox. In der Bibliothek und den anderen Startseiten-Reihen erscheinen
+  Erlebnisse nicht einzeln. Bilder für Erlebnisse, die über Unterorte erkannt wurden, werden jetzt gefunden
+- **DLCs:** Neuer Tab „DLCs“ bei Steam- und Epic-Spielen – welche es gibt und welche du hast (Steam: installiert,
+  Epic: gekauft), mit Link in den Steam-Store
+- **Erfolge:** „Alle synchronisieren“ lädt jetzt wirklich alle Spiele neu (auch heute schon geprüfte); nach jeder
+  Steam-Sitzung werden die Erfolge dieses Spiels sofort aktualisiert
+- **Mods übersichtlicher:** Spieleliste links, Spiel mit Titelbild rechts, Filter An/Aus, Ordner und Fundorte
+  eingeklappt. **Teile einer Mod werden zusammengefasst** (z. B. ArchiveXL in `red4ext\plugins`, `r6\scripts` und
+  `archive\pc\mod`) – ein Schalter schaltet alle Teile; einzelne Teile bleiben aufklappbar
+- **Mod-Erkennung erweitert:** Cyberpunk `bin\x64\plugins`, Loader-DLLs in `bin\x64`, Input Loader, UE4SS-Varianten,
+  Menyoo, ReShade-Presets und Konfigurationsdateien/-ordner von ASI-Mods. Bereits eingetragene Hauptordner
+  übernehmen neu erkannte Mod-Dateien automatisch
+- **Backups neu gestaltet:** Status auf einen Blick, Spiele als Karten mit „Jetzt sichern“ und Verlauf im Dialog,
+  GAMEVAULT-Sicherungen als Zeitleiste
+
 ## 0.5.1 – Mod-Erkennung, Roblox gruppiert, Start-Korrektur (2026-12-09)
 
 - **Start über Launcher-Links repariert:** Epic- und Roblox-Spiele öffneten nur den Explorer. GAMEVAULT gibt Links jetzt

@@ -73,6 +73,10 @@ pub fn from_uninstall(entries: &[RegEntry]) -> AdapterResult {
         let Some(title) = e.get("DisplayName").and_then(clean_title) else {
             continue;
         };
+        // The Battle.net app registers itself the same way – it is not a game.
+        if super::is_launcher(&title) || uid.contains("battle.net") || uid == "bna" {
+            continue;
+        }
         let code = PRODUCTS.iter().find(|(u, _)| *u == uid).map(|(_, c)| *c);
         games.push(DetectedGame {
             platform_id: ID.into(),

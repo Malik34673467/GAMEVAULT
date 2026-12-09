@@ -615,6 +615,51 @@ pub fn restore_save_backup(
     Ok(restored)
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveGameOverview {
+    pub game_id: i64,
+    pub title: String,
+    pub cover_path: Option<String>,
+    pub folders: usize,
+    pub missing_folders: usize,
+    pub backups: usize,
+    pub last_backup_at: Option<String>,
+    pub total_bytes: u64,
+}
+
+/// Every game with save folders and the state of its backups (for the Backups page).
+pub fn save_overview(db: &Database, root: &Path) -> CoreResult<Vec<SaveGameOverview>> {
+    let games: Vec<(i64, String, Option<String>)> = {
+        let conn = db.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT g.id, g.title,
+               (SELECT a.file_path FROM artwork a WHERE a.game_id = g.id AND a.kind IN ('cover', 'banner')
+                ORDER BY a.kind = 'cover' DESC, a.source = 'custom' DESC LIMIT 1)
+             FROM game_folders f JOIN games g ON g.id = f.game_id
+             WHERE f.kind = 'saves' ORDER BY g.sort_title",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let mut out = Vec::new();
+    for (game_id, title, cover_path) in games {
+        let f = folders(db, game_id, FolderKind::Saves)?;
+        let backups = list_save_backups(db, root, game_id)?;
+        out.push(SaveGameOverview {
+            game_id,
+            title,
+            cover_path,
+            folders: f.len(),
+            missing_folders: f.iter().filter(|x| !x.exists).count(),
+            backups: backups.len(),
+            last_backup_at: backups.first().map(|b| b.created_at.clone()),
+            total_bytes: backups.iter().map(|b| b.size_bytes).sum(),
+        });
+    }
+    Ok(out)
+}
+
 // ----- Mods -----------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

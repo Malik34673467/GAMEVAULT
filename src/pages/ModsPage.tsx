@@ -1,45 +1,59 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, FileArchive, FilePlus2, Folder, FolderPlus, Puzzle, Radar, Search, StickyNote, Trash2 } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  FilePlus2,
+  Folder,
+  FolderCog,
+  FolderPlus,
+  Layers,
+  Puzzle,
+  Radar,
+  Search,
+  StickyNote,
+  Trash2,
+} from "lucide-react";
 import { useLanguage, useT } from "../i18n";
-import { api, pickPaths } from "../lib/api";
-import { cn, formatBytes, formatDate } from "../lib/format";
+import { api, fileUrl, pickPaths } from "../lib/api";
+import { cn, formatBytes } from "../lib/format";
+import { groupMods, type ModGroup } from "../lib/mods";
+import { useLibrary } from "../stores/library";
 import { toast } from "../stores/toast";
-import type { GameFolder, GameModSuggestions, ModEntry, ModSuggestion } from "../types/api";
+import type { GameFolder, GameModSuggestions, GameWithFolders, ModEntry, ModSuggestion } from "../types/api";
+import { FolderList } from "../components/insights/FolderList";
 import { GamePicker } from "../components/insights/GamePicker";
-import { FolderList } from "./BackupsPage";
 import { Button } from "../components/ui/Button";
 import { Toggle } from "../components/ui/Form";
-import { ConfirmDialog, PromptDialog } from "../components/ui/Modal";
+import { ConfirmDialog, Modal, PromptDialog } from "../components/ui/Modal";
+
+type Filter = "all" | "on" | "off";
 
 export function ModsPage() {
   const t = useT();
-  const lang = useLanguage();
+  const version = useLibrary((s) => s.version);
+  const [games, setGames] = useState<GameWithFolders[]>([]);
   const [gameId, setGameId] = useState<number | null>(null);
-  const [folders, setFolders] = useState<GameFolder[]>([]);
-  const [mods, setMods] = useState<ModEntry[]>([]);
-  const [filter, setFilter] = useState("");
-  const [busy, setBusy] = useState<string | null>(null);
-  const [remove, setRemove] = useState<ModEntry | null>(null);
-  const [notes, setNotes] = useState<ModEntry | null>(null);
-
-  const [found, setFound] = useState<GameModSuggestions[] | null>(null);
+  const [scan, setScan] = useState<GameModSuggestions[] | null>(null);
   const [scanning, setScanning] = useState(false);
-  const [gameFound, setGameFound] = useState<ModSuggestion[]>([]);
+  const [refresh, setRefresh] = useState(0);
 
-  const reload = useCallback(() => {
-    if (gameId == null) return;
-    api.foldersList(gameId, "mods").then(setFolders).catch(() => setFolders([]));
-    api.modsList(gameId).then(setMods).catch(() => setMods([]));
+  const loadGames = useCallback(() => {
     api
-      .modsDetect(gameId)
-      .then((r) => setGameFound(r[0]?.suggestions.filter((s) => !s.alreadyAdded) ?? []))
-      .catch(() => setGameFound([]));
-  }, [gameId]);
+      .foldersOverview()
+      .then((list) => {
+        const withMods = list.filter((g) => g.mods > 0);
+        setGames(withMods);
+        setGameId((cur) => cur ?? withMods[0]?.gameId ?? null);
+      })
+      .catch(() => setGames([]));
+  }, []);
+  useEffect(loadGames, [loadGames, version]);
 
   const scanAll = async () => {
     setScanning(true);
     try {
-      setFound(await api.modsDetect(null));
+      setScan(await api.modsDetect(null));
     } catch (e) {
       toast.error(e);
     } finally {
@@ -51,43 +65,189 @@ export function ModsPage() {
     try {
       await api.folderAdd(id, "mods", s.path, s.pattern, s.label);
       toast.success(t("modsPage.detect.added", { n: s.mods }));
-      setFound((f) => f?.map((g) => (g.gameId !== id ? g : { ...g, suggestions: g.suggestions.map((x) => (x.path === s.path ? { ...x, alreadyAdded: true } : x)) })) ?? null);
-      if (gameId === id) reload();
-      else setGameId(id);
+      setScan((cur) => cur?.map((g) => (g.gameId !== id ? g : { ...g, suggestions: g.suggestions.map((x) => (x.path === s.path ? { ...x, alreadyAdded: true } : x)) })) ?? null);
+      loadGames();
+      setGameId(id);
+      setRefresh((r) => r + 1);
     } catch (e) {
       toast.error(e);
     }
   };
 
+  const takeAll = async (g: GameModSuggestions) => {
+    for (const s of g.suggestions.filter((x) => !x.alreadyAdded)) await take(g.gameId, s);
+  };
+
+  const open = scan?.filter((g) => g.suggestions.some((s) => !s.alreadyAdded)) ?? [];
+
+  return (
+    <div className="mx-auto max-w-6xl pb-12">
+      <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-[26px] font-bold tracking-tight">{t("modsPage.title")}</h1>
+          <p className="mt-1 text-sm text-fg-2">{t("modsPage.subtitle")}</p>
+        </div>
+        <Button variant="primary" icon={<Radar className="size-4" />} loading={scanning} onClick={() => void scanAll()}>
+          {t("modsPage.detect.button")}
+        </Button>
+      </header>
+
+      {scan && (
+        <Modal
+          open
+          onClose={() => setScan(null)}
+          title={t("modsPage.detect.title")}
+          width="lg"
+          footer={<Button onClick={() => setScan(null)}>{t("common.close")}</Button>}
+        >
+          <p className="mb-4 text-xs text-muted">{scan.length ? t("modsPage.detect.text") : t("modsPage.detect.none")}</p>
+          <div className="space-y-5">
+            {scan.map((g) => (
+              <div key={g.gameId}>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <p className="text-[13px] font-semibold">{g.title}</p>
+                  {g.suggestions.some((s) => !s.alreadyAdded) && (
+                    <Button size="sm" variant="ghost" onClick={() => void takeAll(g)}>
+                      {t("modsPage.detect.takeAll")}
+                    </Button>
+                  )}
+                </div>
+                <ul className="space-y-1.5">
+                  {g.suggestions.map((s) => (
+                    <SuggestionRow key={s.path} s={s} onTake={() => void take(g.gameId, s)} />
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+          {scan.length > 0 && open.length === 0 && <p className="mt-4 text-xs text-success">{t("modsPage.detect.allAdded")}</p>}
+        </Modal>
+      )}
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[260px_1fr]">
+        <aside className="space-y-3">
+          <p className="px-1 text-[11px] font-semibold tracking-wider text-muted uppercase">{t("modsPage.games")}</p>
+          {games.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-line px-3 py-4 text-xs text-muted">{t("modsPage.noGames")}</p>
+          ) : (
+            <ul className="space-y-1">
+              {games.map((g) => (
+                <li key={g.gameId}>
+                  <button
+                    type="button"
+                    onClick={() => setGameId(g.gameId)}
+                    className={cn(
+                      "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px]",
+                      gameId === g.gameId ? "bg-accent/12 text-fg" : "text-fg-2 hover:bg-elevated/60",
+                    )}
+                  >
+                    <Puzzle className={cn("size-4 shrink-0", gameId === g.gameId ? "text-accent" : "text-muted")} />
+                    <span className="min-w-0 flex-1 truncate">{g.title}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="pt-2">
+            <p className="mb-1.5 px-1 text-[11px] text-muted">{t("modsPage.otherGame")}</p>
+            <GamePicker kind="mods" value={gameId} onChange={setGameId} />
+          </div>
+        </aside>
+
+        {gameId == null ? (
+          <div className="rounded-xl border border-dashed border-line px-6 py-14 text-center">
+            <Puzzle className="mx-auto size-8 text-muted" />
+            <p className="mt-3 text-sm text-fg-2">{t("modsPage.pickGame")}</p>
+            <p className="mx-auto mt-2 max-w-lg text-xs text-muted">{t("modsPage.howItWorks")}</p>
+          </div>
+        ) : (
+          <GameMods key={`${gameId}-${refresh}`} gameId={gameId} onFoldersChanged={loadGames} onTake={(s) => void take(gameId, s)} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function GameMods({ gameId, onFoldersChanged, onTake }: { gameId: number; onFoldersChanged: () => void; onTake: (s: ModSuggestion) => void }) {
+  const t = useT();
+  const lang = useLanguage();
+  const [folders, setFolders] = useState<GameFolder[]>([]);
+  const [mods, setMods] = useState<ModEntry[] | null>(null);
+  const [found, setFound] = useState<ModSuggestion[]>([]);
+  const [title, setTitle] = useState("");
+  const [cover, setCover] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState<string | null>(null);
+  const [remove, setRemove] = useState<ModGroup | null>(null);
+  const [notes, setNotes] = useState<ModGroup | null>(null);
+  const [showFolders, setShowFolders] = useState(false);
+  const [addTo, setAddTo] = useState(false);
+
+  const reload = useCallback(() => {
+    api.foldersList(gameId, "mods").then(setFolders).catch(() => setFolders([]));
+    api.modsList(gameId).then(setMods).catch(() => setMods([]));
+  }, [gameId]);
+
   useEffect(() => {
-    setFolders([]);
-    setMods([]);
     reload();
-  }, [reload]);
+    api
+      .modsDetect(gameId)
+      .then((r) => setFound(r[0]?.suggestions.filter((s) => !s.alreadyAdded) ?? []))
+      .catch(() => setFound([]));
+    api
+      .getGame(gameId)
+      .then((g) => {
+        setTitle(g.title);
+        setCover(g.backgroundPath ?? g.bannerPath ?? g.coverPath);
+      })
+      .catch(() => undefined);
+  }, [gameId, reload]);
 
+  const groups = useMemo(() => groupMods(mods ?? []), [mods]);
   const visible = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    return q ? mods.filter((m) => m.name.toLowerCase().includes(q) || m.notes?.toLowerCase().includes(q)) : mods;
-  }, [mods, filter]);
+    const q = query.trim().toLowerCase();
+    return groups.filter(
+      (g) =>
+        (filter === "all" || (filter === "on" ? g.enabled !== false : g.enabled !== true)) &&
+        (!q || g.name.toLowerCase().includes(q) || g.notes?.toLowerCase().includes(q) || g.parts.some((p) => p.name.toLowerCase().includes(q))),
+    );
+  }, [groups, query, filter]);
 
-  const enabledCount = mods.filter((m) => m.enabled).length;
   const okFolders = folders.filter((f) => f.exists);
+  const activeCount = groups.filter((g) => g.enabled !== false).length;
+  const folderLabel = (id: number) => {
+    const f = folders.find((x) => x.id === id);
+    return f?.label ?? f?.path.split(/[\\/]/).pop() ?? "";
+  };
 
-  const toggle = async (m: ModEntry, enabled: boolean) => {
-    if (gameId == null) return;
-    setBusy(m.name);
+  const setGroup = async (g: ModGroup, enabled: boolean) => {
+    setBusy(g.key);
     try {
-      await api.modSetEnabled(gameId, m.folderId, m.name, enabled);
-      reload();
+      for (const p of g.parts.filter((x) => x.enabled !== enabled)) {
+        await api.modSetEnabled(gameId, p.folderId, p.name, enabled);
+      }
     } catch (e) {
       toast.error(e);
     } finally {
       setBusy(null);
+      reload();
+    }
+  };
+
+  const setPart = async (p: ModEntry, enabled: boolean) => {
+    try {
+      await api.modSetEnabled(gameId, p.folderId, p.name, enabled);
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      reload();
     }
   };
 
   const install = async (folderId: number, directory: boolean) => {
-    if (gameId == null) return;
+    setAddTo(false);
     const paths = await pickPaths(directory);
     if (paths.length === 0) return;
     try {
@@ -100,124 +260,171 @@ export function ModsPage() {
   };
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 pb-12">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-[26px] font-bold tracking-tight">{t("modsPage.title")}</h1>
-          <p className="mt-1 text-sm text-fg-2">{t("modsPage.subtitle")}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button icon={<Radar className="size-4" />} loading={scanning} onClick={() => void scanAll()}>
-            {t("modsPage.detect.button")}
-          </Button>
-          <GamePicker kind="mods" value={gameId} onChange={setGameId} />
-        </div>
-      </header>
-
-      {found && (
-        <section className="rounded-xl border border-accent/30 bg-card p-5">
-          <h2 className="text-[15px] font-semibold">{t("modsPage.detect.title")}</h2>
-          <p className="mt-1 mb-4 text-xs text-muted">{found.length ? t("modsPage.detect.text") : t("modsPage.detect.none")}</p>
-          <div className="space-y-4">
-            {found.map((g) => (
-              <div key={g.gameId}>
-                <p className="mb-1.5 text-[13px] font-medium">{g.title}</p>
-                <ul className="space-y-1.5">
-                  {g.suggestions.map((s) => (
-                    <SuggestionRow key={s.path} s={s} onTake={() => void take(g.gameId, s)} />
-                  ))}
-                </ul>
-              </div>
-            ))}
+    <section className="min-w-0 overflow-hidden rounded-xl border border-line bg-card">
+      {/* Game header */}
+      <div className="relative h-28 overflow-hidden">
+        {cover && <img src={fileUrl(cover) ?? undefined} alt="" className="absolute inset-0 size-full object-cover opacity-40" />}
+        <div className="absolute inset-0 bg-gradient-to-t from-card via-card/70 to-transparent" />
+        <div className="absolute inset-x-5 bottom-3 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-bold tracking-tight">{title}</h2>
+            <p className="text-xs text-fg-2">{t("modsPage.count", { on: activeCount, total: groups.length })}</p>
           </div>
-        </section>
-      )}
-
-      {gameId == null ? (
-        <div className="rounded-xl border border-dashed border-line px-6 py-14 text-center">
-          <Puzzle className="mx-auto size-8 text-muted" />
-          <p className="mt-3 text-sm text-fg-2">{t("modsPage.pickGame")}</p>
-          <p className="mx-auto mt-2 max-w-lg text-xs text-muted">{t("modsPage.howItWorks")}</p>
-        </div>
-      ) : (
-        <>
-          {gameFound.length > 0 && (
-            <section className="rounded-xl border border-accent/30 bg-card p-5">
-              <h2 className="text-[15px] font-semibold">{t("modsPage.detect.forGame")}</h2>
-              <p className="mt-1 mb-3 text-xs text-muted">{t("modsPage.detect.text")}</p>
-              <ul className="space-y-1.5">
-                {gameFound.map((s) => (
-                  <SuggestionRow key={s.path} s={s} onTake={() => void take(gameId, s)} />
-                ))}
-              </ul>
-            </section>
-          )}
-          <section className="rounded-xl border border-line bg-card p-5">
-            <h2 className="mb-1 text-[15px] font-semibold">{t("modsPage.folders")}</h2>
-            <p className="mb-3 text-xs text-muted">{t("modsPage.foldersHint")}</p>
-            <FolderList gameId={gameId} kind="mods" folders={folders} onChanged={reload} />
-          </section>
-
-          <section className="rounded-xl border border-line bg-card p-5">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-[15px] font-semibold">
-                {t("modsPage.list")} <span className="ml-1 text-xs font-normal text-muted">{t("modsPage.count", { on: enabledCount, total: mods.length })}</span>
-              </h2>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
-                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted" />
-                  <input
-                    value={filter}
-                    onChange={(e) => setFilter(e.target.value)}
-                    placeholder={t("modsPage.search")}
-                    className="h-8 w-48 rounded-lg border border-line bg-bg-2 pr-2 pl-8 text-[12.5px] outline-none focus:border-accent"
-                  />
-                </div>
+          <div className="relative flex gap-2">
+            <Button size="sm" icon={<FolderCog className="size-4" />} onClick={() => setShowFolders(!showFolders)}>
+              {t("modsPage.foldersButton", { n: folders.length })}
+            </Button>
+            <Button size="sm" variant="primary" icon={<FilePlus2 className="size-4" />} disabled={okFolders.length === 0} onClick={() => setAddTo(!addTo)}>
+              {t("modsPage.addMod")}
+            </Button>
+            {addTo && (
+              <div className="absolute top-full right-0 z-20 mt-1 w-80 rounded-lg border border-line bg-elevated p-1.5 shadow-xl">
+                <p className="px-2 py-1 text-[11px] text-muted">{t("modsPage.addWhere")}</p>
                 {okFolders.map((f) => (
-                  <div key={f.id} className="flex gap-1" title={f.path}>
-                    <Button size="sm" icon={<FilePlus2 className="size-4" />} onClick={() => void install(f.id, false)}>
-                      {okFolders.length > 1 ? t("modsPage.addFilesTo", { folder: f.path.split(/[\\/]/).pop() ?? "" }) : t("modsPage.addFiles")}
-                    </Button>
-                    <Button size="sm" variant="ghost" icon={<FolderPlus className="size-4" />} onClick={() => void install(f.id, true)}>
+                  <div key={f.id} className="flex items-center gap-1 rounded-md px-2 py-1.5 hover:bg-bg-2">
+                    <span className="min-w-0 flex-1 truncate text-[12.5px]" title={f.path}>
+                      {f.label ?? f.path.split(/[\\/]/).pop()}
+                    </span>
+                    <button type="button" className="rounded px-1.5 py-0.5 text-[11px] text-accent-2 hover:bg-accent/10" onClick={() => void install(f.id, false)}>
+                      {t("modsPage.files")}
+                    </button>
+                    <button type="button" className="rounded px-1.5 py-0.5 text-[11px] text-accent-2 hover:bg-accent/10" onClick={() => void install(f.id, true)}>
                       {t("modsPage.addFolder")}
-                    </Button>
+                    </button>
                   </div>
                 ))}
               </div>
-            </div>
-            {okFolders.length === 0 ? (
-              <p className="py-6 text-center text-sm text-muted">{t("modsPage.noFolder")}</p>
-            ) : visible.length === 0 ? (
-              <p className="py-6 text-center text-sm text-muted">{mods.length ? t("modsPage.noMatch") : t("modsPage.empty")}</p>
-            ) : (
-              <ul className="divide-y divide-line/70">
-                {visible.map((m) => (
-                  <li key={`${m.folderId}-${m.name}-${m.enabled}`} className="flex items-center gap-3 py-2.5">
-                    <Toggle label={m.name} checked={m.enabled} disabled={busy === m.name} onChange={(v) => void toggle(m, v)} />
-                    {m.isDir ? <Folder className="size-4 shrink-0 text-muted" /> : <FileArchive className="size-4 shrink-0 text-muted" />}
-                    <div className="min-w-0 flex-1">
-                      <p className={cn("truncate text-[13px] font-medium", !m.enabled && "text-muted line-through decoration-muted/40")}>{m.name}</p>
-                      <p className="truncate text-[11px] text-muted">
-                        {formatBytes(m.sizeBytes, lang)}
-                        {m.modifiedAt && ` · ${formatDate(m.modifiedAt, lang)}`}
-                        {okFolders.length > 1 && ` · ${m.folder}`}
-                        {m.notes && <span className="text-fg-2"> · {m.notes}</span>}
-                      </p>
-                    </div>
-                    <button type="button" title={t("modsPage.notes")} className="rounded p-1.5 text-muted hover:bg-elevated hover:text-fg" onClick={() => setNotes(m)}>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="space-y-4 p-5 pt-3">
+        {found.length > 0 && (
+          <div className="rounded-lg border border-accent/30 bg-accent/6 p-3">
+            <p className="mb-2 flex items-center gap-2 text-[13px] font-medium">
+              <Radar className="size-4 text-accent" /> {t("modsPage.detect.forGameShort", { n: found.length })}
+            </p>
+            <ul className="space-y-1.5">
+              {found.map((s) => (
+                <SuggestionRow key={s.path} s={s} onTake={() => onTake(s)} />
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {showFolders && (
+          <div className="rounded-lg border border-line bg-bg-2/50 p-4">
+            <p className="mb-1 text-[13px] font-medium">{t("modsPage.folders")}</p>
+            <p className="mb-3 text-xs text-muted">{t("modsPage.foldersHint")}</p>
+            <FolderList
+              gameId={gameId}
+              kind="mods"
+              folders={folders}
+              onChanged={() => {
+                reload();
+                onFoldersChanged();
+              }}
+            />
+          </div>
+        )}
+
+        {/* Toolbar */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-48 flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t("modsPage.search")}
+              className="h-8 w-full rounded-lg border border-line bg-bg-2 pr-2 pl-8 text-[12.5px] outline-none focus:border-accent"
+            />
+          </div>
+          <div className="flex gap-0.5 rounded-lg border border-line bg-bg-2 p-0.5">
+            {(["all", "on", "off"] as Filter[]).map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setFilter(f)}
+                className={cn("rounded-md px-3 py-1 text-xs", filter === f ? "bg-elevated text-fg" : "text-muted hover:text-fg")}
+              >
+                {t(`modsPage.filter.${f}`)}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {mods == null ? null : okFolders.length === 0 ? (
+          <p className="py-10 text-center text-sm text-muted">{t("modsPage.noFolder")}</p>
+        ) : visible.length === 0 ? (
+          <p className="py-10 text-center text-sm text-muted">{groups.length ? t("modsPage.noMatch") : t("modsPage.empty")}</p>
+        ) : (
+          <ul className="divide-y divide-line/60 rounded-lg border border-line">
+            {visible.map((g) => {
+              const expanded = open.has(g.key);
+              const places = [...new Set(g.parts.map((p) => folderLabel(p.folderId)))];
+              return (
+                <li key={g.key}>
+                  <div className="flex items-center gap-3 px-3 py-2.5">
+                    <Toggle label={g.name} checked={g.enabled !== false} disabled={busy === g.key} onChange={(v) => void setGroup(g, v)} />
+                    <button
+                      type="button"
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      onClick={() => {
+                        const next = new Set(open);
+                        if (expanded) next.delete(g.key);
+                        else next.add(g.key);
+                        setOpen(next);
+                      }}
+                    >
+                      {g.parts.length > 1 ? (
+                        expanded ? <ChevronDown className="size-3.5 shrink-0 text-muted" /> : <ChevronRight className="size-3.5 shrink-0 text-muted" />
+                      ) : (
+                        <span className="w-3.5 shrink-0" />
+                      )}
+                      <span className="min-w-0">
+                        <span className={cn("block truncate text-[13px] font-medium", g.enabled === false && "text-muted")}>
+                          {g.name}
+                          {g.enabled === null && <span className="ml-2 text-[11px] font-normal text-warning">{t("modsPage.mixed")}</span>}
+                        </span>
+                        <span className="block truncate text-[11px] text-muted">
+                          {places.join(" · ")}
+                          {g.notes && <span className="text-fg-2"> · {g.notes}</span>}
+                        </span>
+                      </span>
+                    </button>
+                    {g.parts.length > 1 && (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line px-2 py-0.5 text-[11px] text-fg-2">
+                        <Layers className="size-3" /> {t("modsPage.parts", { n: g.parts.length })}
+                      </span>
+                    )}
+                    <span className="w-16 shrink-0 text-right text-[11px] text-muted tabular-nums">{formatBytes(g.sizeBytes, lang)}</span>
+                    <button type="button" title={t("modsPage.notes")} className="rounded p-1.5 text-muted hover:bg-elevated hover:text-fg" onClick={() => setNotes(g)}>
                       <StickyNote className="size-4" />
                     </button>
-                    <button type="button" title={t("modsPage.remove")} className="rounded p-1.5 text-muted hover:bg-elevated hover:text-danger" onClick={() => setRemove(m)}>
+                    <button type="button" title={t("modsPage.remove")} className="rounded p-1.5 text-muted hover:bg-elevated hover:text-danger" onClick={() => setRemove(g)}>
                       <Trash2 className="size-4" />
                     </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <p className="mt-4 text-[11px] leading-relaxed text-muted">{t("modsPage.safety")}</p>
-          </section>
-        </>
-      )}
+                  </div>
+                  {expanded && g.parts.length > 1 && (
+                    <ul className="mb-2 ml-14 mr-3 space-y-1 border-l border-line pl-3">
+                      {g.parts.map((p) => (
+                        <li key={`${p.folderId}-${p.name}`} className="flex items-center gap-2 text-[12px]">
+                          <Toggle label={p.name} checked={p.enabled} onChange={(v) => void setPart(p, v)} />
+                          {p.isDir ? <Folder className="size-3.5 text-muted" /> : <FilePlus2 className="size-3.5 text-muted" />}
+                          <span className={cn("min-w-0 flex-1 truncate", !p.enabled && "text-muted")}>{p.name}</span>
+                          <span className="truncate text-[11px] text-muted">{folderLabel(p.folderId)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <p className="text-[11px] leading-relaxed text-muted">{t("modsPage.safety")}</p>
+      </div>
 
       <ConfirmDialog
         open={remove != null}
@@ -225,20 +432,20 @@ export function ModsPage() {
         text={t("modsPage.removeText", { name: remove?.name ?? "" })}
         confirmLabel={t("modsPage.remove")}
         danger
-        onConfirm={() => {
-          if (!remove || gameId == null) return;
-          api
-            .modRemove(gameId, remove.folderId, remove.name)
-            .then(() => {
-              toast.success(t("modsPage.removed"));
-              setRemove(null);
-              reload();
-            })
-            .catch(toast.error);
+        onConfirm={async () => {
+          if (!remove) return;
+          try {
+            for (const p of remove.parts) await api.modRemove(gameId, p.folderId, p.name);
+            toast.success(t("modsPage.removed"));
+          } catch (e) {
+            toast.error(e);
+          }
+          setRemove(null);
+          reload();
         }}
         onClose={() => setRemove(null)}
       />
-      {notes && gameId != null && (
+      {notes && (
         <PromptDialog
           open
           title={t("modsPage.notesTitle", { name: notes.name })}
@@ -247,7 +454,7 @@ export function ModsPage() {
           confirmLabel={t("common.save")}
           onConfirm={(v: string) =>
             api
-              .modNotes(gameId, notes.name, v || null)
+              .modNotes(gameId, notes.parts[0]!.name, v || null)
               .then(() => {
                 setNotes(null);
                 reload();
@@ -257,7 +464,7 @@ export function ModsPage() {
           onClose={() => setNotes(null)}
         />
       )}
-    </div>
+    </section>
   );
 }
 
@@ -265,7 +472,7 @@ function SuggestionRow({ s, onTake }: { s: ModSuggestion; onTake: () => void }) 
   const t = useT();
   return (
     <li className="flex items-center gap-3 rounded-lg border border-line bg-bg-2/60 px-3 py-2">
-      <Radar className="size-4 shrink-0 text-accent" />
+      <FolderPlus className="size-4 shrink-0 text-accent" />
       <div className="min-w-0 flex-1">
         <p className="truncate text-[13px] font-medium">
           {s.label} <span className="font-normal text-muted">· {t("modsPage.detect.count", { n: s.mods })}</span>

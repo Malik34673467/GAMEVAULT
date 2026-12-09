@@ -161,6 +161,19 @@ pub fn resolve(
             params![place, universe, root, name, desc, creator],
         )
         .map_err(|e| db_err(e.into()))?;
+        // The start place gets its own row so pictures and play time find the game.
+        if *root != place && valid_id(root) {
+            conn.execute(
+                "INSERT INTO roblox_places(place_id, universe_id, root_place_id, name, description, creator)
+                 VALUES (?1, ?2, ?1, ?3, ?4, ?5)
+                 ON CONFLICT(place_id) DO UPDATE SET universe_id = excluded.universe_id,
+                   root_place_id = excluded.root_place_id, name = excluded.name,
+                   description = excluded.description, creator = excluded.creator,
+                   fetched_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+                params![root, universe, name, desc, creator],
+            )
+            .map_err(|e| db_err(e.into()))?;
+        }
         out.insert(
             place.clone(),
             PlaceInfo {
@@ -386,6 +399,80 @@ pub fn fetch_artwork(
     Ok(stored)
 }
 
+/// Makes sure the Roblox app itself is in the library as soon as there are
+/// Roblox experiences (they are grouped under it). Returns its game ID.
+pub fn ensure_app(db: &Database, exe: Option<&Path>) -> CoreResult<Option<i64>> {
+    let conn = db.conn()?;
+    let existing: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM games WHERE platform_id = 'roblox' AND platform_game_id = 'app'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let has_experiences: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM games WHERE platform_id = 'roblox' AND COALESCE(platform_game_id, '') <> 'app')",
+        [],
+        |r| r.get(0),
+    )?;
+    drop(conn);
+    if existing.is_some() || !has_experiences {
+        return Ok(existing);
+    }
+    let Some(exe) = exe else { return Ok(None) };
+    let mut conn = db.conn()?;
+    let tx = conn.transaction()?;
+    let id = platforms::import_one(
+        &tx,
+        &roblox::app_entry(exe),
+        None,
+        &mut ImportReport::default(),
+    )?;
+    tx.commit()?;
+    Ok(Some(id))
+}
+
+/// The Roblox app has no pictures of its own: it shows the ones of the
+/// experience played most.
+pub fn app_artwork(db: &Database, artwork_dir: &Path) -> CoreResult<usize> {
+    let conn = db.conn()?;
+    let app: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM games WHERE platform_id = 'roblox' AND platform_game_id = 'app'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(app) = app else { return Ok(0) };
+    let mut stmt = conn.prepare(
+        "SELECT a.kind, a.file_path FROM artwork a
+         JOIN games g ON g.id = a.game_id
+         LEFT JOIN external_playtime e ON e.game_id = g.id AND e.source = 'roblox'
+         WHERE g.platform_id = 'roblox' AND COALESCE(g.platform_game_id, '') <> 'app'
+           AND a.kind IN ('banner', 'background')
+         ORDER BY COALESCE(e.minutes, 0) DESC, g.id",
+    )?;
+    let rows: Vec<(String, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    drop(stmt);
+    drop(conn);
+    let mut stored = 0;
+    for kind in ["banner", "background"] {
+        if provider::has_file(db, app, kind).unwrap_or(true) {
+            continue;
+        }
+        if let Some((_, path)) = rows.iter().find(|(k, _)| k == kind) {
+            if let Ok(bytes) = std::fs::read(path) {
+                if provider::store_image(db, artwork_dir, app, kind, &bytes)? {
+                    stored += 1;
+                }
+            }
+        }
+    }
+    Ok(stored)
+}
+
 /// Fills an empty description/developer of Roblox games from the cached place info.
 pub fn fill_metadata(db: &Database) -> CoreResult<usize> {
     let conn = db.conn()?;
@@ -532,6 +619,19 @@ mod tests {
         fill_metadata(&db).unwrap();
         let n = fetch_artwork(&db, &http, tmp.path()).unwrap();
         assert_eq!(n, 3);
+        // the Roblox app is added automatically and borrows the pictures
+        let app = ensure_app(
+            &db,
+            Some(Path::new("C:/R/Versions/v1/RobloxPlayerBeta.exe")),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(app_artwork(&db, tmp.path()).unwrap(), 2);
+        assert!(library::get_game(&db, app)
+            .unwrap()
+            .summary
+            .banner_path
+            .is_some());
         let g = library::get_game(&db, id).unwrap();
         assert_eq!(
             g.external_playtime_seconds,

@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 use gamevault_core::http::Http;
 use gamevault_core::integrations::{self, steam, steam_web, AdapterResult, DetectStatus};
 use gamevault_core::services::import::{self, FullScan};
-use gamevault_core::services::{achievements, backup, media, provider, roblox, settings};
+use gamevault_core::services::{achievements, backup, dlc, media, provider, roblox, settings};
 use gamevault_core::tracking::{self, ProcessSource, TrackEvent};
 use gamevault_core::Database;
 
@@ -139,6 +139,16 @@ pub fn start_tracking(app: &AppHandle) {
                             if !discarded {
                                 crate::shell::notify_session_end(&app, game_id, duration_secs);
                                 crate::saves_cmds::auto_save_backup(&app, game_id);
+                                // New achievements from this session show up right away.
+                                let a = app.clone();
+                                let _ = std::thread::Builder::new()
+                                    .name("gv-ach-session".into())
+                                    .spawn(move || {
+                                        std::thread::sleep(Duration::from_secs(30));
+                                        if is_steam_game(&a, game_id) {
+                                            sync_achievements(&a, Some(game_id), 1);
+                                        }
+                                    });
                             }
                             TrackingEvent {
                                 game_id,
@@ -362,10 +372,32 @@ pub struct JobProgress {
 }
 
 /// Downloads missing artwork and metadata for Steam games.
+/// DLC lists from local launcher files (Steam app info, Epic catalog cache).
+fn sync_local_dlcs(
+    db: &gamevault_core::Database,
+    steam_root: Option<&std::path::Path>,
+    epic: &[integrations::epic_catalog::CatalogItem],
+) {
+    if let Some(root) = steam_root {
+        let libs = steam::collect_libraries(Some(root), &[]);
+        match dlc::sync_steam(db, root, &libs) {
+            Ok(n) => log::info!("steam dlcs: {n}"),
+            Err(e) => log::warn!("steam dlcs: {e}"),
+        }
+    }
+    match dlc::sync_epic(db, epic) {
+        Ok(n) => log::info!("epic dlcs: {n}"),
+        Err(e) => log::warn!("epic dlcs: {e}"),
+    }
+}
+
 pub fn enrich(app: &AppHandle) {
     let state = app.state::<AppState>();
     let Some(db) = state.db.clone() else { return };
     let m = settings_map(&db);
+    let steam_root = steam::find_steam_root(&steam::steam_root_candidates());
+    let epic = integrations::epic_catalog::load();
+    sync_local_dlcs(&db, steam_root.as_deref(), &epic);
     if !flag(&m, "onlineMetadata") {
         return;
     }
@@ -373,7 +405,14 @@ pub fn enrich(app: &AppHandle) {
         return;
     };
     let lang = language(&m);
-    let steam_root = steam::find_steam_root(&steam::steam_root_candidates());
+    // Epic games first get their official artwork from the Epic catalog.
+    match dlc::epic_artwork(&db, &*state.http, &state.paths.artwork_dir, &epic) {
+        Ok(n) if n > 0 => {
+            let _ = app.emit("gv://library-changed", ());
+        }
+        Ok(_) => {}
+        Err(e) => log::info!("epic artwork: {}", e.reason()),
+    }
     let opts = provider::EnrichOptions {
         artwork: true,
         metadata: true,
@@ -426,6 +465,11 @@ pub fn enrich(app: &AppHandle) {
         Ok(_) => {}
         Err(e) => log::info!("roblox artwork: {}", e.reason()),
     }
+    if let Ok(n) = roblox::app_artwork(&db, &state.paths.artwork_dir) {
+        if n > 0 {
+            let _ = app.emit("gv://library-changed", ());
+        }
+    }
 }
 
 /// Reads new Roblox visits from the player logs (cheap; runs every few minutes).
@@ -439,7 +483,13 @@ pub fn sync_roblox_playtime(app: &AppHandle) {
     let Some(local) = integrations::roblox::local_app_data() else {
         return;
     };
-    let visits = integrations::roblox::read_visits(&integrations::roblox::data_dirs(&local));
+    let dirs = integrations::roblox::data_dirs(&local);
+    // Roblox itself appears as soon as there are experiences (they are grouped under it).
+    if let Ok(Some(_)) = roblox::ensure_app(&db, integrations::roblox::player_exe(&dirs).as_deref())
+    {
+        let _ = roblox::app_artwork(&db, &state.paths.artwork_dir);
+    }
+    let visits = integrations::roblox::read_visits(&dirs);
     match roblox::sync_visits(&db, &visits) {
         Ok(n) if n > 0 => {
             let _ = app.emit("gv://library-changed", ());
@@ -447,6 +497,16 @@ pub fn sync_roblox_playtime(app: &AppHandle) {
         Ok(_) => {}
         Err(e) => log::warn!("roblox play time: {e}"),
     }
+}
+
+fn is_steam_game(app: &AppHandle, game_id: i64) -> bool {
+    let state = app.state::<AppState>();
+    state
+        .db
+        .clone()
+        .and_then(|db| gamevault_core::services::library::get_game(&db, game_id).ok())
+        .map(|g| g.summary.platform_id == "steam")
+        .unwrap_or(false)
 }
 
 /// Synchronizes Steam achievements (one game or all recently played ones).
@@ -601,6 +661,7 @@ pub fn start_background(app: &AppHandle) {
             std::thread::sleep(Duration::from_secs(2));
             auto_backup(&app);
             refresh_library(&app);
+            sync_roblox_playtime(&app);
             let state = app.state::<AppState>();
             let Some(db) = state.db.clone() else { return };
             allow_media_scope(&app, &db);

@@ -35,6 +35,7 @@ WITH lib AS (
     COALESCE(p.is_favorite, 0) AS is_favorite,
     COALESCE(p.completion_status, 'none') AS completion_status,
     p.notes AS notes,
+    (g.platform_id = 'roblox' AND g.platform_game_id = 'app') AS is_roblox_app,
     -- Effective playtime: GAMEVAULT sessions or the launcher's own value,
     -- whichever is larger (the launcher already counts tracked sessions).
     MAX(
@@ -63,7 +64,7 @@ WITH lib AS (
 
 const SUMMARY_COLUMNS: &str =
     "id, title, platform_id, is_installed, is_favorite, playtime, last_played,
-    created_at, cover_path, genre_names, completion_status, banner_path";
+    created_at, cover_path, genre_names, completion_status, banner_path, is_roblox_app";
 
 fn split_names(s: Option<String>) -> Vec<String> {
     s.map(|s| s.split(SEP).map(str::to_string).collect())
@@ -84,6 +85,7 @@ fn summary_from_row(r: &Row<'_>) -> rusqlite::Result<GameSummary> {
         genres: split_names(r.get(9)?),
         completion_status: CompletionStatus::parse(&r.get::<_, String>(10)?),
         banner_path: r.get(11)?,
+        is_roblox_app: r.get::<_, Option<bool>>(12)?.unwrap_or(false),
     })
 }
 

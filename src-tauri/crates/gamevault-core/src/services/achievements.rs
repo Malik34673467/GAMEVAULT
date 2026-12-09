@@ -249,6 +249,14 @@ pub fn sync_pending(db: &Database, game_id: Option<i64>) -> CoreResult<Vec<(i64,
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Forgets when games were last synced, so the next sync loads everything again.
+pub fn reset_sync(db: &Database, game_id: Option<i64>) -> CoreResult<usize> {
+    Ok(db.conn()?.execute(
+        "DELETE FROM provider_fetches WHERE what = 'achievements' AND (?1 IS NULL OR game_id = ?1)",
+        [game_id],
+    )?)
+}
+
 // ----- Steam level & badges ----------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

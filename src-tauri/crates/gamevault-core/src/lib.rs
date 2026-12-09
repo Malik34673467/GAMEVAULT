@@ -18,6 +18,7 @@ pub mod services {
     pub mod backup;
     pub mod challenges;
     pub mod collections;
+    pub mod dlc;
     pub mod import;
     pub mod launch;
     pub mod library;

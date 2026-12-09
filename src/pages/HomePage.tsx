@@ -26,16 +26,23 @@ interface HomeData {
   recentlyPlayed: GameSummary[];
   recentlyAdded: GameSummary[];
   favorites: GameSummary[];
+  /** The Roblox app and its (up to) 5 most recently played experiences. */
+  roblox: { app: GameSummary; recent: GameSummary[]; total: number } | null;
   featured: GameDetails | null;
 }
 
 async function loadHome(featuredId: number | null): Promise<HomeData> {
-  const [overview, recentlyPlayed, recentlyAdded, favorites] = await Promise.all([
+  // Roblox experiences only appear in the Roblox section, never in the other rows.
+  const [overview, recentlyPlayed, recentlyAdded, favorites, robloxAll] = await Promise.all([
     data.overview(),
-    data.queryGames({ sort: "lastPlayed", sortDir: "desc", limit: 12 }),
-    data.queryGames({ sort: "added", sortDir: "desc", limit: 12 }),
-    data.queryGames({ favoritesOnly: true, sort: "title", limit: 20 }),
+    data.queryGames({ sort: "lastPlayed", sortDir: "desc", limit: 12, groupRoblox: true }),
+    data.queryGames({ sort: "added", sortDir: "desc", limit: 12, groupRoblox: true }),
+    data.queryGames({ favoritesOnly: true, sort: "title", limit: 20, groupRoblox: true }),
+    data.queryGames({ platforms: ["roblox"], sort: "lastPlayed", sortDir: "desc" }),
   ]);
+  const app = robloxAll.find((g) => g.isRobloxApp);
+  const experiences = robloxAll.filter((g) => !g.isRobloxApp);
+  const roblox = app ? { app, recent: experiences.slice(0, 5), total: experiences.length } : null;
   const played = recentlyPlayed.filter((g) => g.lastPlayedAt);
   // Featured: user choice -> last played -> newest.
   let featured: GameDetails | null = null;
@@ -48,7 +55,7 @@ async function loadHome(featuredId: number | null): Promise<HomeData> {
       /* chosen game was removed – fall back to the next candidate */
     }
   }
-  return { overview, recentlyPlayed: played, recentlyAdded, favorites, featured };
+  return { overview, recentlyPlayed: played, recentlyAdded, favorites, featured, roblox };
 }
 
 export function HomePage() {
@@ -93,6 +100,24 @@ export function HomePage() {
             )}
           </section>
         );
+      case "roblox":
+        return home.roblox ? (
+          <section>
+            <SectionHeader
+              title={t("home.roblox")}
+              action={<ShowAll onClick={() => useNav.getState().navigate("game", home.roblox!.app.id)} />}
+            />
+            <div className="grid grid-cols-[repeat(auto-fill,160px)] gap-4">
+              <GameCard game={home.roblox.app} />
+              {home.roblox.recent.map((g) => (
+                <GameCard key={g.id} game={g} />
+              ))}
+            </div>
+            {home.roblox.total > home.roblox.recent.length && (
+              <p className="mt-2 text-xs text-muted">{t("home.robloxMore", { n: home.roblox.total - home.roblox.recent.length })}</p>
+            )}
+          </section>
+        ) : null;
       case "recentlyAdded":
         return (
           <section>
@@ -206,7 +231,7 @@ function CustomizeHome({ onClose }: { onClose: () => void }) {
       width="sm"
       footer={
         <>
-          <Button variant="ghost" onClick={() => { setOrder([...HOME_WIDGETS]); setShown(new Set(["featured", "overview", "continue", "recentlyAdded", "favorites", "activity"])); }}>
+          <Button variant="ghost" onClick={() => { setOrder([...HOME_WIDGETS]); setShown(new Set(["featured", "overview", "continue", "roblox", "recentlyAdded", "favorites", "activity"])); }}>
             {t("common.reset")}
           </Button>
           <Button variant="primary" onClick={save}>

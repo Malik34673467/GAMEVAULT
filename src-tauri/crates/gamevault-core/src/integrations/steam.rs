@@ -623,6 +623,52 @@ fn collect_files(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     }
 }
 
+// ----- Installed DLCs ------------------------------------------------------------
+
+/// DLC app IDs that are installed, per game (`InstalledDepots > … > dlcappid`
+/// in the app manifests of all libraries).
+pub fn installed_dlcs(libraries: &[PathBuf]) -> std::collections::HashMap<String, Vec<String>> {
+    let mut out: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    for lib in libraries {
+        let Ok(rd) = std::fs::read_dir(lib.join("steamapps")) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("appmanifest_") || !name.ends_with(".acf") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(e.path()) else {
+                continue;
+            };
+            let Some(doc) = vdf::parse(&text) else {
+                continue;
+            };
+            let Some(state) = doc.get("AppState") else {
+                continue;
+            };
+            let Some(app) = state.str("appid") else {
+                continue;
+            };
+            let Some(depots) = state.get("InstalledDepots") else {
+                continue;
+            };
+            for (_, d) in depots.entries() {
+                if let Some(dlc) = d
+                    .str("dlcappid")
+                    .filter(|x| x.chars().all(|c| c.is_ascii_digit()))
+                {
+                    let list = out.entry(app.to_string()).or_default();
+                    if !list.iter().any(|x| x == dlc) {
+                        list.push(dlc.to_string());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 // ----- Local library images ------------------------------------------------------
 
 /// File name prefixes Steam uses in `appcache/librarycache` per artwork kind.

@@ -24,6 +24,7 @@ pub const HOME_WIDGETS: &[&str] = &[
     "featured",
     "overview",
     "continue",
+    "roblox",
     "recentlyAdded",
     "favorites",
     "activity",
@@ -246,7 +247,7 @@ pub fn defaults() -> Map<String, Value> {
         "notifyUpdates": true,
         "notifyBackups": true,
         "globalShortcut": "Ctrl+Shift+G",
-        "homeWidgets": ["featured", "overview", "continue", "recentlyAdded", "favorites", "activity"],
+        "homeWidgets": ["featured", "overview", "continue", "roblox", "recentlyAdded", "favorites", "activity"],
         "uiDensity": "comfortable",
         "saveBackupAuto": true,
         "saveBackupKeep": 10

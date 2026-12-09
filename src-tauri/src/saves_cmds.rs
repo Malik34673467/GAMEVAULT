@@ -178,6 +178,12 @@ pub async fn save_suggestions<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn saves_overview(state: State<'_, AppState>) -> ApiResult<Vec<sm::SaveGameOverview>> {
+    let root = saves_root(&state);
+    state.with_db(move |db| sm::save_overview(db, &root)).await
+}
+
+#[tauri::command]
 pub async fn save_backups_list(
     state: State<'_, AppState>,
     game_id: i64,

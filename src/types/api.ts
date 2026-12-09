@@ -40,6 +40,8 @@ export interface GameSummary {
   completionStatus: CompletionStatus;
   /** Wide store image – shown when there is no cover. */
   bannerPath: string | null;
+  /** The Roblox app entry; Roblox experiences are grouped under it. */
+  isRobloxApp?: boolean;
 }
 
 export interface LaunchSettings {
@@ -268,8 +270,8 @@ export interface Settings {
   saveBackupKeep: number;
 }
 
-export type HomeWidget = "featured" | "overview" | "continue" | "recentlyAdded" | "favorites" | "activity" | "weekStats";
-export const HOME_WIDGETS: HomeWidget[] = ["featured", "overview", "continue", "recentlyAdded", "favorites", "activity", "weekStats"];
+export type HomeWidget = "featured" | "overview" | "continue" | "roblox" | "recentlyAdded" | "favorites" | "activity" | "weekStats";
+export const HOME_WIDGETS: HomeWidget[] = ["featured", "overview", "continue", "roblox", "recentlyAdded", "favorites", "activity", "weekStats"];
 
 export type StatsPreset = "today" | "7d" | "30d" | "90d" | "12m" | "all";
 
@@ -752,4 +754,24 @@ export interface ModEntry {
   sizeBytes: number;
   modifiedAt: string | null;
   notes: string | null;
+}
+
+export interface Dlc {
+  externalId: string;
+  title: string;
+  /** null = unknown (Steam does not tell without login) */
+  owned: boolean | null;
+  installed: boolean;
+  storeUrl: string | null;
+}
+
+export interface SaveGameOverview {
+  gameId: number;
+  title: string;
+  coverPath: string | null;
+  folders: number;
+  missingFolders: number;
+  backups: number;
+  lastBackupAt: string | null;
+  totalBytes: number;
 }

@@ -1,98 +1,211 @@
 import { useCallback, useEffect, useState } from "react";
-import { Archive, FolderOpen, FolderPlus, History, Plus, RotateCcw, Save, Sparkles, Trash2, X } from "lucide-react";
+import { Archive, Clock, FolderOpen, HardDrive, History, Plus, RotateCcw, Save, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
 import { useLanguage, useT, type TKey } from "../i18n";
-import { api, hasBackend, onEvent, pickFolder } from "../lib/api";
+import { api, fileUrl, hasBackend, onEvent } from "../lib/api";
 import { cn, formatBytes, formatDate, formatRelative } from "../lib/format";
 import { useSettings } from "../stores/settings";
 import { toast } from "../stores/toast";
-import type { GameFolder, SaveBackup } from "../types/api";
+import type { GameFolder, SaveBackup, SaveGameOverview } from "../types/api";
 import { BackupList, BackupSettings, useBackups } from "../components/insights/Backups";
+import { FolderList } from "../components/insights/FolderList";
 import { GamePicker } from "../components/insights/GamePicker";
 import { Button } from "../components/ui/Button";
 import { Select, Toggle } from "../components/ui/Form";
-import { ConfirmDialog } from "../components/ui/Modal";
+import { ConfirmDialog, Modal } from "../components/ui/Modal";
 
 export function BackupsPage() {
   const t = useT();
+  const lang = useLanguage();
   const { overview, reload } = useBackups();
+  const values = useSettings((s) => s.values);
+  const setSetting = useSettings((s) => s.set);
+  const [games, setGames] = useState<SaveGameOverview[]>([]);
+  const [open, setOpen] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [pick, setPick] = useState<number | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+
+  const loadGames = useCallback(() => {
+    api.savesOverview().then(setGames).catch(() => setGames([]));
+  }, []);
+  useEffect(() => {
+    loadGames();
+    let stop: (() => void) | undefined;
+    void onEvent("gv://saves-changed", loadGames).then((s) => (stop = s));
+    return () => stop?.();
+  }, [loadGames]);
+
+  const lastVault = overview?.backups[0] ?? null;
+  const savedBytes = games.reduce((s, g) => s + g.totalBytes, 0);
+  const openGame = games.find((g) => g.gameId === open);
+
+  const quick = async (id: number) => {
+    setBusy(id);
+    try {
+      const b = await api.saveBackupCreate(id);
+      toast.success(t("savesPage.created", { files: b.files }));
+      loadGames();
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   return (
-    <div className="mx-auto max-w-4xl space-y-6 pb-12">
+    <div className="mx-auto max-w-5xl space-y-8 pb-12">
       <header>
         <h1 className="text-[26px] font-bold tracking-tight">{t("savesPage.title")}</h1>
         <p className="mt-1 text-sm text-fg-2">{t("savesPage.subtitle")}</p>
       </header>
-      <SaveBackups />
-      <section className="rounded-xl border border-line bg-card p-5">
-        <h2 className="flex items-center gap-2 text-[15px] font-semibold">
+
+      {/* Status at a glance */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatusTile
+          icon={<ShieldCheck />}
+          label={t("savesPage.tiles.vault")}
+          value={lastVault ? formatRelative(lastVault.createdAt, lang) : t("savesPage.tiles.never")}
+          good={!!lastVault && Date.now() - new Date(lastVault.createdAt).getTime() < 3 * 86400000}
+        />
+        <StatusTile icon={<Save />} label={t("savesPage.tiles.games")} value={String(games.length)} good={games.length > 0} />
+        <StatusTile icon={<HardDrive />} label={t("savesPage.tiles.space")} value={formatBytes(savedBytes, lang)} />
+      </div>
+
+      {/* Save games */}
+      <section>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-[17px] font-semibold">{t("savesPage.savesTitle")}</h2>
+            <p className="text-xs text-muted">{t("savesPage.savesText")}</p>
+          </div>
+          <Button icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>
+            {t("savesPage.addGame")}
+          </Button>
+        </div>
+        {games.length === 0 ? (
+          <button
+            type="button"
+            onClick={() => setAdding(true)}
+            className="flex w-full flex-col items-center gap-2 rounded-xl border border-dashed border-line px-6 py-12 text-sm text-muted hover:border-accent/50 hover:text-fg-2"
+          >
+            <Save className="size-7" />
+            {t("savesPage.emptyGames")}
+          </button>
+        ) : (
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+            {games.map((g) => (
+              <div key={g.gameId} className="group overflow-hidden rounded-xl border border-line bg-card transition hover:border-accent/40">
+                <button type="button" onClick={() => setOpen(g.gameId)} className="block w-full text-left">
+                  <div className="relative aspect-[16/9] bg-elevated">
+                    {g.coverPath && <img src={fileUrl(g.coverPath) ?? undefined} alt="" className="size-full object-cover" />}
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent" />
+                    <p className="absolute inset-x-3 bottom-2 truncate text-[13px] font-semibold text-white">{g.title}</p>
+                  </div>
+                  <div className="space-y-0.5 px-3 pt-2.5 text-[11.5px]">
+                    <p className="flex items-center gap-1.5 text-fg-2">
+                      <Clock className="size-3.5 text-muted" />
+                      {g.lastBackupAt ? formatRelative(g.lastBackupAt, lang) : t("savesPage.noBackupYet")}
+                    </p>
+                    <p className="text-muted">
+                      {t("savesPage.copiesCount", { n: g.backups })} · {formatBytes(g.totalBytes, lang)}
+                      {g.missingFolders > 0 && <span className="text-danger"> · {t("savesPage.folderMissing")}</span>}
+                    </p>
+                  </div>
+                </button>
+                <div className="flex gap-2 px-3 pt-2 pb-3">
+                  <Button size="sm" variant="primary" className="flex-1" loading={busy === g.gameId} icon={<Save className="size-3.5" />} onClick={() => void quick(g.gameId)}>
+                    {t("savesPage.backupNow")}
+                  </Button>
+                  <Button size="sm" variant="ghost" icon={<History className="size-3.5" />} onClick={() => setOpen(g.gameId)}>
+                    {t("savesPage.history")}
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="mt-4 flex flex-wrap items-center gap-x-8 gap-y-3 rounded-lg bg-bg-2/60 px-4 py-3 text-[13px]">
+          <label className="flex items-center gap-3">
+            <Toggle label={t("savesPage.auto")} checked={values.saveBackupAuto} onChange={(v) => setSetting("saveBackupAuto", v).catch(toast.error)} />
+            <span>{t("savesPage.auto")}</span>
+          </label>
+          <label className="flex items-center gap-3">
+            <span className="text-fg-2">{t("savesPage.keep")}</span>
+            <Select value={values.saveBackupKeep} onChange={(e) => setSetting("saveBackupKeep", Number(e.target.value)).catch(toast.error)} className="w-24">
+              {[3, 5, 10, 20, 50].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </Select>
+          </label>
+        </div>
+      </section>
+
+      {/* GAMEVAULT data */}
+      <section>
+        <h2 className="flex items-center gap-2 text-[17px] font-semibold">
           <Archive className="size-4 text-accent" /> {t("savesPage.vaultTitle")}
         </h2>
         <p className="mt-1 mb-4 text-xs text-muted">{t("savesPage.vaultText")}</p>
-        {overview ? <BackupList overview={overview} onChanged={reload} /> : <p className="text-sm text-muted">…</p>}
-        <div className="mt-4 border-t border-line pt-2">
-          <BackupSettings />
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_320px]">
+          <div className="border-l-2 border-accent/30 pl-4">
+            {overview ? <BackupList overview={overview} onChanged={reload} /> : <p className="text-sm text-muted">…</p>}
+          </div>
+          <div className="rounded-xl border border-line bg-card p-4">
+            <BackupSettings />
+          </div>
         </div>
       </section>
+
+      {openGame && (
+        <Modal open onClose={() => setOpen(null)} title={openGame.title} width="lg">
+          <SaveGameDetail gameId={openGame.gameId} onChanged={loadGames} />
+        </Modal>
+      )}
+      {adding && (
+        <Modal
+          open
+          onClose={() => setAdding(false)}
+          title={t("savesPage.addGame")}
+          width="sm"
+          footer={
+            <Button
+              variant="primary"
+              disabled={pick == null}
+              onClick={() => {
+                setAdding(false);
+                setOpen(pick);
+                setGames((g) => (g.some((x) => x.gameId === pick) || pick == null ? g : [...g, { gameId: pick, title: "…", coverPath: null, folders: 0, missingFolders: 0, backups: 0, lastBackupAt: null, totalBytes: 0 }]));
+              }}
+            >
+              {t("savesPage.next")}
+            </Button>
+          }
+        >
+          <p className="mb-3 text-xs text-muted">{t("savesPage.addGameHint")}</p>
+          <GamePicker kind="saves" value={pick} onChange={setPick} />
+        </Modal>
+      )}
     </div>
   );
 }
 
-function FolderList({ gameId, kind, folders, onChanged }: { gameId: number; kind: "saves" | "mods"; folders: GameFolder[]; onChanged: () => void }) {
-  const t = useT();
-  const add = async (path?: string) => {
-    const dir = path ?? (await pickFolder());
-    if (!dir) return;
-    try {
-      await api.folderAdd(gameId, kind, dir);
-      onChanged();
-    } catch (e) {
-      toast.error(e);
-    }
-  };
+function StatusTile({ icon, label, value, good }: { icon: React.ReactNode; label: string; value: string; good?: boolean }) {
   return (
-    <div className="space-y-2">
-      {folders.map((f) => (
-        <div key={f.id} className="flex items-center gap-2 rounded-lg border border-line bg-bg-2/60 px-3 py-2">
-          <FolderOpen className={cn("size-4 shrink-0", f.exists ? "text-accent" : "text-danger")} />
-          <div className="min-w-0 flex-1">
-            <p className="truncate font-mono text-[12px]" title={f.path}>
-              {f.path}
-            </p>
-            {(f.label || f.pattern) && (
-              <p className="truncate text-[11px] text-muted" title={f.pattern ?? undefined}>
-                {f.label}
-                {f.pattern && ` · ${t("folders.onlyFiles", { files: f.pattern.split(";").join(", ") })}`}
-              </p>
-            )}
-          </div>
-          {!f.exists && <span className="text-[11px] text-danger">{t("folders.missing")}</span>}
-          <button type="button" className="rounded p-1 text-muted hover:bg-elevated hover:text-fg" title={t("settings.openFolder")} onClick={() => api.folderOpen(f.id).catch(toast.error)}>
-            <FolderOpen className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            className="rounded p-1 text-muted hover:bg-elevated hover:text-danger"
-            title={t("folders.remove")}
-            onClick={() => api.folderRemove(f.id).then(onChanged).catch(toast.error)}
-          >
-            <X className="size-3.5" />
-          </button>
-        </div>
-      ))}
-      <Button size="sm" icon={<FolderPlus className="size-4" />} onClick={() => void add()}>
-        {t("folders.add")}
-      </Button>
+    <div className="flex items-center gap-3 rounded-xl border border-line bg-card px-4 py-3">
+      <div className={cn("grid size-9 place-items-center rounded-lg [&>svg]:size-4.5", good ? "bg-success/12 text-success" : "bg-elevated text-fg-2")}>{icon}</div>
+      <div className="min-w-0">
+        <p className="text-[11px] text-muted">{label}</p>
+        <p className="truncate text-[15px] font-semibold">{value}</p>
+      </div>
     </div>
   );
 }
 
-export { FolderList };
-
-function SaveBackups() {
+function SaveGameDetail({ gameId, onChanged }: { gameId: number; onChanged: () => void }) {
   const t = useT();
   const lang = useLanguage();
-  const values = useSettings((s) => s.values);
-  const setSetting = useSettings((s) => s.set);
-  const [gameId, setGameId] = useState<number | null>(null);
   const [folders, setFolders] = useState<GameFolder[]>([]);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [backups, setBackups] = useState<SaveBackup[]>([]);
@@ -100,11 +213,11 @@ function SaveBackups() {
   const [restore, setRestore] = useState<SaveBackup | null>(null);
 
   const reload = useCallback(() => {
-    if (gameId == null) return;
+    onChanged();
     api.foldersList(gameId, "saves").then(setFolders).catch(() => setFolders([]));
     api.saveBackupsList(gameId).then(setBackups).catch(() => setBackups([]));
     api.saveSuggestions(gameId).then(setSuggestions).catch(() => setSuggestions([]));
-  }, [gameId]);
+  }, [gameId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     setFolders([]);
@@ -122,7 +235,6 @@ function SaveBackups() {
   const fresh = suggestions.filter((s) => !folders.some((f) => f.path.toLowerCase() === s.toLowerCase()));
 
   const create = async () => {
-    if (gameId == null) return;
     setBusy(true);
     try {
       const b = await api.saveBackupCreate(gameId);
@@ -136,7 +248,7 @@ function SaveBackups() {
   };
 
   const doRestore = async () => {
-    if (gameId == null || !restore) return;
+    if (!restore) return;
     setBusy(true);
     try {
       const n = await api.saveBackupRestore(gameId, restore.fileName);
@@ -151,19 +263,9 @@ function SaveBackups() {
   };
 
   return (
-    <section className="rounded-xl border border-line bg-card p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 text-[15px] font-semibold">
-          <Save className="size-4 text-accent" /> {t("savesPage.savesTitle")}
-        </h2>
-        <GamePicker kind="saves" value={gameId} onChange={setGameId} />
-      </div>
-      <p className="mt-1 text-xs text-muted">{t("savesPage.savesText")}</p>
-
-      {gameId == null ? (
-        <p className="py-8 text-center text-sm text-muted">{t("savesPage.pickGame")}</p>
-      ) : (
-        <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-2">
+    <div>
+      {(
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div>
             <h3 className="mb-2 text-[13px] font-medium">{t("savesPage.folders")}</h3>
             <FolderList gameId={gameId} kind="saves" folders={folders} onChanged={reload} />
@@ -234,23 +336,6 @@ function SaveBackups() {
         </div>
       )}
 
-      <div className="mt-6 flex flex-wrap items-center gap-x-8 gap-y-3 border-t border-line pt-4 text-[13px]">
-        <label className="flex items-center gap-3">
-          <Toggle label={t("savesPage.auto")} checked={values.saveBackupAuto} onChange={(v) => setSetting("saveBackupAuto", v).catch(toast.error)} />
-          <span>{t("savesPage.auto")}</span>
-        </label>
-        <label className="flex items-center gap-3">
-          <span className="text-fg-2">{t("savesPage.keep")}</span>
-          <Select value={values.saveBackupKeep} onChange={(e) => setSetting("saveBackupKeep", Number(e.target.value)).catch(toast.error)} className="w-24">
-            {[3, 5, 10, 20, 50].map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </Select>
-        </label>
-      </div>
-
       <ConfirmDialog
         open={restore != null}
         title={t("savesPage.restoreTitle")}
@@ -260,6 +345,6 @@ function SaveBackups() {
         onConfirm={() => void doRestore()}
         onClose={() => setRestore(null)}
       />
-    </section>
+    </div>
   );
 }

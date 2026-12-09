@@ -45,7 +45,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notifyUpdates: true,
   notifyBackups: true,
   globalShortcut: "Ctrl+Shift+G",
-  homeWidgets: ["featured", "overview", "continue", "recentlyAdded", "favorites", "activity"],
+  homeWidgets: ["featured", "overview", "continue", "roblox", "recentlyAdded", "favorites", "activity"],
   uiDensity: "comfortable",
   saveBackupAuto: true,
   saveBackupKeep: 10,

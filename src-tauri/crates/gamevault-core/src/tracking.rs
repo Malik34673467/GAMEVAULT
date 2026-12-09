@@ -59,7 +59,14 @@ pub struct Proc {
     pub pid: u32,
     pub exe: Option<String>,
     pub name: String,
+    /// `Some(false)`: the process has no visible window (runs in the background,
+    /// e.g. a launcher left in the tray). `None`: unknown – treated as active.
+    pub has_window: Option<bool>,
 }
+
+/// A game whose processes only run in the background (no visible window) for
+/// this long counts as closed. The session ends at the last moment a window was seen.
+pub const WINDOWLESS_GRACE_SECS: i64 = 120;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TrackEvent {
@@ -235,18 +242,36 @@ impl Tracker {
         user_exclusions: &[String],
         now: i64,
     ) -> CoreResult<Vec<TrackEvent>> {
-        let mut seen: HashMap<i64, u32> = HashMap::new();
+        // game → (pid, has a visible window)
+        let mut seen: HashMap<i64, (u32, bool)> = HashMap::new();
         for p in procs {
             if let Some(g) = match_process(targets, p, user_exclusions) {
-                seen.entry(g).or_insert(p.pid);
+                let visible = p.has_window != Some(false);
+                let e = seen.entry(g).or_insert((p.pid, visible));
+                if visible && !e.1 {
+                    *e = (p.pid, true);
+                }
             }
         }
+        // Only background processes: a new session never starts, a running one
+        // survives short gaps (loading screens) and ends after the grace time.
+        seen.retain(|g, (_, visible)| {
+            *visible
+                || self
+                    .active
+                    .get(g)
+                    .map(|a| now - a.last_seen < WINDOWLESS_GRACE_SECS)
+                    .unwrap_or(false)
+        });
         let conn = db.conn()?;
         let mut events = Vec::new();
 
-        for (&game_id, &pid) in &seen {
+        for (&game_id, &(pid, visible)) in &seen {
             match self.active.get_mut(&game_id) {
                 Some(a) => {
+                    if !visible {
+                        continue;
+                    }
                     a.last_seen = now;
                     if now - a.last_persist >= HEARTBEAT_SECS {
                         conn.execute(
@@ -392,6 +417,7 @@ impl ProcessSource {
             true,
             ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
         );
+        let windows = visible_window_pids();
         self.sys
             .processes()
             .iter()
@@ -399,9 +425,48 @@ impl ProcessSource {
                 pid: pid.as_u32(),
                 exe: p.exe().map(|e| e.to_string_lossy().into_owned()),
                 name: p.name().to_string_lossy().into_owned(),
+                has_window: windows.as_ref().map(|w| w.contains(&pid.as_u32())),
             })
             .collect()
     }
+}
+
+/// Process IDs that own a visible top-level window (not a tool/tray window).
+/// `None` where this cannot be determined (non-Windows systems).
+#[cfg(windows)]
+fn visible_window_pids() -> Option<std::collections::HashSet<u32>> {
+    use std::collections::HashSet;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindow, GetWindowLongW, GetWindowThreadProcessId, IsWindowVisible,
+        GWL_EXSTYLE, GW_OWNER, WS_EX_TOOLWINDOW,
+    };
+
+    unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> windows_sys::core::BOOL {
+        // SAFETY: `lparam` is the address of the HashSet below, alive during EnumWindows.
+        let set = unsafe { &mut *(lparam as *mut HashSet<u32>) };
+        unsafe {
+            let tool = (GetWindowLongW(hwnd, GWL_EXSTYLE) as u32) & WS_EX_TOOLWINDOW != 0;
+            if IsWindowVisible(hwnd) != 0 && GetWindow(hwnd, GW_OWNER).is_null() && !tool {
+                let mut pid: u32 = 0;
+                GetWindowThreadProcessId(hwnd, &mut pid);
+                if pid != 0 {
+                    set.insert(pid);
+                }
+            }
+        }
+        1
+    }
+
+    let mut set: HashSet<u32> = HashSet::new();
+    // SAFETY: the callback only touches `set`, which outlives the call.
+    let ok = unsafe { EnumWindows(Some(collect), &mut set as *mut HashSet<u32> as LPARAM) };
+    (ok != 0).then_some(set)
+}
+
+#[cfg(not(windows))]
+fn visible_window_pids() -> Option<std::collections::HashSet<u32>> {
+    None
 }
 
 // ----- Session history ------------------------------------------------------
@@ -477,6 +542,7 @@ mod tests {
 
     fn proc(pid: u32, exe: &str) -> Proc {
         Proc {
+            has_window: None,
             pid,
             exe: Some(exe.into()),
             name: exe.rsplit(['/', '\\']).next().unwrap().into(),
@@ -773,5 +839,53 @@ mod tests {
             list_sessions(&db, gid, 10).unwrap()[0].duration_seconds,
             Some(60)
         );
+    }
+
+    #[test]
+    fn background_processes_do_not_count_as_playing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Games").join("Roblox");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (db, _gid) = db_with_game(&dir);
+        let targets = load_targets(&db).unwrap();
+        let mut hidden = proc(7, &dir.join("RobloxPlayerBeta.exe").to_string_lossy());
+        hidden.has_window = Some(false);
+        let mut shown = hidden.clone();
+        shown.has_window = Some(true);
+        let mut t = Tracker::default();
+        let no = vec![];
+        let t0 = 1_800_000_000;
+        // only in the background → no session at all
+        assert!(t
+            .tick(&db, &targets, std::slice::from_ref(&hidden), &no, t0)
+            .unwrap()
+            .is_empty());
+        // window visible → playing
+        let ev = t
+            .tick(&db, &targets, std::slice::from_ref(&shown), &no, t0 + 10)
+            .unwrap();
+        assert!(matches!(ev[..], [TrackEvent::Started { .. }]));
+        t.tick(&db, &targets, std::slice::from_ref(&shown), &no, t0 + 1000)
+            .unwrap();
+        // window closed, process stays in the background: short gaps are fine …
+        assert!(t
+            .tick(&db, &targets, std::slice::from_ref(&hidden), &no, t0 + 1060)
+            .unwrap()
+            .is_empty());
+        // … but after the grace time the session ends at the last visible moment
+        let ev = t
+            .tick(
+                &db,
+                &targets,
+                std::slice::from_ref(&hidden),
+                &no,
+                t0 + 1000 + WINDOWLESS_GRACE_SECS + 5,
+            )
+            .unwrap();
+        match &ev[..] {
+            [TrackEvent::Ended { duration_secs, .. }] => assert_eq!(*duration_secs, 990),
+            other => panic!("{other:?}"),
+        }
+        assert!(t.running().is_empty());
     }
 }

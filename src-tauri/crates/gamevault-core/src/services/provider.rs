@@ -150,7 +150,7 @@ fn db_err(e: crate::CoreError) -> WebError {
     WebError::Unexpected
 }
 
-fn has_file(db: &Database, game_id: i64, kind: &str) -> Result<bool, WebError> {
+pub(crate) fn has_file(db: &Database, game_id: i64, kind: &str) -> Result<bool, WebError> {
     existing_file(&*db.conn().map_err(db_err)?, game_id, kind).map_err(db_err)
 }
 

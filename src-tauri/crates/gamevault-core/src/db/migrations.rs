@@ -40,6 +40,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "mod_detection",
         sql: include_str!("../../migrations/0005_mod_detection.sql"),
     },
+    Migration {
+        version: 6,
+        name: "cleanup_dlc",
+        sql: include_str!("../../migrations/0006_cleanup_dlc.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

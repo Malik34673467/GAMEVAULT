@@ -76,6 +76,9 @@ pub struct GameSummary {
     pub completion_status: CompletionStatus,
     /// Wide store image, used when no cover exists.
     pub banner_path: Option<String>,
+    /// The Roblox app entry, under which all Roblox experiences are grouped.
+    #[serde(default)]
+    pub is_roblox_app: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

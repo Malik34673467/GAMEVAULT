@@ -1302,7 +1302,7 @@ dependencies = [
 
 [[package]]
 name = "gamevault"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "gamevault-core",
  "keyring",
@@ -1325,7 +1325,7 @@ dependencies = [
 
 [[package]]
 name = "gamevault-core"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "image",
  "log",

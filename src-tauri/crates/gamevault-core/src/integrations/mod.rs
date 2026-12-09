@@ -5,6 +5,7 @@ pub mod appinfo;
 pub mod battlenet;
 pub mod ea;
 pub mod epic;
+pub mod epic_catalog;
 pub mod gog;
 pub mod registry;
 pub mod roblox;
@@ -164,7 +165,30 @@ impl AdapterResult {
 }
 
 /// Runs the adapter of a platform on this PC.
+/// Launchers and tools that register like games but are none.
+pub fn is_launcher(title: &str) -> bool {
+    let t = crate::integrations::steam_web::normalize_title(title);
+    [
+        "battle net",
+        "blizzard battle net",
+        "ea app",
+        "origin",
+        "ubisoft connect",
+        "uplay",
+        "epic games launcher",
+        "gog galaxy",
+        "steamworks common redistributables",
+    ]
+    .contains(&t.as_str())
+}
+
 pub fn detect(platform_id: &str) -> AdapterResult {
+    let mut r = detect_raw(platform_id);
+    r.games.retain(|g| !is_launcher(&g.title));
+    r
+}
+
+fn detect_raw(platform_id: &str) -> AdapterResult {
     match platform_id {
         "epic" => epic::detect(),
         "ubisoft" => ubisoft::detect(),

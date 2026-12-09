@@ -6,6 +6,7 @@ import {
   Heart,
   ImageMinus,
   ImagePlus,
+  Package,
   Layers,
   MoreHorizontal,
   Play,
@@ -27,7 +28,7 @@ import { useLibrary } from "../stores/library";
 import { useNav } from "../stores/nav";
 import { useSettings } from "../stores/settings";
 import { toast } from "../stores/toast";
-import type { CompletionStatus, GameDetails, GameSummary } from "../types/api";
+import type { CompletionStatus, Dlc, GameDetails, GameSummary } from "../types/api";
 import { GameCard } from "../components/games/GameCard";
 import { GameCover } from "../components/games/GameCover";
 const StatsTab = lazy(() => import("../components/games/StatsTab").then((m) => ({ default: m.StatsTab })));
@@ -37,7 +38,7 @@ import { Button, IconButton } from "../components/ui/Button";
 import { Badge, EmptyState, Skeleton } from "../components/ui/Feedback";
 import { Select, TextArea } from "../components/ui/Form";
 
-type Tab = "overview" | "stats" | "achievements" | "personal";
+type Tab = "overview" | "stats" | "achievements" | "dlcs" | "personal";
 
 export function GameDetailsPage({ gameId }: { gameId: number }) {
   const t = useT();
@@ -78,7 +79,7 @@ export function GameDetailsPage({ gameId }: { gameId: number }) {
       <Header game={game} />
       <div className="px-8">
         <div role="tablist" className="mb-7 flex gap-6 border-b border-line">
-          {(["overview", "stats", "achievements", "personal"] as Tab[]).map((id) => (
+          {(["overview", "stats", "achievements", "dlcs", "personal"] as Tab[]).map((id) => (
             <button
               key={id}
               role="tab"
@@ -101,6 +102,7 @@ export function GameDetailsPage({ gameId }: { gameId: number }) {
           </Suspense>
         )}
         {tab === "achievements" && <AchievementsTab game={game} />}
+        {tab === "dlcs" && <DlcTab game={game} />}
         {tab === "personal" && <Personal game={game} onChange={setGame} />}
       </div>
     </div>
@@ -266,6 +268,65 @@ function InfoRow({ label, children }: { label: string; children: ReactNode }) {
       <dd className="min-w-0 break-words text-fg" data-selectable>
         {children}
       </dd>
+    </div>
+  );
+}
+
+function DlcTab({ game }: { game: GameDetails }) {
+  const t = useT();
+  const [list, setList] = useState<Dlc[] | null>(null);
+  const [filter, setFilter] = useState<"all" | "have" | "missing">("all");
+  useEffect(() => {
+    api.dlcsForGame(game.id).then(setList).catch(() => setList([]));
+  }, [game.id]);
+  if (list == null) return <Skeleton className="h-40 w-full" />;
+  if (list.length === 0) {
+    return (
+      <div className="pb-10">
+        <EmptyState icon={<Package />} title={t("dlc.noneTitle")} text={game.platformId === "steam" || game.platformId === "epic" ? t("dlc.none") : t("dlc.unsupported")} />
+      </div>
+    );
+  }
+  const have = (d: Dlc) => d.installed || d.owned === true;
+  const shown = list.filter((d) => (filter === "all" ? true : filter === "have" ? have(d) : !have(d)));
+  return (
+    <div className="space-y-4 pb-10">
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="text-sm text-fg-2">{t("dlc.summary", { have: list.filter(have).length, total: list.length })}</p>
+        <div className="ml-auto flex gap-1 rounded-lg border border-line bg-bg-2 p-0.5">
+          {(["all", "have", "missing"] as const).map((f) => (
+            <button
+              key={f}
+              type="button"
+              onClick={() => setFilter(f)}
+              className={cn("rounded-md px-3 py-1 text-xs", filter === f ? "bg-elevated text-fg" : "text-muted hover:text-fg")}
+            >
+              {t(`dlc.filter.${f}`)}
+            </button>
+          ))}
+        </div>
+      </div>
+      <ul className="divide-y divide-line/70 rounded-xl border border-line bg-card">
+        {shown.map((d) => (
+          <li key={d.externalId} className="flex items-center gap-3 px-4 py-2.5">
+            <Package className={cn("size-4 shrink-0", have(d) ? "text-accent" : "text-muted")} />
+            <span className="min-w-0 flex-1 truncate text-[13px]">{d.title}</span>
+            {d.installed ? (
+              <Badge tone="success">{t("dlc.installed")}</Badge>
+            ) : d.owned ? (
+              <Badge tone="accent">{t("dlc.owned")}</Badge>
+            ) : (
+              <span className="text-[11px] text-muted">{d.owned === false ? t("dlc.notOwned") : t("dlc.notInstalled")}</span>
+            )}
+            {game.platformId === "steam" && (
+              <button type="button" className="text-[11px] text-accent-2 hover:underline" onClick={() => api.dlcOpenStore(d.externalId).catch(toast.error)}>
+                {t("dlc.store")}
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {game.platformId === "steam" && <p className="text-[11px] text-muted">{t("dlc.steamHint")}</p>}
     </div>
   );
 }

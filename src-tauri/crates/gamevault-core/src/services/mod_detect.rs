@@ -56,7 +56,11 @@ const FOLDER_RULES: &[(&str, &str)] = &[
     ("red4ext/plugins", "RED4ext"),
     ("Data/SKSE/Plugins", "SKSE"),
     ("Data/F4SE/Plugins", "F4SE"),
+    ("bin/x64/plugins", "Cyberpunk: Plugins (CET, ASI)"),
+    ("r6/input", "Cyberpunk: Input Loader"),
     ("ue4ss/Mods", "UE4SS"),
+    ("Binaries/Win64/ue4ss/Mods", "UE4SS"),
+    ("Binaries/Win64/Mods", "UE4SS"),
     ("Content/Paks/~mods", "Unreal-Paks (~mods)"),
     ("Content/Paks/LogicMods", "Unreal-Logic-Mods"),
 ];
@@ -75,6 +79,10 @@ const LOOSE_RULES: &[(&str, &str)] = &[
     ("enbseries.ini", "ENB"),
     ("OpenIV.asi", "OpenIV"),
     ("winmm.dll", "Mod-Loader (winmm)"),
+    ("menyooStuff", "Menyoo"),
+    ("reshade-presets", "ReShade"),
+    ("ReShade.log", "ReShade"),
+    ("ReShadePreset.ini", "ReShade"),
 ];
 
 /// DLL names that are only mods when a matching loader/config is next to them.
@@ -186,6 +194,27 @@ pub fn detect_in(install_dir: &Path, extra: &[(PathBuf, &str)]) -> Vec<ModSugges
         let lower: HashSet<String> = root_names.iter().map(|n| n.to_lowercase()).collect();
         let mut patterns: Vec<String> = Vec::new();
         let mut labels: Vec<&str> = Vec::new();
+        // An ASI plugin often brings a config file or folder with the same name.
+        for n in &root_names {
+            let lower = n.to_lowercase();
+            if let Some(stem) = lower.strip_suffix(".asi") {
+                if stem.len() >= 3 {
+                    let orig = &n[..stem.len()];
+                    for p in [
+                        format!("{orig}.ini"),
+                        format!("{orig}.json"),
+                        format!("{orig}.log"),
+                        orig.to_string(),
+                    ] {
+                        if root_names.iter().any(|x| x.eq_ignore_ascii_case(&p))
+                            && !patterns.contains(&p)
+                        {
+                            patterns.push(p);
+                        }
+                    }
+                }
+            }
+        }
         for (pat, label) in LOOSE_RULES {
             if root_names.iter().any(|n| matches_pattern(pat, n)) {
                 patterns.push(pat.to_string());
@@ -205,6 +234,20 @@ pub fn detect_in(install_dir: &Path, extra: &[(PathBuf, &str)]) -> Vec<ModSugges
         for dll in conditional_dlls(&lower) {
             if lower.contains(dll) && !patterns.iter().any(|p| p == dll) {
                 patterns.push(dll.to_string());
+            }
+        }
+        // Cyberpunk: loader DLLs of Cyber Engine Tweaks / RED4ext in bin\x64.
+        if let Some(x64) = find_sub(install_dir, "bin/x64") {
+            let has_loader = find_sub(&x64, "plugins/cyber_engine_tweaks").is_some()
+                || find_sub(install_dir, "red4ext").is_some();
+            if has_loader && seen.insert(x64.to_string_lossy().to_lowercase()) {
+                if let Some(s) = suggestion(
+                    x64,
+                    Some("version.dll;winmm.dll;*.asi;global.ini".into()),
+                    "Cyberpunk: Loader (CET, RED4ext)",
+                ) {
+                    out.push(s);
+                }
             }
         }
         if !patterns.is_empty() {
@@ -310,14 +353,22 @@ pub fn detect(
     documents: &Path,
     local_app_data: &Path,
 ) -> CoreResult<Vec<GameModSuggestions>> {
-    let known: HashSet<(i64, String)> = {
+    // (game, path) → (folder id, stored name list)
+    let known: std::collections::HashMap<(i64, String), (i64, Option<String>)> = {
         let conn = db.conn()?;
-        let mut stmt =
-            conn.prepare("SELECT game_id, path FROM game_folders WHERE kind = 'mods'")?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let mut stmt = conn
+            .prepare("SELECT game_id, path, id, pattern FROM game_folders WHERE kind = 'mods'")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, Option<String>>(3)?,
+            ))
+        })?;
         rows.collect::<Result<Vec<_>, _>>()?
             .into_iter()
-            .map(|(g, p)| (g, p.to_lowercase()))
+            .map(|(g, p, id, pat)| ((g, p.to_lowercase()), (id, pat)))
             .collect()
     };
     let mut out = Vec::new();
@@ -328,7 +379,16 @@ pub fn detect(
             continue;
         }
         for s in &mut suggestions {
-            s.already_added = known.contains(&(id, s.path.to_lowercase()));
+            if let Some((folder_id, stored)) = known.get(&(id, s.path.to_lowercase())) {
+                s.already_added = true;
+                // Newly recognised mod files in an added main folder are taken over.
+                if stored.is_some() && s.pattern.is_some() && stored != &s.pattern {
+                    db.conn()?.execute(
+                        "UPDATE game_folders SET pattern = ?1, label = ?2 WHERE id = ?3",
+                        params![s.pattern, s.label, folder_id],
+                    )?;
+                }
+            }
         }
         out.push(GameModSuggestions {
             game_id: id,
@@ -358,6 +418,8 @@ mod tests {
         touch(&rdr.join("dinput8.dll"));
         touch(&rdr.join("ScriptHookRDR2.dll"));
         touch(&rdr.join("vfs.asi"));
+        touch(&rdr.join("BountiesExpansion.asi"));
+        touch(&rdr.join("BountiesExpansion.ini"));
         touch(&rdr.join("lml").join("Better Horses").join("install.xml"));
         let s = detect_in(&rdr, &[]);
         let lml = s
@@ -372,7 +434,11 @@ mod tests {
             !matches_pattern(pat, "RDR2.exe"),
             "game files are never mods"
         );
-        assert_eq!(root.mods, 3);
+        assert!(
+            matches_pattern(pat, "BountiesExpansion.ini"),
+            "config of an ASI mod"
+        );
+        assert_eq!(root.mods, 5);
 
         // dinput8.dll alone (no ASI, no Script Hook) is not a mod
         let plain = tmp.path().join("Plain");
@@ -402,9 +468,16 @@ mod tests {
                 .join("content")
                 .join("basegame_1.archive"),
         );
+        touch(&cp.join("bin").join("x64").join("version.dll"));
+        touch(&cp.join("bin").join("x64").join("Cyberpunk2077.exe"));
         let s = detect_in(&cp, &[]);
         let labels: Vec<&str> = s.iter().map(|x| x.label.as_str()).collect();
         assert!(labels.contains(&"Cyberpunk: Archive-Mods"));
+        let loader = s
+            .iter()
+            .find(|x| x.label.starts_with("Cyberpunk: Loader"))
+            .unwrap();
+        assert_eq!(loader.mods, 1, "only version.dll, not the game exe");
         assert!(labels.contains(&"Cyber Engine Tweaks"));
         assert!(
             s.iter().all(|x| !x.path.contains("content")),
