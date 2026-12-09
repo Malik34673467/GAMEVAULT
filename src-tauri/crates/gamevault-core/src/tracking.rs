@@ -841,6 +841,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn background_processes_do_not_count_as_playing() {
         let tmp = tempfile::tempdir().unwrap();
