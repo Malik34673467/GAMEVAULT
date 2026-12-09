@@ -1,5 +1,78 @@
 # Changelog
 
+## 0.7.0 – Guardian, Automatisierung und neue Einstellungen (Erweiterung Phase 2) (2026-12-09)
+
+### Neu: Bereich „Werkzeuge“ in der Seitenleiste
+
+- **Guardian:** Spiele und Programme (z. B. Discord, OBS) schützen. Guardian speichert pro Datei nur Pfad, Größe,
+  Datum und SHA-256 – keine Kopien. Erkennt neue, fehlende und veränderte Dateien und unterscheidet:
+  *In Ordnung* · *Update erkannt* (viele Änderungen inkl. Programmdateien) · *Geändert* (nur Daten/Einstellungen) ·
+  *Auffällig* (einzelne .exe/.dll fehlen oder sind verändert) · *Ordner fehlt*. Logs, Caches und Absturzberichte
+  werden ignoriert
+  - **Schnellprüfung** (alle, nur Größe/Datum; Prüfsummen nur für geänderte Dateien), **Gründliche Prüfung**
+    (eine Anwendung, jede Datei neu), **Vollprüfung** (alle, jede Datei neu) – im Hintergrund, abbrechbar, mit Fortschritt
+  - Änderungen ansehen und **als normal übernehmen**; Version aus der Programmdatei
+  - **Snapshots** mit Vergleich („was hat sich seitdem geändert?“), optional mit Sicherung der Einstellungsdateien
+    (bis 5 MB je Datei, 200 MB je Snapshot) – einzelne Dateien wiederherstellbar, die aktuelle Datei kommt in den Papierkorb
+  - **Reparatur nur über offizielle Wege:** Steam „Dateien überprüfen“ (`steam://validate`), Epic Launcher öffnen.
+    Keine Downloads aus dem Internet. Jede Reparatur/Wiederherstellung erst nach Bestätigung
+  - Automatische Schnellprüfung täglich/wöchentlich (Standard: wöchentlich, nie während ein Spiel läuft),
+    Windows-Benachrichtigung bei Auffälligkeiten
+- **Automatisierung:** Regeln WENN → UND → DANN mit visuellem Editor, 6 Vorlagen, Testen (Bedingungen prüfen,
+  Aktionen nur nach Bestätigung), Duplizieren, Ein/Aus, Löschen und vollständigem Verlauf (auch übersprungene Läufe)
+  - Auslöser: Spiel startet/endet, GAMEVAULT startet, Windows startet, Programm startet/schließt, Speicher knapp, Uhrzeit (mit Wochentagen)
+  - Bedingungen: CPU/GPU über/unter, freier Speicher, Programm läuft/läuft nicht, (kein) Spiel läuft, Uhrzeit zwischen
+  - Aktionen: Benachrichtigung, Programm starten, Spiel starten, Programm schließen, Energieplan wechseln
+    (= Hardwareprofil), Guardian-Prüfung, Ordner öffnen, eigener Befehl
+  - **Sicherheit:** nur `.exe`-Programme, direkt gestartet (keine Shell, keine Skripte). „Programm schließen“ fragt
+    das Programm höflich (wie X), statt es abzuschießen. Kritische Aktionen (schließen, eigener Befehl) brauchen eine
+    ausdrückliche Bestätigung beim Speichern und melden sich bei jeder Ausführung per Windows-Benachrichtigung.
+    Hauptschalter zum Pausieren aller Regeln. 10 Sekunden Sperre pro Regel gegen Schleifen
+
+### Einstellungen neu gestaltet
+
+- Kategorien links (Allgemein, Darstellung, Bibliothek, Spielen, Plattformen & Konten, Benachrichtigungen,
+  Datensicherung, PC & Werkzeuge, Updates, Daten & Datenschutz) und eine **Suche über alle Einstellungen**
+- Neu: **Beim Öffnen anzeigen** (Startseite/Bibliothek/zuletzt), **Größe der Oberfläche** (80–150 %),
+  **GAMEVAULT beim Spielstart minimieren**, **Nicht stören während des Spielens**, **Pausen-Erinnerung**
+  (nach 1–4 Std. am Stück), Spielstand-Sicherung nach dem Spielen, Guardian-Automatik, Hauptschalter für
+  Automatisierungen, **Alle Einstellungen zurücksetzen** (Bibliothek, Spielzeit, Regeln und Steam-Schlüssel bleiben)
+
+### Korrekturen
+
+- **Epic-Bilder:** Die Zuordnung lief über eine Annahme, die beim echten Epic-Katalog nicht stimmt (Hauptspiele
+  verweisen dort auf sich selbst und galten als Add-on → 0 von 7 zugeordnet). Jetzt wird zuerst über die
+  Katalog-ID aus der Installation zugeordnet, dann über den App-Namen und den Titel. „Epic-Bilder prüfen“ zeigt
+  zusätzlich ähnliche Katalogeinträge
+- **Erfolge:** Neuer „Abgleich mit Steam“ auf der Erfolge-Seite: zeigt, welche Steam-Spiele mit Erfolgen nicht in
+  der Bibliothek sind, und fügt sie mit einem Klick hinzu (danach werden ihre Erfolge geladen). Steam-Spiele
+  werden jetzt auch abgefragt, wenn Steam sie als „ungeprüft“ führt
+- Eingabefelder mit fester Breite werden nicht mehr auf volle Breite gezogen
+
+### Bericht Erweiterung Phase 2
+
+- **Neue Dateien:** `services/guardian.rs`, `services/automation.rs`, `migrations/0008_guardian_automation.sql`,
+  `src-tauri/src/guardian_cmds.rs`, `src-tauri/src/automation_engine.rs`, `GuardianPage.tsx`, `AutomationPage.tsx`
+- **Geändert:** `settings.rs`, `steam.rs`/`steam_web.rs`/`achievements.rs` (Abgleich), `epic_catalog.rs`/`dlc.rs`
+  (Zuordnung), `background.rs` (Spielstart/-ende an die Automatisierung), `pc_cmds.rs` (Speicher-Auslöser,
+  Pausen-Erinnerung, Guardian-Automatik), `shell.rs` (Nicht stören, neue Benachrichtigungen), `state.rs`, `lib.rs`,
+  `SettingsPage.tsx` (neu aufgebaut), `AchievementsPage.tsx`, `Sidebar.tsx`, `App.tsx`, `gameActions.ts`, `Form.tsx`,
+  `api.ts`, `types/api.ts`, `stores/settings.ts`, `mockBackend.ts`, `i18n/de.ts`, `i18n/en.ts`
+- **Abhängigkeiten:** keine neuen Crates; `windows-sys` zusätzlich mit `Win32_Storage_FileSystem` (Dateiversion)
+- **Datenbank (Version 8):** `guardian_apps`, `guardian_files`, `guardian_pending`, `guardian_events`,
+  `guardian_snapshots`, `guardian_snapshot_files`, `automation_rules`, `automation_runs`
+- **Tests:** Rust 142 + IPC 10 (neu u. a.: Bestandsaufnahme ignoriert Logs, Schnellprüfung ohne unnötige
+  Prüfsummen, fehlende/veränderte Programmdateien → auffällig, Update-Erkennung, Übernehmen, Snapshots mit
+  Vergleich und Wiederherstellung, Pfad-Tricks abgewiesen; Regeln parsen/validieren, kritische Aktionen nur mit
+  Bestätigung, Auslöser/Bedingungen inkl. Mitternacht, Verlauf; Energiepläne deutsch/englisch; Steam-Abgleich;
+  Epic-Zuordnung über Katalog-ID); Oberfläche 23 Tests. Zusätzlich in der echten App geprüft: Migration 8,
+  automatische Guardian-Prüfung erkennt eine veränderte .exe und eine gelöschte .ini als „Auffällig“, Regel
+  „GAMEVAULT startet“ läuft, Zeit-Regel wird bei nicht erfüllter Bedingung als „übersprungen“ protokolliert
+- **Einschränkungen:** Auslöser/Aktionen für Downloads kommen mit Phase 3 (Download-Manager). Epic hat keinen
+  öffentlichen Link für „Überprüfen“ – GAMEVAULT öffnet den Launcher und sagt, wo der Knopf ist. „Windows startet“
+  funktioniert nur, wenn GAMEVAULT mit Windows startet
+- **Offen:** Test auf Windows *(Malik)*; Phase 3 (Zwischenablage + Download-Manager)
+
 ## 0.6.0 – Hardware-Center und Speicher-Manager (Erweiterung Phase 1) (2026-12-09)
 
 ### Neu: Bereich „PC“ in der Seitenleiste

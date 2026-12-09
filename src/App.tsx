@@ -30,6 +30,8 @@ const GalleryPage = lazy(() => import("./pages/GalleryPage").then((m) => ({ defa
 const ModsPage = lazy(() => import("./pages/ModsPage").then((m) => ({ default: m.ModsPage })));
 const BackupsPage = lazy(() => import("./pages/BackupsPage").then((m) => ({ default: m.BackupsPage })));
 const HardwarePage = lazy(() => import("./pages/HardwarePage").then((m) => ({ default: m.HardwarePage })));
+const GuardianPage = lazy(() => import("./pages/GuardianPage").then((m) => ({ default: m.GuardianPage })));
+const AutomationPage = lazy(() => import("./pages/AutomationPage").then((m) => ({ default: m.AutomationPage })));
 const StoragePage = lazy(() => import("./pages/StoragePage").then((m) => ({ default: m.StoragePage })));
 import { BackupList, useBackups } from "./components/insights/Backups";
 import logo from "./assets/logo-mark.svg";
@@ -51,7 +53,8 @@ export default function App() {
       if (!useSettings.getState().values.language) {
         await settings.set("language", detectLanguage()).catch(() => undefined);
       }
-      await restorePage(useSettings.getState().values.lastPage);
+      const v = useSettings.getState().values;
+      await restorePage(v.startPage === "home" ? { page: "home" } : v.startPage === "library" ? { page: "library" } : v.lastPage);
       setBoot({ state: "ready" });
       // Non-blocking: secondary data loads after the first paint.
       void useNotifications.getState().reload();
@@ -150,6 +153,11 @@ function useAppearance() {
   useEffect(() => {
     document.documentElement.dataset.reducedMotion = String(reduced);
   }, [reduced]);
+  const scale = useSettings((s) => s.values.uiScale);
+  useEffect(() => {
+    // Scales the whole interface (text, icons, spacing) like browser zoom.
+    (document.documentElement.style as CSSStyleDeclaration & { zoom: string }).zoom = scale && scale !== 100 ? String(scale / 100) : "";
+  }, [scale]);
   const density = useSettings((s) => s.values.uiDensity);
   useEffect(() => {
     document.documentElement.dataset.density = density;
@@ -202,6 +210,8 @@ function Shell() {
     case "backups": page = <BackupsPage />; break;
     case "hardware": page = <HardwarePage />; break;
     case "storage": page = <StoragePage />; break;
+    case "guardian": page = <GuardianPage />; break;
+    case "automation": page = <AutomationPage />; break;
     case "game": page = current.gameId != null ? <GameDetailsPage gameId={current.gameId} /> : <LibraryPage />; break;
     default: page = <ComingSoonPage page={current.page} />;
   }

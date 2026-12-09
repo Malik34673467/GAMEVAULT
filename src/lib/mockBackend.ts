@@ -53,6 +53,19 @@ const settings: Record<string, unknown> = {
 
 // Tiny event bus so the preview can show scan progress.
 const listeners = new Map<string, Set<(p: unknown) => void>>();
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let guardianApps: any[] = [
+  { id: 1, name: "Cyberpunk 2077", path: "D:\\SteamLibrary\\steamapps\\common\\Cyberpunk 2077", gameId: 1, platformId: "steam", platformGameId: "1091500", version: "3.0.79.1", createdAt: new Date().toISOString(), lastScanAt: new Date().toISOString(), state: "suspicious", files: 4821, bytes: 70e9, pending: 3, snapshots: 1 },
+  { id: 2, name: "Discord", path: "C:\\Users\\Preview\\AppData\\Local\\Discord", gameId: null, platformId: null, platformGameId: null, version: "1.0.9185.0", createdAt: new Date().toISOString(), lastScanAt: new Date().toISOString(), state: "ok", files: 310, bytes: 420e6, pending: 0, snapshots: 0 },
+];
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let automationRules: any[] = [
+  { id: 1, name: "Discord zum Spielen", enabled: true, critical: false, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), lastRunAt: new Date().toISOString(), confirmedCritical: false,
+    trigger: { type: "gameStart", gameId: null }, conditions: [{ type: "processNotRunning", name: "Discord.exe" }], actions: [{ type: "launchApp", path: "C:\\Users\\Preview\\AppData\\Local\\Discord\\Update.exe", args: ["--processStart", "Discord.exe"] }] },
+  { id: 2, name: "Höchstleistung beim Spielen", enabled: true, critical: false, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), lastRunAt: null, confirmedCritical: false,
+    trigger: { type: "gameStart", gameId: null }, conditions: [], actions: [{ type: "powerPlan", guid: "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", name: "Höchstleistung" }] },
+];
+
 export function mockListen(name: string, handler: (p: unknown) => void): () => void {
   if (!listeners.has(name)) listeners.set(name, new Set());
   listeners.get(name)!.add(handler);
@@ -317,6 +330,55 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
   shell_apply: () => ({ autostart: false, shortcutOk: true, shortcutError: null }),
   shell_test_notification: () => undefined,
   app_quit: () => undefined,
+  achievements_coverage: () => ({ ownedWithStats: 3, inLibrary: 2, missing: [{ appId: "620", name: "Portal 2", playtimeMinutes: 840 }], failed: [], neverSynced: 0 }),
+  achievements_import_missing: () => 1,
+  guardian_list: () => guardianApps,
+  guardian_suggestions: () => [{ gameId: 1, title: "Cyberpunk 2077", path: "D:\\SteamLibrary\\steamapps\\common\\Cyberpunk 2077" }],
+  guardian_register: (a) => {
+    const id = guardianApps.length + 1;
+    guardianApps.push({ id, name: a.name as string, path: a.path as string, gameId: null, platformId: null, platformGameId: null, version: "2.21.0.0", createdAt: now(), lastScanAt: now(), state: "ok", files: 1234, bytes: 70e9, pending: 0, snapshots: 0 });
+    setTimeout(() => emit("gv://guardian-done", { outcomes: [], cancelled: false }), 800);
+    return id;
+  },
+  guardian_unregister: (a) => { guardianApps = guardianApps.filter((x) => x.id !== a.appId); return undefined; },
+  guardian_scan: () => { setTimeout(() => emit("gv://guardian-done", { outcomes: [], cancelled: false }), 900); return undefined; },
+  guardian_rebuild: () => undefined,
+  guardian_cancel: () => undefined,
+  guardian_running: () => false,
+  guardian_pending: () => [
+    { relPath: "bin\\x64\\Cyberpunk2077.exe", op: "changed", kind: "program", size: 104857600 },
+    { relPath: "engine\\config\\platform\\pc\\user.ini", op: "changed", kind: "config", size: 2048 },
+    { relPath: "archive\\pc\\mod\\example.archive", op: "added", kind: "data", size: 5242880 },
+  ],
+  guardian_accept: () => { guardianApps.forEach((a) => { a.pending = 0; a.state = "ok"; }); return 3; },
+  guardian_events: () => [
+    { id: 2, appId: 1, appName: "Cyberpunk 2077", at: now(), kind: "quick", verdict: "suspicious", added: 1, removed: 0, changed: 2, details: { reasons: ["program_files_changed"] } },
+    { id: 1, appId: 1, appName: "Cyberpunk 2077", at: now(), kind: "baseline", verdict: "ok", added: 0, removed: 0, changed: 0, details: { files: 1234 } },
+  ],
+  guardian_snapshots: () => [{ id: 1, appId: 1, createdAt: now(), label: "Vor dem Mod-Update", files: 1234, bytes: 70e9, backedUp: 12 }],
+  guardian_snapshot_create: () => ({ id: 2, appId: 1, createdAt: now(), label: null, files: 1234, bytes: 70e9, backedUp: 0 }),
+  guardian_snapshot_delete: () => undefined,
+  guardian_compare: () => ({ added: ["archive\\pc\\mod\\example.archive"], removed: [], changed: ["engine\\config\\platform\\pc\\user.ini"] }),
+  guardian_backed_up: () => ["engine\\config\\platform\\pc\\user.ini"],
+  guardian_restore: () => undefined,
+  guardian_repair: () => "steam",
+  automation_list: () => automationRules,
+  automation_create: (a) => {
+    const id = automationRules.length + 10;
+    automationRules.push({ id, name: a.name, enabled: true, critical: false, createdAt: now(), updatedAt: now(), lastRunAt: null, ...(a.body as object) } as never);
+    return id;
+  },
+  automation_update: () => undefined,
+  automation_set_enabled: (a) => { automationRules.forEach((r) => { if (r.id === a.id) r.enabled = a.enabled as boolean; }); return undefined; },
+  automation_delete: (a) => { automationRules = automationRules.filter((r) => r.id !== a.id); return undefined; },
+  automation_duplicate: () => 99,
+  automation_runs: () => [{ id: 1, ruleId: 1, ruleName: "Discord zum Spielen", at: now(), trigger: "gameStart:1", result: "ok", message: "start:Discord.exe" }],
+  automation_test: () => ({ conditionsMet: true, failedCondition: null, executed: false, message: "" }),
+  automation_power_plans: () => [
+    { guid: "381b4222-f694-41f0-9685-ff5bb260df2e", name: "Ausbalanciert", active: true },
+    { guid: "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", name: "Höchstleistung", active: false },
+  ],
+  automation_processes: () => ["Discord.exe", "obs64.exe", "Spotify.exe", "steam.exe"],
   // Browser preview: example values, clearly not from this PC.
   hw_info: () => ({
     hostName: "PREVIEW-PC", os: "Windows 11 Pro", uptimeSecs: 5 * 3600 + 1200,
@@ -365,7 +427,7 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
   storage_cleanup: () => ({ moved: 0, bytes: 0, skipped: 0 }),
   storage_alerts: () => [],
   open_in_explorer: () => undefined,
-  epic_catalog_status: () => ({ caches: [], epicGames: 0, matched: 0, unmatched: [] }),
+  epic_catalog_status: () => ({ caches: [], epicGames: 0, matched: 0, unmatched: [], similar: [], addons: 0 }),
   roblox_add: () => fail("validation", { reason: "network" }),
   folders_overview: () => [],
   folders_list: () => [],

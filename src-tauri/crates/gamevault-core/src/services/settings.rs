@@ -17,6 +17,8 @@ pub const PAGES: &[&str] = &[
     "mods",
     "hardware",
     "storage",
+    "guardian",
+    "automation",
     "backups",
     "settings",
     "game",
@@ -113,7 +115,18 @@ fn validate(key: &str, value: &Value) -> CoreResult<()> {
         | "notifyBackups"
         | "saveBackupAuto"
         | "hwHistory"
-        | "storageAlerts" => value.is_boolean(),
+        | "storageAlerts"
+        | "notifyGuardian"
+        | "automationEnabled"
+        | "minimizeOnLaunch"
+        | "quietWhileGaming" => value.is_boolean(),
+        "guardianAutoScan" => one_of(value, &["off", "daily", "weekly"]),
+        "startPage" => one_of(value, &["home", "last", "library"]),
+        "playReminderMinutes" => value
+            .as_i64()
+            .map(|n| n == 0 || (30..=600).contains(&n))
+            .unwrap_or(false),
+        "uiScale" => int_in(value, 80, 150),
         "hwWidgets" => value
             .as_array()
             .map(|a| {
@@ -284,7 +297,15 @@ pub fn defaults() -> Map<String, Value> {
         "hwRetentionDays": 14,
         "storageAlerts": true,
         "storageMinFreeGb": 20,
-        "storageMinFreePct": 10
+        "storageMinFreePct": 10,
+        "notifyGuardian": true,
+        "automationEnabled": true,
+        "guardianAutoScan": "weekly",
+        "minimizeOnLaunch": false,
+        "quietWhileGaming": false,
+        "playReminderMinutes": 0,
+        "uiScale": 100,
+        "startPage": "last"
     });
     match (v, more) {
         (Value::Object(mut m), Value::Object(extra)) => {

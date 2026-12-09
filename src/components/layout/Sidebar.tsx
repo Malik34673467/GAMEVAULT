@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import {
   Archive,
   BarChart3,
+  ShieldCheck,
+  Workflow,
   Cpu,
   HardDrive,
   Home,
@@ -43,6 +45,12 @@ const main: NavEntry[] = [
 const pc: NavEntry[] = [
   { page: "hardware", label: "nav.hardware", icon: <Cpu /> },
   { page: "storage", label: "nav.storage", icon: <HardDrive /> },
+];
+
+/** "Werkzeuge" group: Guardian and Automation (Phase 11). */
+const tools: NavEntry[] = [
+  { page: "guardian", label: "nav.guardian", icon: <ShieldCheck /> },
+  { page: "automation", label: "nav.automation", icon: <Workflow /> },
 ];
 
 export function Sidebar() {
@@ -104,6 +112,12 @@ export function Sidebar() {
           <p className="mt-4 mb-1 px-3 text-[10.5px] font-semibold tracking-[0.12em] text-muted uppercase">{t("nav.pcGroup")}</p>
         )}
         {pc.map(item)}
+        {collapsed ? (
+          <div className="mx-2 my-2 border-t border-line" />
+        ) : (
+          <p className="mt-4 mb-1 px-3 text-[10.5px] font-semibold tracking-[0.12em] text-muted uppercase">{t("nav.toolsGroup")}</p>
+        )}
+        {tools.map(item)}
       </nav>
 
       <div className="flex flex-col gap-1 border-t border-line p-3">

@@ -15,10 +15,12 @@ pub mod tracking;
 pub mod services {
     pub mod achievements;
     pub mod artwork;
+    pub mod automation;
     pub mod backup;
     pub mod challenges;
     pub mod collections;
     pub mod dlc;
+    pub mod guardian;
     pub mod hardware;
     pub mod import;
     pub mod launch;
@@ -38,3 +40,4 @@ pub mod services {
 
 pub use db::Database;
 pub use error::{CoreError, CoreResult, ErrorPayload};
+pub use sysinfo;

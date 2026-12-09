@@ -4,6 +4,7 @@
 //! permitted API (with the user's own key). Other platforms are reported as
 //! "not available" – GAMEVAULT never pretends to know them.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -13,6 +14,7 @@ use serde::Serialize;
 use crate::db::Database;
 use crate::error::CoreResult;
 use crate::http::Http;
+use crate::integrations::steam::OwnedGame;
 use crate::integrations::steam_web::{self, WebAchievement, WebError};
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -247,6 +249,80 @@ pub fn sync_pending(db: &Database, game_id: Option<i64>) -> CoreResult<Vec<(i64,
     )?;
     let rows = stmt.query_map([game_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingGame {
+    pub app_id: String,
+    pub name: String,
+    pub playtime_minutes: Option<i64>,
+}
+
+/// Comparison of the Steam account with GAMEVAULT: why numbers can differ.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Coverage {
+    /// Owned games with Steam achievements/stats.
+    pub owned_with_stats: usize,
+    /// … of which are in the library.
+    pub in_library: usize,
+    /// Owned games with achievements that are not in the library (played first).
+    pub missing: Vec<MissingGame>,
+    /// Library games whose last sync failed.
+    pub failed: Vec<String>,
+    /// Library games never synced yet.
+    pub never_synced: usize,
+}
+
+pub fn coverage(
+    db: &Database,
+    owned: &[OwnedGame],
+    stats: &HashSet<String>,
+) -> CoreResult<Coverage> {
+    let conn = db.conn()?;
+    let lib: HashSet<String> = {
+        let mut st = conn.prepare("SELECT platform_game_id FROM games WHERE platform_id = 'steam' AND platform_game_id IS NOT NULL")?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let with_stats: Vec<&OwnedGame> = owned.iter().filter(|g| stats.contains(&g.app_id)).collect();
+    let mut missing: Vec<MissingGame> = with_stats
+        .iter()
+        .filter(|g| !lib.contains(&g.app_id))
+        .map(|g| MissingGame {
+            app_id: g.app_id.clone(),
+            name: g.name.clone(),
+            playtime_minutes: g.playtime_minutes,
+        })
+        .collect();
+    missing.sort_by(|a, b| {
+        b.playtime_minutes
+            .unwrap_or(0)
+            .cmp(&a.playtime_minutes.unwrap_or(0))
+            .then(a.name.cmp(&b.name))
+    });
+    let failed: Vec<String> = {
+        let mut st = conn.prepare(
+            "SELECT g.title FROM provider_fetches f JOIN games g ON g.id = f.game_id
+             WHERE f.what = 'achievements' AND f.ok = 0 ORDER BY g.sort_title LIMIT 50",
+        )?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let never_synced: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM games g WHERE g.platform_id = 'steam' AND g.platform_game_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM provider_fetches f WHERE f.game_id = g.id AND f.what = 'achievements')",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(Coverage {
+        owned_with_stats: with_stats.len(),
+        in_library: with_stats.len() - missing.len(),
+        missing,
+        failed,
+        never_synced: never_synced as usize,
+    })
 }
 
 /// Forgets when games were last synced, so the next sync loads everything again.
@@ -581,5 +657,52 @@ mod tests {
         let r = run_sync(&db, &http, &opts, &AtomicBool::new(false), &|_, _| {}).unwrap();
         assert_eq!((r.games, r.newly_unlocked, r.stopped), (4, 4, None));
         assert!(sync_pending(&db, None).unwrap().is_empty(), "synced today");
+    }
+
+    #[test]
+    fn coverage_lists_owned_games_with_achievements_missing_from_the_library() {
+        let db = Database::open_in_memory().unwrap();
+        let owned = vec![
+            OwnedGame {
+                app_id: "10".into(),
+                name: "In Library".into(),
+                playtime_minutes: Some(5),
+                last_played: None,
+            },
+            OwnedGame {
+                app_id: "20".into(),
+                name: "Missing".into(),
+                playtime_minutes: Some(600),
+                last_played: None,
+            },
+            OwnedGame {
+                app_id: "30".into(),
+                name: "No Stats".into(),
+                playtime_minutes: None,
+                last_played: None,
+            },
+        ];
+        crate::services::steam::import_owned(&db, &owned, &["10".into()]).unwrap();
+        let stats: HashSet<String> = ["10", "20"].iter().map(|s| s.to_string()).collect();
+        let c = coverage(&db, &owned, &stats).unwrap();
+        assert_eq!((c.owned_with_stats, c.in_library), (2, 1));
+        assert_eq!(c.missing.len(), 1);
+        assert_eq!(c.missing[0].name, "Missing");
+        assert_eq!(c.never_synced, 1);
+        // Importing twice adds nothing; unknown App IDs are ignored.
+        assert_eq!(
+            crate::services::steam::import_owned(
+                &db,
+                &owned,
+                &["20".into(), "20".into(), "999".into()]
+            )
+            .unwrap(),
+            1
+        );
+        assert!(coverage(&db, &owned, &stats).unwrap().missing.is_empty());
+        let v = json!({"response": {"games": [
+            {"appid": 10, "name": "A", "has_community_visible_stats": true},
+            {"appid": 30, "name": "B"}]}});
+        assert_eq!(steam_web::parse_stats_ids(&v).len(), 1);
     }
 }

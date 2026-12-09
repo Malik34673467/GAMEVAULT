@@ -57,6 +57,14 @@ export const DEFAULT_SETTINGS: Settings = {
   storageAlerts: true,
   storageMinFreeGb: 20,
   storageMinFreePct: 10,
+  notifyGuardian: true,
+  automationEnabled: true,
+  guardianAutoScan: "weekly",
+  minimizeOnLaunch: false,
+  quietWhileGaming: false,
+  playReminderMinutes: 0,
+  uiScale: 100,
+  startPage: "last",
 };
 
 /** Settings that the desktop shell (tray, autostart, shortcut) must re-read. */
@@ -68,6 +76,8 @@ interface SettingsState {
   load: () => Promise<void>;
   /** Optimistic update; reverts and rethrows if the backend rejects the value. */
   set: <K extends SettingKey>(key: K, value: Settings[K]) => Promise<void>;
+  /** Back to the default value. */
+  reset: (key: SettingKey) => Promise<void>;
 }
 
 export const useSettings = create<SettingsState>((set, get) => ({
@@ -76,6 +86,11 @@ export const useSettings = create<SettingsState>((set, get) => ({
   load: async () => {
     const stored = await api.settingsGetAll();
     set({ values: { ...DEFAULT_SETTINGS, ...stored }, loaded: true });
+  },
+  reset: async (key) => {
+    await api.settingsReset(key);
+    set((s) => ({ values: { ...s.values, [key]: DEFAULT_SETTINGS[key] } }));
+    if (SHELL_KEYS.includes(key)) await api.shellApply().catch(() => null);
   },
   set: async (key, value) => {
     const previous = get().values[key];

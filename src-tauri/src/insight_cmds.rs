@@ -116,6 +116,76 @@ pub async fn achievements_sync(
         })
 }
 
+/// The Steam account's owned games (Web API) – needs key + Steam user.
+fn steam_owned(
+    app: &AppHandle,
+) -> ApiResult<(
+    Vec<gamevault_core::integrations::steam::OwnedGame>,
+    std::collections::HashSet<String>,
+)> {
+    use gamevault_core::integrations::{steam, steam_web};
+    let key = secrets::steam_key().ok_or_else(|| {
+        payload(
+            "validation",
+            Some("api_key_missing"),
+            "no steam web api key",
+        )
+    })?;
+    let state = app.state::<AppState>();
+    let db = state.db()?;
+    let m = background::settings_map(&db);
+    let root = steam::find_steam_root(&steam::steam_root_candidates())
+        .ok_or_else(|| payload("validation", Some("steam_not_found"), "steam not found"))?;
+    let user = steam::pick_user(
+        &steam::read_users(&root),
+        background::text(&m, "steamUserId").as_deref(),
+    )
+    .ok_or_else(|| payload("validation", Some("steam_user_missing"), "no steam user"))?;
+    steam_web::owned_games_with_stats(&*state.http, &key, &user.steam_id64)
+        .map_err(|e| payload("validation", Some(e.reason()), "steam owned games"))
+}
+
+/// Why GAMEVAULT's achievement numbers differ from the Steam profile.
+#[tauri::command]
+pub async fn achievements_coverage(app: AppHandle) -> ApiResult<achievements::Coverage> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (owned, stats) = steam_owned(&app)?;
+        let db = app.state::<AppState>().db()?;
+        achievements::coverage(&db, &owned, &stats).map_err(|e| ErrorPayload::from(&e))
+    })
+    .await
+    .map_err(|e| payload("internal", None, e.to_string()))?
+}
+
+/// Adds the given owned Steam games to the library and loads their achievements.
+#[tauri::command]
+pub async fn achievements_import_missing(app: AppHandle, app_ids: Vec<String>) -> ApiResult<usize> {
+    if app_ids.len() > 5000 {
+        return Err(payload(
+            "validation",
+            Some("too_many"),
+            app_ids.len().to_string(),
+        ));
+    }
+    let a = app.clone();
+    let n = tauri::async_runtime::spawn_blocking(move || {
+        let (owned, _) = steam_owned(&a)?;
+        let db = a.state::<AppState>().db()?;
+        gamevault_core::services::steam::import_owned(&db, &owned, &app_ids)
+            .map_err(|e| ErrorPayload::from(&e))
+    })
+    .await
+    .map_err(|e| payload("internal", None, e.to_string()))??;
+    if n > 0 {
+        background::spawn("enrich", &app, background::enrich);
+        let a2 = app.clone();
+        std::thread::spawn(move || {
+            background::sync_achievements(&a2, None, 5000);
+        });
+    }
+    Ok(n)
+}
+
 #[tauri::command]
 pub async fn achievements_sync_cancel(state: State<'_, AppState>) -> ApiResult<()> {
     state

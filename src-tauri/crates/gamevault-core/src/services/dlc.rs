@@ -117,12 +117,26 @@ pub fn sync_steam(db: &Database, steam_root: &Path, libraries: &[PathBuf]) -> Co
     Ok(n)
 }
 
-fn epic_games(db: &Database) -> CoreResult<Vec<(i64, String, String)>> {
+/// Epic games: (id, app name, title, catalog item id from the launch link).
+pub type EpicGameRow = (i64, String, String, Option<String>);
+
+pub fn epic_games(db: &Database) -> CoreResult<Vec<EpicGameRow>> {
     let conn = db.conn()?;
     let mut stmt = conn.prepare(
-        "SELECT id, platform_game_id, title FROM games WHERE platform_id = 'epic' AND platform_game_id IS NOT NULL",
+        "SELECT g.id, g.platform_game_id, g.title,
+                (SELECT target FROM launch_profiles l WHERE l.game_id = g.id AND l.kind = 'uri'
+                 ORDER BY l.is_default DESC, l.sort_order LIMIT 1)
+         FROM games g WHERE g.platform_id = 'epic' AND g.platform_game_id IS NOT NULL",
     )?;
-    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let rows = stmt.query_map([], |r| {
+        let uri: Option<String> = r.get(3)?;
+        Ok((
+            r.get(0)?,
+            r.get(1)?,
+            r.get(2)?,
+            uri.as_deref().and_then(epic_catalog::catalog_id_from_uri),
+        ))
+    })?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
@@ -135,8 +149,8 @@ pub fn sync_epic(db: &Database, items: &[CatalogItem]) -> CoreResult<usize> {
     let mut conn = db.conn()?;
     let tx = conn.transaction()?;
     let mut n = 0;
-    for (game_id, app, title) in &games {
-        let Some(item) = epic_catalog::find_game(items, app, title) else {
+    for (game_id, app, title, cat) in &games {
+        let Some(item) = epic_catalog::find_game(items, app, title, cat.as_deref()) else {
             continue;
         };
         tx.execute(
@@ -172,8 +186,8 @@ pub fn epic_artwork(
         WebError::Unexpected
     };
     let mut stored = 0;
-    for (game_id, app, title) in epic_games(db).map_err(db_err)? {
-        let Some(item) = epic_catalog::find_game(items, &app, &title) else {
+    for (game_id, app, title, cat) in epic_games(db).map_err(db_err)? {
+        let Some(item) = epic_catalog::find_game(items, &app, &title, cat.as_deref()) else {
             continue;
         };
         for kind in ["cover", "background", "logo"] {

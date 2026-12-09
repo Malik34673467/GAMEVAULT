@@ -215,6 +215,9 @@ pub struct EpicCatalogStatus {
     pub matched: usize,
     /// Epic games without a catalog entry (first 20 titles).
     pub unmatched: Vec<String>,
+    /// Catalog entries with a similar title (helps to see why nothing matched).
+    pub similar: Vec<String>,
+    pub addons: usize,
 }
 
 /// Why Epic games have no pictures: which catalog caches exist and what matched.
@@ -224,19 +227,31 @@ pub async fn epic_catalog_status(state: State<'_, AppState>) -> ApiResult<EpicCa
     state
         .with_db(|db| {
             let (items, caches) = epic_catalog::load_with_report();
-            let conn = db.conn()?;
-            let mut stmt = conn.prepare(
-                "SELECT platform_game_id, title FROM games WHERE platform_id = 'epic' AND platform_game_id IS NOT NULL",
-            )?;
-            let games: Vec<(String, String)> = stmt
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<Result<_, _>>()?;
+            let games = gamevault_core::services::dlc::epic_games(db)?;
             let unmatched: Vec<String> = games
                 .iter()
-                .filter(|(app, title)| epic_catalog::find_game(&items, app, title).is_none())
-                .map(|(_, t)| t.clone())
+                .filter(|(_, app, title, cat)| {
+                    epic_catalog::find_game(&items, app, title, cat.as_deref()).is_none()
+                })
+                .map(|(_, _, t, _)| t.clone())
+                .collect();
+            let norm = gamevault_core::integrations::steam_web::normalize_title;
+            let similar: Vec<String> = unmatched
+                .iter()
+                .filter_map(|u| norm(u).split_whitespace().next().map(str::to_string))
+                .flat_map(|w| {
+                    items
+                        .iter()
+                        .filter(move |i| norm(&i.title).contains(&w))
+                        .map(|i| {
+                            format!("{}{}", i.title, if i.is_addon { " (Add-on)" } else { "" })
+                        })
+                })
+                .take(12)
                 .collect();
             Ok(EpicCatalogStatus {
+                similar,
+                addons: items.iter().filter(|i| i.is_addon).count(),
                 caches,
                 epic_games: games.len(),
                 matched: games.len() - unmatched.len(),

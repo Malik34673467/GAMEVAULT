@@ -50,6 +50,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "hardware_storage",
         sql: include_str!("../../migrations/0007_hardware_storage.sql"),
     },
+    Migration {
+        version: 8,
+        name: "guardian_automation",
+        sql: include_str!("../../migrations/0008_guardian_automation.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

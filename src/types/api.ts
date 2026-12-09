@@ -209,6 +209,8 @@ export type PageName =
   | "backups"
   | "hardware"
   | "storage"
+  | "guardian"
+  | "automation"
   | "settings"
   | "game";
 
@@ -278,6 +280,14 @@ export interface Settings {
   storageAlerts: boolean;
   storageMinFreeGb: number;
   storageMinFreePct: number;
+  notifyGuardian: boolean;
+  automationEnabled: boolean;
+  guardianAutoScan: "off" | "daily" | "weekly";
+  minimizeOnLaunch: boolean;
+  quietWhileGaming: boolean;
+  playReminderMinutes: number;
+  uiScale: number;
+  startPage: "home" | "last" | "library";
 }
 
 export type HwWidget = "cpu" | "gpu" | "ram" | "temps" | "cores" | "fps" | "system";
@@ -936,4 +946,169 @@ export interface StorageAlert {
   kind: "low_free" | "low_pct" | "fast_growth";
   free: number;
   detail: number;
+}
+
+export interface AchievementCoverage {
+  ownedWithStats: number;
+  inLibrary: number;
+  missing: Array<{ appId: string; name: string; playtimeMinutes: number | null }>;
+  failed: string[];
+  neverSynced: number;
+}
+
+// ----- Guardian & Automation (Phase 11) -----------------------------------------
+
+export type GuardianState = "unknown" | "ok" | "changed" | "update" | "suspicious" | "missing";
+
+export interface GuardianApp {
+  id: number;
+  name: string;
+  path: string;
+  gameId: number | null;
+  platformId: string | null;
+  platformGameId: string | null;
+  version: string | null;
+  createdAt: string;
+  lastScanAt: string | null;
+  state: GuardianState;
+  files: number;
+  bytes: number;
+  pending: number;
+  snapshots: number;
+}
+
+export interface GuardianSuggestion {
+  gameId: number;
+  title: string;
+  path: string;
+}
+
+export interface GuardianDiff {
+  added: string[];
+  removed: string[];
+  changed: string[];
+}
+
+export interface GuardianOutcome {
+  appId: number;
+  verdict: GuardianState;
+  reasons: string[];
+  files: number;
+  hashed: number;
+  added: number;
+  removed: number;
+  changed: number;
+  cancelled: boolean;
+  sample: GuardianDiff;
+}
+
+export interface GuardianProgress {
+  appId: number;
+  appName: string;
+  index: number;
+  count: number;
+  done: number;
+  total: number;
+}
+
+export interface GuardianPending {
+  relPath: string;
+  op: "added" | "removed" | "changed";
+  kind: "program" | "config" | "data";
+  size: number | null;
+}
+
+export interface GuardianEvent {
+  id: number;
+  appId: number;
+  appName: string;
+  at: string;
+  kind: "baseline" | "quick" | "deep" | "accept" | "restore" | "repair";
+  verdict: GuardianState | "info";
+  added: number;
+  removed: number;
+  changed: number;
+  details: Record<string, unknown> | null;
+}
+
+export interface GuardianSnapshot {
+  id: number;
+  appId: number;
+  createdAt: string;
+  label: string | null;
+  files: number;
+  bytes: number;
+  backedUp: number;
+}
+
+export type Trigger =
+  | { type: "windowsStart" }
+  | { type: "appStart" }
+  | { type: "gameStart"; gameId: number | null }
+  | { type: "gameEnd"; gameId: number | null }
+  | { type: "processStart"; name: string }
+  | { type: "processEnd"; name: string }
+  | { type: "storageLow" }
+  | { type: "time"; at: string; days: number[] };
+
+export type Condition =
+  | { type: "cpuAbove"; pct: number }
+  | { type: "cpuBelow"; pct: number }
+  | { type: "gpuAbove"; pct: number }
+  | { type: "gpuBelow"; pct: number }
+  | { type: "freeSpaceBelow"; mount: string; gb: number }
+  | { type: "processRunning"; name: string }
+  | { type: "processNotRunning"; name: string }
+  | { type: "gameRunning"; gameId: number | null }
+  | { type: "noGameRunning" }
+  | { type: "timeBetween"; from: string; to: string };
+
+export type Action =
+  | { type: "launchApp"; path: string; args: string[] }
+  | { type: "launchGame"; gameId: number }
+  | { type: "closeApp"; name: string }
+  | { type: "notify"; title: string; body: string }
+  | { type: "powerPlan"; guid: string; name: string }
+  | { type: "guardianScan"; appId: number | null; deep: boolean }
+  | { type: "openFolder"; path: string }
+  | { type: "runCommand"; program: string; args: string[] };
+
+export interface RuleBody {
+  trigger: Trigger;
+  conditions: Condition[];
+  actions: Action[];
+  confirmedCritical: boolean;
+}
+
+export interface AutomationRule extends RuleBody {
+  id: number;
+  name: string;
+  enabled: boolean;
+  critical: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastRunAt: string | null;
+}
+
+export interface AutomationRun {
+  id: number;
+  ruleId: number | null;
+  ruleName: string;
+  at: string;
+  trigger: string;
+  result: "ok" | "skipped" | "failed" | "test";
+  message: string | null;
+}
+
+export interface AutomationTestResult {
+  conditionsMet: boolean;
+  failedCondition: string | null;
+  executed: boolean;
+  message: string;
+}
+
+export interface PowerPlan {
+  guid: string;
+  name: string;
+  active: boolean;
 }

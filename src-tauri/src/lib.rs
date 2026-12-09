@@ -3,9 +3,11 @@
 
 //! GAMEVAULT desktop shell (Tauri 2).
 
+mod automation_engine;
 mod background;
 mod backup_cmds;
 mod commands;
+mod guardian_cmds;
 mod insight_cmds;
 mod media_cmds;
 mod pc_cmds;
@@ -123,6 +125,7 @@ pub fn run() {
             background::start_tracking(app.handle());
             background::start_background(app.handle());
             pc_cmds::start_pc_monitor(app.handle());
+            automation_engine::start(app.handle());
             shell::start_periodic(app.handle());
             Ok(())
         })
@@ -208,6 +211,36 @@ pub fn run() {
             shell::app_quit,
             platform_cmds::roblox_add,
             platform_cmds::epic_catalog_status,
+            insight_cmds::achievements_coverage,
+            insight_cmds::achievements_import_missing,
+            guardian_cmds::guardian_list,
+            guardian_cmds::guardian_suggestions,
+            guardian_cmds::guardian_register,
+            guardian_cmds::guardian_unregister,
+            guardian_cmds::guardian_scan,
+            guardian_cmds::guardian_rebuild,
+            guardian_cmds::guardian_cancel,
+            guardian_cmds::guardian_running,
+            guardian_cmds::guardian_pending,
+            guardian_cmds::guardian_accept,
+            guardian_cmds::guardian_events,
+            guardian_cmds::guardian_snapshots,
+            guardian_cmds::guardian_snapshot_create,
+            guardian_cmds::guardian_snapshot_delete,
+            guardian_cmds::guardian_compare,
+            guardian_cmds::guardian_backed_up,
+            guardian_cmds::guardian_restore,
+            guardian_cmds::guardian_repair,
+            automation_engine::automation_list,
+            automation_engine::automation_create,
+            automation_engine::automation_update,
+            automation_engine::automation_set_enabled,
+            automation_engine::automation_delete,
+            automation_engine::automation_duplicate,
+            automation_engine::automation_runs,
+            automation_engine::automation_test,
+            automation_engine::automation_power_plans,
+            automation_engine::automation_processes,
             pc_cmds::hw_info,
             pc_cmds::hw_sample,
             pc_cmds::hw_history,

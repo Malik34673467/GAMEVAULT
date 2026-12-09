@@ -372,6 +372,8 @@ pub fn start_pc_monitor(app: &AppHandle) {
             let mut last_prune: Option<Instant> = None;
             let mut last_storage: Option<Instant> = None;
             let mut notified: HashSet<(String, String, String)> = HashSet::new();
+            let mut reminded: HashSet<i64> = HashSet::new();
+            let mut last_guardian: Option<Instant> = None;
             // Give the app time to start.
             std::thread::sleep(Duration::from_secs(20));
             loop {
@@ -398,6 +400,14 @@ pub fn start_pc_monitor(app: &AppHandle) {
                     last_prune = Some(Instant::now());
                     let _ = hardware::prune_history(&db, int(&m, "hwRetentionDays", 14));
                 }
+                play_reminder(&app, &m, &mut reminded);
+                if last_guardian
+                    .map(|t| t.elapsed() >= Duration::from_secs(3_600))
+                    .unwrap_or(true)
+                {
+                    last_guardian = Some(Instant::now());
+                    auto_guardian(&app, &db, &m);
+                }
                 if last_storage
                     .map(|t| t.elapsed() >= Duration::from_secs(1_800))
                     .unwrap_or(true)
@@ -410,6 +420,54 @@ pub fn start_pc_monitor(app: &AppHandle) {
         });
 }
 
+/// Reminds once per session after the chosen playtime (0 = off).
+fn play_reminder(
+    app: &AppHandle,
+    m: &serde_json::Map<String, serde_json::Value>,
+    reminded: &mut HashSet<i64>,
+) {
+    let limit = int(m, "playReminderMinutes", 0);
+    if limit <= 0 {
+        return;
+    }
+    let running = app
+        .state::<AppState>()
+        .tracker
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .running();
+    let now = unix_now();
+    reminded.retain(|s| running.iter().any(|r| r.session_id == *s));
+    for r in running {
+        let minutes = (now - r.started_at_unix) / 60;
+        if minutes >= limit && reminded.insert(r.session_id) {
+            crate::shell::notify_play_reminder(app, r.game_id, minutes);
+        }
+    }
+}
+
+/// Automatic Guardian quick scan (daily/weekly), never while a game runs.
+fn auto_guardian(app: &AppHandle, db: &Database, m: &serde_json::Map<String, serde_json::Value>) {
+    let days = match m.get("guardianAutoScan").and_then(|v| v.as_str()) {
+        Some("daily") => 1,
+        Some("weekly") | None => 7,
+        _ => return,
+    };
+    let gaming = !app
+        .state::<AppState>()
+        .tracker
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .running()
+        .is_empty();
+    if !gaming && gamevault_core::services::guardian::auto_due(db, days).unwrap_or(false) {
+        crate::guardian_cmds::start_job(
+            app,
+            crate::guardian_cmds::Job::Scan(None, crate::guardian_cmds::ScanKind::Quick),
+        );
+    }
+}
+
 fn check_storage(
     app: &AppHandle,
     db: &Database,
@@ -419,25 +477,26 @@ fn check_storage(
     let drives = storage::drives();
     let day = today(db);
     // Alerts compare with earlier days, so check first and record today afterwards.
-    let alerts = if flag(m, "storageAlerts") {
-        storage::alerts(
-            db,
-            &drives,
-            int(m, "storageMinFreeGb", 20) as u64,
-            int(m, "storageMinFreePct", 10) as f32,
-            &day,
-        )
-        .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
+    let alerts = storage::alerts(
+        db,
+        &drives,
+        int(m, "storageMinFreeGb", 20) as u64,
+        int(m, "storageMinFreePct", 10) as f32,
+        &day,
+    )
+    .unwrap_or_default();
     if let Err(e) = storage::record_drives(db, &drives, &day) {
         log::warn!("drive history: {e}");
     }
     for a in alerts {
         // Each alert at most once per day and drive.
         if notified.insert((day.clone(), a.mount.clone(), a.kind.clone())) {
-            crate::shell::notify_storage(app, &a);
+            if flag(m, "storageAlerts") {
+                crate::shell::notify_storage(app, &a);
+            }
+            crate::automation_engine::emit(
+                gamevault_core::services::automation::Event::StorageLow(a.mount.clone()),
+            );
         }
     }
 }

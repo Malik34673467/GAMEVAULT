@@ -136,11 +136,15 @@ pub fn parse_items(v: &Value) -> Vec<CatalogItem> {
                             .collect()
                     })
                     .unwrap_or_default(),
-                is_addon: main_game.is_some()
-                    || categories
-                        .iter()
-                        .any(|c| c == "addons" || c == "dlc" || c.starts_with("addons/")),
-                main_game,
+                // Some base games point `mainGameItem` at themselves – only another
+                // item (or an add-on category) makes this an add-on.
+                is_addon: categories
+                    .iter()
+                    .any(|c| c == "addons" || c == "dlc" || c.starts_with("addons/"))
+                    || (main_game.is_some()
+                        && main_game.as_deref() != text(it, "id").as_deref()
+                        && !categories.iter().any(|c| c == "games")),
+                main_game: main_game.filter(|m| Some(m.as_str()) != text(it, "id").as_deref()),
             })
         })
         .collect()
@@ -203,22 +207,51 @@ pub fn is_epic_image_url(url: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// The main game entry for an installed app (by app name, then by exact title).
+/// Catalog item id from an Epic launch link
+/// (`com.epicgames.launcher://apps/<namespace>%3A<item id>%3A<app>?…`).
+pub fn catalog_id_from_uri(uri: &str) -> Option<String> {
+    let rest = uri.split("://apps/").nth(1)?;
+    let path = rest.split('?').next()?;
+    let parts: Vec<&str> = path
+        .split("%3A")
+        .flat_map(|p| p.split("%3a"))
+        .flat_map(|p| p.split(':'))
+        .collect();
+    (parts.len() == 3 && !parts[1].is_empty()).then(|| parts[1].to_string())
+}
+
+/// The catalog entry of an installed game: by catalog item id (from the install
+/// manifest, most reliable), then by launcher app name, then by title. Base games
+/// are preferred over add-ons when guessing.
 pub fn find_game<'a>(
     items: &'a [CatalogItem],
     app_name: &str,
     title: &str,
+    catalog_id: Option<&str>,
 ) -> Option<&'a CatalogItem> {
+    if let Some(id) = catalog_id {
+        if let Some(i) = items.iter().find(|i| i.id.eq_ignore_ascii_case(id)) {
+            return Some(i);
+        }
+    }
+    let by_app = |i: &&CatalogItem| i.app_ids.iter().any(|a| a.eq_ignore_ascii_case(app_name));
+    let t = crate::integrations::steam_web::normalize_title(title);
+    let by_title =
+        |i: &&CatalogItem| crate::integrations::steam_web::normalize_title(&i.title) == t;
     items
         .iter()
         .filter(|i| !i.is_addon)
-        .find(|i| i.app_ids.iter().any(|a| a.eq_ignore_ascii_case(app_name)))
+        .find(by_app)
+        .or_else(|| items.iter().find(by_app))
         .or_else(|| {
-            let t = crate::integrations::steam_web::normalize_title(title);
-            items
-                .iter()
-                .filter(|i| !i.is_addon)
-                .find(|i| crate::integrations::steam_web::normalize_title(&i.title) == t)
+            (!t.is_empty())
+                .then(|| items.iter().filter(|i| !i.is_addon).find(by_title))
+                .flatten()
+        })
+        .or_else(|| {
+            (!t.is_empty())
+                .then(|| items.iter().find(by_title))
+                .flatten()
         })
 }
 
@@ -282,7 +315,9 @@ pub mod tests {
                 {"type": "Thumbnail", "url": "https://evil.example.com/x.jpg"}]},
             {"id": "d1", "namespace": "ns1", "title": "Hades Soundtrack",
              "categories": [{"path": "addons"}], "mainGameItem": {"id": "g1", "namespace": "ns1"}},
-            {"id": "o1", "namespace": "ns2", "title": "Other Game", "categories": [{"path": "games"}]}
+            {"id": "o1", "namespace": "ns2", "title": "Other Game", "categories": [{"path": "games"}]},
+            {"id": "aw2", "namespace": "ns3", "title": "Alan Wake 2", "categories": [{"path": "games"}],
+             "mainGameItem": {"id": "aw2", "namespace": "ns3"}}
         ])
     }
 
@@ -308,13 +343,31 @@ pub mod tests {
         let p = tmp.path().join("catcache.bin");
         std::fs::write(&p, enc).unwrap();
         let items = read_catcache(&p);
-        assert_eq!(items.len(), 3);
-        let g = find_game(&items, "Min", "x").unwrap();
+        assert_eq!(items.len(), 4);
+        let aw = find_game(&items, "x", "Alan Wake 2", None)
+            .expect("game pointing at itself is no add-on");
+        assert!(!aw.is_addon);
+        assert_eq!(
+            catalog_id_from_uri(
+                "com.epicgames.launcher://apps/fn%3A4fe75bbc%3AFortnite?action=launch&silent=true"
+            )
+            .as_deref(),
+            Some("4fe75bbc")
+        );
+        assert_eq!(
+            catalog_id_from_uri("com.epicgames.launcher://apps/Fortnite?action=launch"),
+            None
+        );
+        let g = find_game(&items, "Min", "x", None).unwrap();
         assert_eq!(g.title, "Hades");
         assert_eq!(
-            find_game(&items, "nope", "HADES").unwrap().id,
+            find_game(&items, "nope", "HADES", None).unwrap().id,
             "g1",
             "title fallback"
+        );
+        assert_eq!(
+            find_game(&items, "nope", "nope", Some("o1")).unwrap().title,
+            "Other Game"
         );
         assert_eq!(dlcs_of(&items, g).len(), 1);
         assert_eq!(

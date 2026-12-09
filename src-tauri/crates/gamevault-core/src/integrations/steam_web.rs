@@ -92,9 +92,49 @@ pub fn owned_games(http: &dyn Http, key: &str, steam_id: &str) -> Result<Vec<Own
         return Err(WebError::Unexpected);
     }
     let url = format!(
-        "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key={key}&steamid={steam_id}&include_appinfo=1&include_played_free_games=1&format=json"
+        "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key={key}&steamid={steam_id}&include_appinfo=1&include_played_free_games=1&skip_unvetted_apps=0&format=json"
     );
     parse_owned(&get_json(http, &url)?)
+}
+
+/// Owned games plus the App IDs that have Steam stats/achievements
+/// (`has_community_visible_stats`).
+pub fn owned_games_with_stats(
+    http: &dyn Http,
+    key: &str,
+    steam_id: &str,
+) -> Result<(Vec<OwnedGame>, std::collections::HashSet<String>), WebError> {
+    if !valid_key(key) {
+        return Err(WebError::BadKey);
+    }
+    if !valid_steam_id(steam_id) {
+        return Err(WebError::Unexpected);
+    }
+    let url = format!(
+        "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key={key}&steamid={steam_id}&include_appinfo=1&include_played_free_games=1&skip_unvetted_apps=0&format=json"
+    );
+    let v = get_json(http, &url)?;
+    Ok((parse_owned(&v)?, parse_stats_ids(&v)))
+}
+
+pub fn parse_stats_ids(v: &Value) -> std::collections::HashSet<String> {
+    v.pointer("/response/games")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter(|g| {
+                    g.get("has_community_visible_stats")
+                        .and_then(Value::as_bool)
+                        == Some(true)
+                })
+                .filter_map(|g| {
+                    g.get("appid")
+                        .and_then(Value::as_u64)
+                        .map(|x| x.to_string())
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub fn parse_owned(v: &Value) -> Result<Vec<OwnedGame>, WebError> {

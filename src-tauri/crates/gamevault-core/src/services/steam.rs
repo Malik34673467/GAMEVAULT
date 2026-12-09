@@ -293,6 +293,37 @@ fn ensure_steam_uri(conn: &Connection, game_id: i64, app_id: &str) -> CoreResult
     Ok(())
 }
 
+/// Adds owned Steam games (from the Web API list) that are not in the library yet,
+/// as not installed. Only App IDs from `owned` are accepted.
+pub fn import_owned(db: &Database, owned: &[OwnedGame], app_ids: &[String]) -> CoreResult<usize> {
+    let mut conn = db.conn()?;
+    let tx = conn.transaction()?;
+    let mut n = 0;
+    for id in app_ids {
+        let Some(o) = owned.iter().find(|g| &g.app_id == id) else {
+            continue;
+        };
+        if existing_steam_game(&tx, id)?.is_some() {
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO games(title, sort_title, platform_id, platform_game_id) VALUES (?1, ?2, 'steam', ?3)",
+            params![o.name, o.name.trim().to_lowercase(), id],
+        )?;
+        let gid = tx.last_insert_rowid();
+        tx.execute("INSERT INTO game_personal(game_id) VALUES (?1)", [gid])?;
+        write_not_installed(&tx, gid)?;
+        ensure_steam_uri(&tx, gid, id)?;
+        write_playtime(&tx, gid, o)?;
+        n += 1;
+    }
+    if n > 0 {
+        notifications::push(&tx, "steam_import", serde_json::json!({ "count": n }))?;
+    }
+    tx.commit()?;
+    Ok(n)
+}
+
 /// Imports the selected games of a scan.
 pub fn import(
     db: &Database,

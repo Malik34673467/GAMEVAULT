@@ -1,4 +1,4 @@
-# Bekannte Einschränkungen (Stand 0.6.0)
+# Bekannte Einschränkungen (Stand 0.7.0)
 
 ## Noch nicht gebaut (geplant)
 
@@ -83,3 +83,16 @@ Spiele, die es nicht auf Steam gibt, echte Listen-Virtualisierung für sehr gro�
 - **Aufräumen** betrifft nur den eigenen Temp-Ordner (Einträge älter als 24 Std.) und GAMEVAULTs Vorschaubilder.
   Windows-Temp, Browser-Caches oder Update-Reste fasst GAMEVAULT bewusst nicht an.
 - **SSD/HDD** kommt von Windows; NVMe wird nicht eigens angezeigt.
+
+## Guardian & Automatisierung (0.7.0)
+
+- **Guardian** speichert standardmäßig nur Metadaten. Wiederherstellen geht nur für Einstellungsdateien, die in
+  einem Snapshot mitgesichert wurden; Programmdateien repariert der offizielle Launcher (Steam „Dateien überprüfen“,
+  Epic „Überprüfen“ – bei Epic von Hand im Launcher, weil es dafür keinen öffentlichen Link gibt).
+- Die **Bestandsaufnahme** großer Spiele (100 GB+) dauert einige Minuten, weil jede Datei einmal gelesen wird. Danach
+  sind Schnellprüfungen schnell.
+- **Automatisierung:** Download-Auslöser und -Aktionen kommen mit dem Download-Manager (Phase 12). Programme werden
+  nur als `.exe` gestartet; Skripte (.bat/.ps1) bewusst nicht. „Programm schließen“ bittet das Programm, sich zu
+  beenden – Programme, die das ignorieren, laufen weiter. Energiepläne gibt es nur unter Windows.
+- **Pausen-Erinnerung** und **Nicht stören** richten sich nach der Spielzeit-Erfassung – Spiele, die GAMEVAULT nicht
+  erkennt, zählen nicht.

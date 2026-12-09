@@ -120,6 +120,17 @@ pub fn start_tracking(app: &AppHandle) {
                     }
                 };
                 for ev in events {
+                    match &ev {
+                        TrackEvent::Started { game_id, .. } => crate::automation_engine::emit(
+                            gamevault_core::services::automation::Event::GameStart(*game_id),
+                        ),
+                        TrackEvent::Ended {
+                            game_id, discarded, ..
+                        } if !*discarded => crate::automation_engine::emit(
+                            gamevault_core::services::automation::Event::GameEnd(*game_id),
+                        ),
+                        _ => {}
+                    }
                     let payload = match ev {
                         TrackEvent::Started {
                             game_id,
@@ -654,6 +665,13 @@ pub fn start_background(app: &AppHandle) {
         .spawn(move || {
             // Let the window appear first.
             std::thread::sleep(Duration::from_secs(2));
+            {
+                use gamevault_core::services::automation::Event;
+                if std::env::args().any(|a| a == crate::shell::MINIMIZED_ARG) {
+                    crate::automation_engine::emit(Event::WindowsStart);
+                }
+                crate::automation_engine::emit(Event::AppStart);
+            }
             auto_backup(&app);
             refresh_library(&app);
             sync_roblox_playtime(&app);

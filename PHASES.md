@@ -74,7 +74,12 @@
 - [ ] Auf Windows mit echter Hardware bestätigt *(Test durch Malik)*
 - [ ] Phase 10b: FPS über Windows-Ereignisaufzeichnung (ETW), ohne Injection
 
+## ✅ Phase 11 – Guardian & Automatisierung (Erweiterung Phase 2, 0.7.0)
+- [x] Guardian: Inventar mit SHA-256, Schnell-/Gründlich-/Vollprüfung, Update vs. auffällig, Übernehmen, Snapshots, Wiederherstellung, Launcher-Reparatur
+- [x] Automatisierung: Regeln WENN → UND → DANN, Editor, Vorlagen, Test, Verlauf, Sicherheitsregeln
+- [x] Einstellungen neu gestaltet (Kategorien, Suche, neue Optionen)
+- [ ] Auf Windows bestätigt *(Test durch Malik)*
+
 ## Geplant (siehe EXPANSION_PLAN.md)
-- Phase 11 – Guardian + Automatisierung
 - Phase 12 – Zwischenablage + Download-Manager
 - Phase 13 – Android-Fernbedienung (APK)

@@ -155,6 +155,21 @@ fn harness() -> Harness {
             crate::pc_cmds::storage_cleanup_preview,
             crate::pc_cmds::storage_cleanup,
             crate::pc_cmds::storage_alerts,
+            crate::guardian_cmds::guardian_list,
+            crate::guardian_cmds::guardian_suggestions,
+            crate::guardian_cmds::guardian_unregister,
+            crate::guardian_cmds::guardian_pending,
+            crate::guardian_cmds::guardian_accept,
+            crate::guardian_cmds::guardian_events,
+            crate::guardian_cmds::guardian_snapshots,
+            crate::guardian_cmds::guardian_compare,
+            crate::automation_engine::automation_list,
+            crate::automation_engine::automation_create,
+            crate::automation_engine::automation_update,
+            crate::automation_engine::automation_set_enabled,
+            crate::automation_engine::automation_delete,
+            crate::automation_engine::automation_duplicate,
+            crate::automation_engine::automation_runs,
         ])
         .build(mock_context(noop_assets()))
         .unwrap();
@@ -821,6 +836,72 @@ fn hardware_and_storage_contract() {
         &h,
         "settings_set",
         json!({ "key": "hwIntervalSec", "value": 0 })
+    )
+    .is_err());
+}
+
+#[test]
+fn guardian_and_automation_contract() {
+    let h = harness();
+    assert!(ok(&h, "guardian_list", json!({}))
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(ok(&h, "guardian_suggestions", json!({})).is_array());
+    assert!(ok(&h, "guardian_events", json!({ "appId": null })).is_array());
+    let body = json!({
+        "trigger": { "type": "gameStart", "gameId": null },
+        "conditions": [{ "type": "timeBetween", "from": "18:00", "to": "02:00" }],
+        "actions": [{ "type": "notify", "title": "Viel Spaß", "body": "" }]
+    });
+    let id = ok(
+        &h,
+        "automation_create",
+        json!({ "name": "Spielstart", "body": body }),
+    );
+    let list = ok(&h, "automation_list", json!({}));
+    assert_eq!(list[0]["name"], "Spielstart");
+    assert_eq!(list[0]["trigger"]["type"], "gameStart");
+    assert_eq!(list[0]["critical"], false);
+    let critical = json!({
+        "trigger": { "type": "appStart" },
+        "actions": [{ "type": "closeApp", "name": "OneDrive.exe" }]
+    });
+    assert!(call(
+        &h,
+        "automation_create",
+        json!({ "name": "x", "body": critical })
+    )
+    .is_err());
+    let copy = ok(
+        &h,
+        "automation_duplicate",
+        json!({ "id": id, "suffix": "(Kopie)" }),
+    );
+    ok(
+        &h,
+        "automation_set_enabled",
+        json!({ "id": copy, "enabled": true }),
+    );
+    ok(
+        &h,
+        "automation_update",
+        json!({ "id": id, "name": "Neu", "body": body }),
+    );
+    ok(&h, "automation_delete", json!({ "id": copy }));
+    assert!(ok(&h, "automation_runs", json!({ "ruleId": null })).is_array());
+    let st = ok(&h, "settings_get_all", json!({}));
+    assert_eq!(st["automationEnabled"], true);
+    assert_eq!(st["guardianAutoScan"], "weekly");
+    ok(
+        &h,
+        "settings_set",
+        json!({ "key": "playReminderMinutes", "value": 120 }),
+    );
+    assert!(call(
+        &h,
+        "settings_set",
+        json!({ "key": "playReminderMinutes", "value": 5 })
     )
     .is_err());
 }

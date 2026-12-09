@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { Award, BadgeCheck, KeyRound, Percent, RefreshCw, Sparkles, Trophy, X } from "lucide-react";
 import { useLanguage, useT } from "../i18n";
-import { api } from "../lib/api";
+import { api, hasBackend } from "../lib/api";
+import { toast } from "../stores/toast";
 import { isDemo } from "../lib/data";
 import { cn, formatDate, formatRelative } from "../lib/format";
 import { useLibrary } from "../stores/library";
 import { useNav } from "../stores/nav";
 import { useSettings } from "../stores/settings";
-import type { AchievementOverview, IntegrationsInfo, SteamProfile } from "../types/api";
+import type { AchievementCoverage, AchievementOverview, IntegrationsInfo, SteamProfile } from "../types/api";
 import { AchievementIcon, ChallengeList, useAchievementSync } from "../components/insights/AchievementParts";
 import { StatTile } from "../components/insights/Charts";
 import { GameCover } from "../components/games/GameCover";
@@ -83,6 +84,7 @@ export function AchievementsPage() {
         <StatTile icon={<Sparkles />} label={t("achievementsPage.gamesWith")} value={o ? String(o.gamesWithAchievements) : "—"} />
       </div>
       <p className="text-xs text-muted">{t("achievementsPage.limits")}</p>
+      {keySet && <SteamCoverage />}
 
       {profile && <SteamBadges profile={profile} />}
 
@@ -147,6 +149,78 @@ export function AchievementsPage() {
         <p className="mt-3 text-xs text-muted">{t("challenges.separateHint")}</p>
       </section>
     </div>
+  );
+}
+
+/** Compares the Steam account with the library – explains different totals. */
+function SteamCoverage() {
+  const t = useT();
+  const [c, setC] = useState<AchievementCoverage | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const check = async () => {
+    setBusy(true);
+    try {
+      setC(await api.achievementsCoverage());
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const importAll = async () => {
+    if (!c) return;
+    setImporting(true);
+    try {
+      const n = await api.achievementsImportMissing(c.missing.map((m) => m.appId));
+      toast.success(t("achievementsPage.coverageImported", { n }));
+      setC({ ...c, missing: [], inLibrary: c.inLibrary + n });
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setImporting(false);
+    }
+  };
+  return (
+    <section className="rounded-xl border border-line bg-card p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-[15px] font-semibold">{t("achievementsPage.coverageTitle")}</h2>
+          <p className="mt-0.5 max-w-2xl text-xs text-muted">{t("achievementsPage.coverageHint")}</p>
+        </div>
+        <Button size="sm" loading={busy} onClick={() => void check()} disabled={!hasBackend}>
+          {t("achievementsPage.coverageCheck")}
+        </Button>
+      </div>
+      {c && (
+        <div className="mt-4 space-y-3 text-sm">
+          <p className="text-fg-2">{t("achievementsPage.coverageSummary", { owned: c.ownedWithStats, lib: c.inLibrary })}</p>
+          {c.missing.length > 0 ? (
+            <div className="rounded-lg border border-line">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-3 py-2">
+                <span className="font-medium">{t("achievementsPage.coverageMissing", { n: c.missing.length })}</span>
+                <Button size="sm" variant="primary" loading={importing} onClick={() => void importAll()}>
+                  {t("achievementsPage.coverageImport")}
+                </Button>
+              </div>
+              <ul className="max-h-56 overflow-y-auto text-xs">
+                {c.missing.map((m) => (
+                  <li key={m.appId} className="flex justify-between gap-3 border-t border-line/60 px-3 py-1.5 first:border-t-0">
+                    <span className="truncate">{m.name}</span>
+                    <span className="shrink-0 text-muted tabular-nums">{m.playtimeMinutes ? `${Math.round(m.playtimeMinutes / 60)} h` : "–"}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <p className="text-success">{t("achievementsPage.coverageAllIn")}</p>
+          )}
+          {c.failed.length > 0 && <p className="text-xs text-warning">{t("achievementsPage.coverageFailed", { list: c.failed.slice(0, 10).join(", ") })}</p>}
+          {c.neverSynced > 0 && <p className="text-xs text-muted">{t("achievementsPage.coverageNever", { n: c.neverSynced })}</p>}
+          <p className="text-xs text-muted">{t("achievementsPage.coverageRest")}</p>
+        </div>
+      )}
+    </section>
   );
 }
 

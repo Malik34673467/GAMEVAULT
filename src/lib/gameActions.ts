@@ -5,6 +5,8 @@ import { createElement } from "react";
 import { Download, Edit3, FolderOpen, Heart, HeartOff, Info, Layers, Play, Trash2, X } from "lucide-react";
 import { translate, currentLanguage } from "../i18n";
 import { actions } from "./actions";
+import { hasBackend } from "./api";
+import { useSettings } from "../stores/settings";
 import { openDialog } from "../stores/dialogs";
 import { useNav } from "../stores/nav";
 import { toast } from "../stores/toast";
@@ -16,6 +18,17 @@ const t = (k: string, p?: Record<string, string | number>) => translate(currentL
 const icon = (c: typeof Play) => createElement(c);
 
 const launching = new Set<number>();
+
+/** "Minimize GAMEVAULT when a game starts" (setting). */
+async function minimizeIfWanted() {
+  if (!hasBackend || !useSettings.getState().values.minimizeOnLaunch) return;
+  try {
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    await getCurrentWindow().minimize();
+  } catch {
+    /* not essential */
+  }
+}
 
 export async function launchGame(game: Pick<GameSummary, "id" | "title">) {
   if (launching.has(game.id)) return;
@@ -34,6 +47,7 @@ export async function launchGame(game: Pick<GameSummary, "id" | "title">) {
     } else {
       toast.success(t("game.started", { title: game.title }));
     }
+    if (!res.exitedEarly || res.handedOff || res.viaLauncher) void minimizeIfWanted();
   } catch (e) {
     toast.error(e);
   } finally {

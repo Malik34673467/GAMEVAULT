@@ -3,7 +3,7 @@ import { ChevronDown } from "lucide-react";
 import { cn } from "../../lib/format";
 
 const control =
-  "w-full rounded-lg border border-line bg-bg-2 px-3 text-sm text-fg placeholder:text-muted transition-colors hover:border-line-strong focus:border-accent focus:outline-none disabled:opacity-50";
+  "rounded-lg border border-line bg-bg-2 px-3 text-sm text-fg placeholder:text-muted transition-colors hover:border-line-strong focus:border-accent focus:outline-none disabled:opacity-50";
 
 export function Field(props: { label: string; hint?: string; error?: string | null; optional?: string; children: ReactNode; className?: string }) {
   return (
@@ -24,7 +24,9 @@ export function Field(props: { label: string; hint?: string; error?: string | nu
 
 export const TextInput = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean }>(
   function TextInput({ className, invalid, ...rest }, ref) {
-    return <input ref={ref} className={cn(control, "h-9", invalid && "border-danger", className)} {...rest} />;
+    // Full width unless the caller sets its own width (w-56, min-w-… keeps full width).
+    const ownWidth = /(^|\s)w-/.test(className ?? "");
+    return <input ref={ref} className={cn(control, "h-9", !ownWidth && "w-full", invalid && "border-danger", className)} {...rest} />;
   },
 );
 
@@ -32,13 +34,13 @@ export const TextArea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
   { className, ...rest },
   ref,
 ) {
-  return <textarea ref={ref} className={cn(control, "min-h-24 resize-y py-2 leading-relaxed", className)} {...rest} />;
+  return <textarea ref={ref} className={cn(control, "w-full min-h-24 resize-y py-2 leading-relaxed", className)} {...rest} />;
 });
 
 export function Select({ className, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <div className={cn("relative", className)}>
-      <select className={cn(control, "h-9 cursor-pointer appearance-none pr-8")} {...rest}>
+      <select className={cn(control, "h-9 w-full cursor-pointer appearance-none pr-8")} {...rest}>
         {children}
       </select>
       <ChevronDown className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted" />

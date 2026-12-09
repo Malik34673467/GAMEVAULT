@@ -32,7 +32,7 @@ fn flag(app: &AppHandle<impl Runtime>, key: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn is_german(app: &AppHandle<impl Runtime>) -> bool {
+pub fn is_german(app: &AppHandle<impl Runtime>) -> bool {
     let state = app.state::<AppState>();
     state
         .db
@@ -82,7 +82,63 @@ pub fn notify(app: &AppHandle, setting: &str, title: &str, body: &str) {
     if !flag(app, setting) {
         return;
     }
+    // "Do not disturb while playing": session-end messages still come (the game is over then).
+    if setting != "notifySessionEnd" && flag_or(app, "quietWhileGaming", false) && gaming(app) {
+        log::info!("notification held back while a game runs: {title}");
+        return;
+    }
     if let Err(e) = app.notification().builder().title(title).body(body).show() {
+        log::info!("notification not shown: {e}");
+    }
+}
+
+fn gaming(app: &AppHandle) -> bool {
+    !app.state::<AppState>()
+        .tracker
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .running()
+        .is_empty()
+}
+
+fn flag_or(app: &AppHandle, key: &str, default: bool) -> bool {
+    app.state::<AppState>()
+        .db
+        .as_deref()
+        .and_then(|db| {
+            crate::background::settings_map(db)
+                .get(key)
+                .and_then(|v| v.as_bool())
+        })
+        .unwrap_or(default)
+}
+
+/// "You have been playing for 2 hours" – once per session, if the user wants it.
+pub fn notify_play_reminder(app: &AppHandle, game_id: i64, minutes: i64) {
+    let state = app.state::<AppState>();
+    let Some(db) = state.db.clone() else { return };
+    let Ok(game) = gamevault_core::services::library::get_game(&db, game_id) else {
+        return;
+    };
+    let de = is_german(app);
+    let body = if de {
+        format!(
+            "Du spielst seit {} – Zeit für eine kurze Pause?",
+            duration_text(minutes * 60, true)
+        )
+    } else {
+        format!(
+            "You have been playing for {} – time for a short break?",
+            duration_text(minutes * 60, false)
+        )
+    };
+    if let Err(e) = app
+        .notification()
+        .builder()
+        .title(&game.summary.title)
+        .body(&body)
+        .show()
+    {
         log::info!("notification not shown: {e}");
     }
 }
@@ -192,6 +248,28 @@ pub fn notify_storage(app: &AppHandle, a: &gamevault_core::services::storage::St
         ),
     };
     notify(app, "storageAlerts", &title, &body);
+}
+
+pub fn notify_guardian(app: &AppHandle, count: usize) {
+    let (title, body) = if is_german(app) {
+        (
+            "Guardian: Auffälligkeiten gefunden".to_string(),
+            format!("Bei {count} Anwendung(en) fehlen oder ändern sich Programmdateien. Details in GAMEVAULT unter Guardian."),
+        )
+    } else {
+        (
+            "Guardian: issues found".to_string(),
+            format!("Program files are missing or changed in {count} application(s). See Guardian in GAMEVAULT."),
+        )
+    };
+    notify(app, "notifyGuardian", &title, &body);
+}
+
+/// Always shown: the user must see what an automation did (no setting can hide it).
+pub fn notify_automation(app: &AppHandle, title: &str, body: &str) {
+    if let Err(e) = app.notification().builder().title(title).body(body).show() {
+        log::info!("notification not shown: {e}");
+    }
 }
 
 // ----- Tray --------------------------------------------------------------------
