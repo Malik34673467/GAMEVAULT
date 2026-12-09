@@ -1,4 +1,4 @@
-# Bekannte Einschränkungen (Stand 0.5.0)
+# Bekannte Einschränkungen (Stand 0.6.0)
 
 ## Noch nicht gebaut (geplant)
 
@@ -69,3 +69,17 @@ Spiele, die es nicht auf Steam gibt, echte Listen-Virtualisierung für sehr gro�
   Steam-Erkennung, Import und Spielzeit sind mit nachgebauten Steam-Ordnern und echten Prozessen getestet.
 - Entwickelt und getestet wurde in einer Linux-Umgebung (Rust-Tests, IPC-Tests, App-Start unter Linux).
   Die Windows-spezifischen Teile (`.exe`-Prüfung, Fensterverhalten, Installer) müssen auf Windows bestätigt werden.
+
+## Hardware & Speicher (0.6.0)
+
+- **CPU-Temperatur:** Windows bietet ohne Kernel-Treiber keinen verlässlichen Weg. GAMEVAULT installiert keine Treiber
+  (z. B. WinRing0 gilt als unsicher) – die Anzeige lautet deshalb meist „nicht verfügbar“.
+- **Grafikkarte:** Live-Werte (Auslastung, Temperatur, Takt, Lüfter, Leistung) nur für NVIDIA über die Treiber-Bibliothek
+  NVML. AMD- und Intel-Karten zeigen Name und Grafikspeicher aus dem Treiber.
+- **FPS:** noch nicht eingebaut. Geplant über die Windows-Ereignisaufzeichnung (ETW/PresentMon); dafür braucht es
+  einmalig Administratorrechte oder die Gruppe „Leistungsprotokollbenutzer“. Keine Injection, kein Anti-Cheat-Risiko.
+- **Ordner-Analyse:** Ordner ohne Zugriffsrecht werden übersprungen und gezählt. Verknüpfungen/Junctions werden nicht
+  verfolgt (nichts wird doppelt gezählt). Eine Analyse von ganz `C:\` kann einige Minuten dauern.
+- **Aufräumen** betrifft nur den eigenen Temp-Ordner (Einträge älter als 24 Std.) und GAMEVAULTs Vorschaubilder.
+  Windows-Temp, Browser-Caches oder Update-Reste fasst GAMEVAULT bewusst nicht an.
+- **SSD/HDD** kommt von Windows; NVMe wird nicht eigens angezeigt.

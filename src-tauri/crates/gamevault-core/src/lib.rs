@@ -19,6 +19,7 @@ pub mod services {
     pub mod challenges;
     pub mod collections;
     pub mod dlc;
+    pub mod hardware;
     pub mod import;
     pub mod launch;
     pub mod library;
@@ -32,6 +33,7 @@ pub mod services {
     pub mod settings;
     pub mod stats;
     pub mod steam;
+    pub mod storage;
 }
 
 pub use db::Database;

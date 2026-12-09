@@ -317,6 +317,55 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
   shell_apply: () => ({ autostart: false, shortcutOk: true, shortcutError: null }),
   shell_test_notification: () => undefined,
   app_quit: () => undefined,
+  // Browser preview: example values, clearly not from this PC.
+  hw_info: () => ({
+    hostName: "PREVIEW-PC", os: "Windows 11 Pro", uptimeSecs: 5 * 3600 + 1200,
+    cpu: { brand: "AMD Ryzen 7 5800X 8-Core Processor", vendor: "AuthenticAMD", physicalCores: 8, threads: 16, arch: "x86_64" },
+    gpus: [{ name: "NVIDIA GeForce RTX 4070", vendor: "NVIDIA", vramTotal: 12 * 1024 ** 3, source: "nvml" }],
+    ramTotal: 32 * 1024 ** 3,
+  }),
+  hw_sample: () => {
+    const wave = (base: number, amp: number) => Math.max(0, Math.min(100, base + Math.sin(Date.now() / 4000) * amp + Math.random() * 6));
+    return {
+      ts: Math.floor(Date.now() / 1000), cpuPct: wave(28, 12), perCore: Array.from({ length: 16 }, (_, i) => wave(15 + (i % 5) * 8, 10)),
+      cpuMhz: 4400, cpuTempC: null, ramTotal: 32 * 1024 ** 3, ramUsed: 14.2 * 1024 ** 3, ramAvailable: 17.8 * 1024 ** 3,
+      gpus: [{ name: "NVIDIA GeForce RTX 4070", usagePct: wave(55, 25), vramUsed: 6.1 * 1024 ** 3, vramTotal: 12 * 1024 ** 3, tempC: 61, clockMhz: 2610, fanPct: 42, powerW: 148.5 }],
+    };
+  },
+  hw_history: () => [],
+  hw_sessions: () => [],
+  hw_history_clear: () => undefined,
+  storage_drives: () => [
+    { name: "System", mount: "C:\\", total: 1000e9, free: 182e9, used: 818e9, usedPct: 81.8, fileSystem: "NTFS", kind: "ssd", removable: false },
+    { name: "Games", mount: "D:\\", total: 4000e9, free: 1650e9, used: 2350e9, usedPct: 58.75, fileSystem: "NTFS", kind: "hdd", removable: false },
+  ],
+  storage_scan_start: () => {
+    setTimeout(() => emit("gv://storage-scan-done", {
+      root: "C:\\Users\\Preview", totalBytes: 212e9, files: 184_220, dirs: 21_400, skipped: 12, cancelled: false, durationMs: 4200,
+      children: [{ path: "C:\\Users\\Preview\\Videos", bytes: 96e9 }, { path: "C:\\Users\\Preview\\AppData", bytes: 61e9 }, { path: "C:\\Users\\Preview\\Downloads", bytes: 38e9 }, { path: "C:\\Users\\Preview\\Documents", bytes: 17e9 }],
+      largestDirs: [{ path: "C:\\Users\\Preview\\Videos\\Captures", bytes: 88e9 }],
+      largestFiles: [{ path: "C:\\Users\\Preview\\Videos\\Captures\\clip.mp4", bytes: 9.4e9 }],
+      categories: [
+        { category: "videos", bytes: 101e9, files: 312 }, { category: "other", bytes: 48e9, files: 120_000 }, { category: "downloads", bytes: 38e9, files: 410 },
+        { category: "documents", bytes: 12e9, files: 5_400 }, { category: "images", bytes: 9e9, files: 41_000 }, { category: "temp", bytes: 4e9, files: 17_000 },
+        { category: "programs", bytes: 0, files: 0 }, { category: "games", bytes: 0, files: 0 },
+      ],
+    }), 1200);
+    return undefined;
+  },
+  storage_scan_cancel: () => undefined,
+  storage_scan_running: () => false,
+  storage_games: () => games.filter((g) => g.installPath).map((g) => ({
+    gameId: g.id, title: g.title, platformId: g.platformId, installPath: g.installPath, installed: g.isInstalled,
+    drive: g.installPath?.slice(0, 3) ?? null, bytes: g.sizeBytes, measuredAt: null,
+  })),
+  storage_measure_games: () => { setTimeout(() => emit("gv://game-sizes", { done: 0, total: 0, finished: true }), 600); return undefined; },
+  storage_measure_cancel: () => undefined,
+  storage_cleanup_preview: () => [{ id: "temp", root: "C:\\Users\\Preview\\AppData\\Local\\Temp", bytes: 1.3e9, items: [{ path: "C:\\Users\\Preview\\AppData\\Local\\Temp\\old-setup", bytes: 1.1e9, isDir: true }, { path: "C:\\Users\\Preview\\AppData\\Local\\Temp\\crash.dmp", bytes: 0.2e9, isDir: false }] }],
+  storage_cleanup: () => ({ moved: 0, bytes: 0, skipped: 0 }),
+  storage_alerts: () => [],
+  open_in_explorer: () => undefined,
+  epic_catalog_status: () => ({ caches: [], epicGames: 0, matched: 0, unmatched: [] }),
   roblox_add: () => fail("validation", { reason: "network" }),
   folders_overview: () => [],
   folders_list: () => [],

@@ -66,3 +66,15 @@
 - [x] Roblox (automatisch aus den Protokollen + per Link), Roblox-Spielzeit
 - [x] Bilder-Korrektur (lokaler Steam-Cache, neue CDN-Pfade, Titelsuche für andere Launcher)
 - [x] Erfolge aller Steam-Spiele, Steam-Level & Abzeichen
+
+## ✅ Phase 10 – Hardware-Center & Speicher-Manager (Erweiterung Phase 1, 0.6.0)
+- [x] Hardware: CPU/RAM live, NVIDIA-GPU über NVML, andere GPUs Name + VRAM, Temperaturen nur wenn gemeldet
+- [x] Anpassbare Karten, optionaler Verlauf mit Aufbewahrung, Hardware pro Spielsitzung
+- [x] Speicher: Laufwerke, Ordner-Analyse (Hintergrund, abbrechbar), Spielgrößen, Aufräumen in den Papierkorb, Warnungen
+- [ ] Auf Windows mit echter Hardware bestätigt *(Test durch Malik)*
+- [ ] Phase 10b: FPS über Windows-Ereignisaufzeichnung (ETW), ohne Injection
+
+## Geplant (siehe EXPANSION_PLAN.md)
+- Phase 11 – Guardian + Automatisierung
+- Phase 12 – Zwischenablage + Download-Manager
+- Phase 13 – Android-Fernbedienung (APK)

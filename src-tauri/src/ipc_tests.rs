@@ -143,6 +143,18 @@ fn harness() -> Harness {
             commands::session_correct,
             crate::updater::update_status,
             crate::updater::update_check,
+            crate::pc_cmds::hw_info,
+            crate::pc_cmds::hw_sample,
+            crate::pc_cmds::hw_history,
+            crate::pc_cmds::hw_sessions,
+            crate::pc_cmds::hw_history_clear,
+            crate::pc_cmds::storage_drives,
+            crate::pc_cmds::storage_scan_running,
+            crate::pc_cmds::storage_scan_cancel,
+            crate::pc_cmds::storage_games,
+            crate::pc_cmds::storage_cleanup_preview,
+            crate::pc_cmds::storage_cleanup,
+            crate::pc_cmds::storage_alerts,
         ])
         .build(mock_context(noop_assets()))
         .unwrap();
@@ -764,4 +776,51 @@ fn mods_and_save_folders_contract() {
     )
     .unwrap_err();
     assert_eq!(e["reason"], "folder_missing");
+}
+
+#[test]
+fn hardware_and_storage_contract() {
+    let h = harness();
+    let info = ok(&h, "hw_info", json!({}));
+    assert!(info["cpu"]["threads"].as_u64().unwrap() > 0);
+    assert!(info["ramTotal"].as_u64().unwrap() > 0);
+    let s = ok(&h, "hw_sample", json!({}));
+    assert!(s["perCore"].is_array());
+    assert!(
+        s.get("cpuTempC").is_some(),
+        "unknown values are sent as null, not left out"
+    );
+    assert!(ok(&h, "hw_history", json!({ "range": "1h" })).is_array());
+    assert!(call(&h, "hw_history", json!({ "range": "1y" })).is_err());
+    assert!(ok(&h, "hw_sessions", json!({})).is_array());
+    ok(&h, "hw_history_clear", json!({}));
+    assert!(ok(&h, "storage_drives", json!({})).is_array());
+    assert_eq!(ok(&h, "storage_scan_running", json!({})), json!(false));
+    ok(&h, "storage_scan_cancel", json!({}));
+    assert!(ok(&h, "storage_games", json!({})).is_array());
+    assert!(ok(&h, "storage_cleanup_preview", json!({})).is_array());
+    assert!(ok(&h, "storage_alerts", json!({})).is_array());
+    // Paths outside the cleanup folders are never touched.
+    let keep = h._dir.path().join("gamevault.db");
+    let r = ok(
+        &h,
+        "storage_cleanup",
+        json!({ "paths": [keep.to_string_lossy()] }),
+    );
+    assert_eq!(r["moved"], 0);
+    assert_eq!(r["skipped"], 1);
+    assert!(keep.exists());
+    let st = ok(&h, "settings_get_all", json!({}));
+    assert_eq!(st["hwHistory"], false);
+    ok(
+        &h,
+        "settings_set",
+        json!({ "key": "hwWidgets", "value": ["cpu", "ram"] }),
+    );
+    assert!(call(
+        &h,
+        "settings_set",
+        json!({ "key": "hwIntervalSec", "value": 0 })
+    )
+    .is_err());
 }

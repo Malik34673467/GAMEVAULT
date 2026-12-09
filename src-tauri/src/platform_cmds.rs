@@ -206,3 +206,42 @@ pub async fn roblox_add(
     crate::background::spawn("enrich", &app, crate::background::enrich);
     Ok(id)
 }
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpicCatalogStatus {
+    pub caches: Vec<gamevault_core::integrations::epic_catalog::CacheReport>,
+    pub epic_games: usize,
+    pub matched: usize,
+    /// Epic games without a catalog entry (first 20 titles).
+    pub unmatched: Vec<String>,
+}
+
+/// Why Epic games have no pictures: which catalog caches exist and what matched.
+#[tauri::command]
+pub async fn epic_catalog_status(state: State<'_, AppState>) -> ApiResult<EpicCatalogStatus> {
+    use gamevault_core::integrations::epic_catalog;
+    state
+        .with_db(|db| {
+            let (items, caches) = epic_catalog::load_with_report();
+            let conn = db.conn()?;
+            let mut stmt = conn.prepare(
+                "SELECT platform_game_id, title FROM games WHERE platform_id = 'epic' AND platform_game_id IS NOT NULL",
+            )?;
+            let games: Vec<(String, String)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            let unmatched: Vec<String> = games
+                .iter()
+                .filter(|(app, title)| epic_catalog::find_game(&items, app, title).is_none())
+                .map(|(_, t)| t.clone())
+                .collect();
+            Ok(EpicCatalogStatus {
+                caches,
+                epic_games: games.len(),
+                matched: games.len() - unmatched.len(),
+                unmatched: unmatched.into_iter().take(20).collect(),
+            })
+        })
+        .await
+}

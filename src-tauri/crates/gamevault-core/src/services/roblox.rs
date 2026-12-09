@@ -432,47 +432,6 @@ pub fn ensure_app(db: &Database, exe: Option<&Path>) -> CoreResult<Option<i64>> 
     Ok(Some(id))
 }
 
-/// The Roblox app has no pictures of its own: it shows the ones of the
-/// experience played most.
-pub fn app_artwork(db: &Database, artwork_dir: &Path) -> CoreResult<usize> {
-    let conn = db.conn()?;
-    let app: Option<i64> = conn
-        .query_row(
-            "SELECT id FROM games WHERE platform_id = 'roblox' AND platform_game_id = 'app'",
-            [],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let Some(app) = app else { return Ok(0) };
-    let mut stmt = conn.prepare(
-        "SELECT a.kind, a.file_path FROM artwork a
-         JOIN games g ON g.id = a.game_id
-         LEFT JOIN external_playtime e ON e.game_id = g.id AND e.source = 'roblox'
-         WHERE g.platform_id = 'roblox' AND COALESCE(g.platform_game_id, '') <> 'app'
-           AND a.kind IN ('banner', 'background')
-         ORDER BY COALESCE(e.minutes, 0) DESC, g.id",
-    )?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<Result<_, _>>()?;
-    drop(stmt);
-    drop(conn);
-    let mut stored = 0;
-    for kind in ["banner", "background"] {
-        if provider::has_file(db, app, kind).unwrap_or(true) {
-            continue;
-        }
-        if let Some((_, path)) = rows.iter().find(|(k, _)| k == kind) {
-            if let Ok(bytes) = std::fs::read(path) {
-                if provider::store_image(db, artwork_dir, app, kind, &bytes)? {
-                    stored += 1;
-                }
-            }
-        }
-    }
-    Ok(stored)
-}
-
 /// Fills an empty description/developer of Roblox games from the cached place info.
 pub fn fill_metadata(db: &Database) -> CoreResult<usize> {
     let conn = db.conn()?;
@@ -626,12 +585,14 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert_eq!(app_artwork(&db, tmp.path()).unwrap(), 2);
-        assert!(library::get_game(&db, app)
-            .unwrap()
-            .summary
-            .banner_path
-            .is_some());
+        assert!(
+            library::get_game(&db, app)
+                .unwrap()
+                .summary
+                .banner_path
+                .is_none(),
+            "the Roblox app does not borrow an experience's picture"
+        );
         let g = library::get_game(&db, id).unwrap();
         assert_eq!(
             g.external_playtime_seconds,

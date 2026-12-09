@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import {
   Archive,
   BarChart3,
+  Cpu,
+  HardDrive,
   Home,
   Images,
   LibraryBig,
@@ -35,6 +37,12 @@ const main: NavEntry[] = [
   { page: "gallery", label: "nav.gallery", icon: <Images /> },
   { page: "mods", label: "nav.mods", icon: <Puzzle /> },
   { page: "backups", label: "nav.backups", icon: <Archive /> },
+];
+
+/** "PC" group: tools for the computer itself (Phase 10). */
+const pc: NavEntry[] = [
+  { page: "hardware", label: "nav.hardware", icon: <Cpu /> },
+  { page: "storage", label: "nav.storage", icon: <HardDrive /> },
 ];
 
 export function Sidebar() {
@@ -90,6 +98,12 @@ export function Sidebar() {
 
       <nav className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 pt-3" aria-label="GAMEVAULT">
         {main.map(item)}
+        {collapsed ? (
+          <div className="mx-2 my-2 border-t border-line" />
+        ) : (
+          <p className="mt-4 mb-1 px-3 text-[10.5px] font-semibold tracking-[0.12em] text-muted uppercase">{t("nav.pcGroup")}</p>
+        )}
+        {pc.map(item)}
       </nav>
 
       <div className="flex flex-col gap-1 border-t border-line p-3">

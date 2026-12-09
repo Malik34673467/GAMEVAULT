@@ -153,6 +153,47 @@ pub fn notify_backup_failed(app: &AppHandle) {
     }
 }
 
+fn gb(bytes: u64) -> String {
+    format!("{:.1} GB", bytes as f64 / 1_000_000_000.0)
+}
+
+pub fn notify_storage(app: &AppHandle, a: &gamevault_core::services::storage::StorageAlert) {
+    let de = is_german(app);
+    let (title, body) = match (a.kind.as_str(), de) {
+        ("fast_growth", true) => (
+            format!("{}: Speicher sinkt schnell", a.mount),
+            format!(
+                "Seit gestern sind {} belegt worden. Frei: {}.",
+                gb(a.detail),
+                gb(a.free)
+            ),
+        ),
+        ("fast_growth", false) => (
+            format!("{}: space is shrinking fast", a.mount),
+            format!(
+                "{} used since yesterday. Free: {}.",
+                gb(a.detail),
+                gb(a.free)
+            ),
+        ),
+        (_, true) => (
+            format!("{}: Speicher fast voll", a.mount),
+            format!(
+                "Nur noch {} frei. Im Speicher-Manager siehst du, was Platz belegt.",
+                gb(a.free)
+            ),
+        ),
+        (_, false) => (
+            format!("{}: drive almost full", a.mount),
+            format!(
+                "Only {} free. The Storage Manager shows what uses the space.",
+                gb(a.free)
+            ),
+        ),
+    };
+    notify(app, "storageAlerts", &title, &body);
+}
+
 // ----- Tray --------------------------------------------------------------------
 
 fn tray_menu<R: Runtime>(app: &AppHandle<R>, de: bool) -> tauri::Result<Menu<R>> {

@@ -29,6 +29,8 @@ const AchievementsPage = lazy(() => import("./pages/AchievementsPage").then((m) 
 const GalleryPage = lazy(() => import("./pages/GalleryPage").then((m) => ({ default: m.GalleryPage })));
 const ModsPage = lazy(() => import("./pages/ModsPage").then((m) => ({ default: m.ModsPage })));
 const BackupsPage = lazy(() => import("./pages/BackupsPage").then((m) => ({ default: m.BackupsPage })));
+const HardwarePage = lazy(() => import("./pages/HardwarePage").then((m) => ({ default: m.HardwarePage })));
+const StoragePage = lazy(() => import("./pages/StoragePage").then((m) => ({ default: m.StoragePage })));
 import { BackupList, useBackups } from "./components/insights/Backups";
 import logo from "./assets/logo-mark.svg";
 
@@ -198,6 +200,8 @@ function Shell() {
     case "gallery": page = <GalleryPage />; break;
     case "mods": page = <ModsPage />; break;
     case "backups": page = <BackupsPage />; break;
+    case "hardware": page = <HardwarePage />; break;
+    case "storage": page = <StoragePage />; break;
     case "game": page = current.gameId != null ? <GameDetailsPage gameId={current.gameId} /> : <LibraryPage />; break;
     default: page = <ComingSoonPage page={current.page} />;
   }

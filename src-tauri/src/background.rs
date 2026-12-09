@@ -396,7 +396,10 @@ pub fn enrich(app: &AppHandle) {
     let Some(db) = state.db.clone() else { return };
     let m = settings_map(&db);
     let steam_root = steam::find_steam_root(&steam::steam_root_candidates());
-    let epic = integrations::epic_catalog::load();
+    let (epic, caches) = integrations::epic_catalog::load_with_report();
+    for c in &caches {
+        log::info!("epic catalog cache: exists={} items={}", c.exists, c.items);
+    }
     sync_local_dlcs(&db, steam_root.as_deref(), &epic);
     if !flag(&m, "onlineMetadata") {
         return;
@@ -465,11 +468,6 @@ pub fn enrich(app: &AppHandle) {
         Ok(_) => {}
         Err(e) => log::info!("roblox artwork: {}", e.reason()),
     }
-    if let Ok(n) = roblox::app_artwork(&db, &state.paths.artwork_dir) {
-        if n > 0 {
-            let _ = app.emit("gv://library-changed", ());
-        }
-    }
 }
 
 /// Reads new Roblox visits from the player logs (cheap; runs every few minutes).
@@ -485,10 +483,7 @@ pub fn sync_roblox_playtime(app: &AppHandle) {
     };
     let dirs = integrations::roblox::data_dirs(&local);
     // Roblox itself appears as soon as there are experiences (they are grouped under it).
-    if let Ok(Some(_)) = roblox::ensure_app(&db, integrations::roblox::player_exe(&dirs).as_deref())
-    {
-        let _ = roblox::app_artwork(&db, &state.paths.artwork_dir);
-    }
+    let _ = roblox::ensure_app(&db, integrations::roblox::player_exe(&dirs).as_deref());
     let visits = integrations::roblox::read_visits(&dirs);
     match roblox::sync_visits(&db, &visits) {
         Ok(n) if n > 0 => {

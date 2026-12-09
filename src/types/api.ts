@@ -207,6 +207,8 @@ export type PageName =
   | "gallery"
   | "mods"
   | "backups"
+  | "hardware"
+  | "storage"
   | "settings"
   | "game";
 
@@ -268,7 +270,18 @@ export interface Settings {
   uiDensity: "comfortable" | "compact";
   saveBackupAuto: boolean;
   saveBackupKeep: number;
+  hwWidgets: HwWidget[];
+  hwIntervalSec: number;
+  hwHistory: boolean;
+  hwHistoryIntervalSec: number;
+  hwRetentionDays: number;
+  storageAlerts: boolean;
+  storageMinFreeGb: number;
+  storageMinFreePct: number;
 }
+
+export type HwWidget = "cpu" | "gpu" | "ram" | "temps" | "cores" | "fps" | "system";
+export const HW_WIDGETS: HwWidget[] = ["cpu", "gpu", "ram", "temps", "cores", "fps", "system"];
 
 export type HomeWidget = "featured" | "overview" | "continue" | "roblox" | "recentlyAdded" | "favorites" | "activity" | "weekStats";
 export const HOME_WIDGETS: HomeWidget[] = ["featured", "overview", "continue", "roblox", "recentlyAdded", "favorites", "activity", "weekStats"];
@@ -774,4 +787,153 @@ export interface SaveGameOverview {
   backups: number;
   lastBackupAt: string | null;
   totalBytes: number;
+}
+
+// ----- Hardware & storage (Phase 10) -------------------------------------------
+// `null` always means "not available on this PC" – values are never estimated.
+
+export interface CpuInfo {
+  brand: string;
+  vendor: string;
+  physicalCores: number | null;
+  threads: number;
+  arch: string;
+}
+
+export interface GpuInfo {
+  name: string;
+  vendor: string;
+  vramTotal: number | null;
+  source: "nvml" | "driver";
+}
+
+export interface SystemInfo {
+  hostName: string | null;
+  os: string | null;
+  uptimeSecs: number | null;
+  cpu: CpuInfo;
+  gpus: GpuInfo[];
+  ramTotal: number;
+}
+
+export interface GpuLive {
+  name: string;
+  usagePct: number | null;
+  vramUsed: number | null;
+  vramTotal: number | null;
+  tempC: number | null;
+  clockMhz: number | null;
+  fanPct: number | null;
+  powerW: number | null;
+}
+
+export interface HwSnapshot {
+  ts: number;
+  cpuPct: number;
+  perCore: number[];
+  cpuMhz: number | null;
+  cpuTempC: number | null;
+  ramTotal: number;
+  ramUsed: number;
+  ramAvailable: number;
+  gpus: GpuLive[];
+}
+
+export interface HwHistoryPoint {
+  ts: number;
+  cpuPct: number | null;
+  ramPct: number | null;
+  gpuPct: number | null;
+  vramPct: number | null;
+  cpuTemp: number | null;
+  gpuTemp: number | null;
+}
+
+export interface SessionHardware {
+  samples: number;
+  cpuAvg: number | null;
+  cpuMax: number | null;
+  gpuAvg: number | null;
+  gpuMax: number | null;
+  ramAvg: number | null;
+  gpuTempMax: number | null;
+}
+
+export interface SessionWithHardware {
+  sessionId: number;
+  gameId: number;
+  title: string;
+  startedAt: string;
+  durationSecs: number | null;
+  hardware: SessionHardware;
+}
+
+export interface Drive {
+  name: string;
+  mount: string;
+  total: number;
+  free: number;
+  used: number;
+  usedPct: number;
+  fileSystem: string;
+  kind: "ssd" | "hdd" | "unknown";
+  removable: boolean;
+}
+
+export interface SizeEntry {
+  path: string;
+  bytes: number;
+}
+
+export type StorageCategory = "games" | "programs" | "videos" | "images" | "documents" | "downloads" | "temp" | "other";
+
+export interface ScanResult {
+  root: string;
+  totalBytes: number;
+  files: number;
+  dirs: number;
+  skipped: number;
+  cancelled: boolean;
+  durationMs: number;
+  children: SizeEntry[];
+  largestDirs: SizeEntry[];
+  largestFiles: SizeEntry[];
+  categories: Array<{ category: StorageCategory; bytes: number; files: number }>;
+}
+
+export interface ScanProgress {
+  files: number;
+  bytes: number;
+  current: string;
+}
+
+export interface GameStorage {
+  gameId: number;
+  title: string;
+  platformId: string;
+  installPath: string | null;
+  installed: boolean;
+  drive: string | null;
+  bytes: number | null;
+  measuredAt: string | null;
+}
+
+export interface CleanupGroup {
+  id: "temp" | "thumbs";
+  root: string;
+  items: Array<{ path: string; bytes: number; isDir: boolean }>;
+  bytes: number;
+}
+
+export interface CleanupReport {
+  moved: number;
+  bytes: number;
+  skipped: number;
+}
+
+export interface StorageAlert {
+  mount: string;
+  kind: "low_free" | "low_pct" | "fast_growth";
+  free: number;
+  detail: number;
 }

@@ -15,10 +15,15 @@ pub const PAGES: &[&str] = &[
     "achievements",
     "gallery",
     "mods",
+    "hardware",
+    "storage",
     "backups",
     "settings",
     "game",
 ];
+
+/// Cards on the Hardware page the user can show or hide.
+pub const HW_WIDGETS: &[&str] = &["cpu", "gpu", "ram", "temps", "cores", "fps", "system"];
 
 pub const HOME_WIDGETS: &[&str] = &[
     "featured",
@@ -67,6 +72,12 @@ fn string_list(v: &Value, max_items: usize, max_len: usize) -> bool {
         .unwrap_or(false)
 }
 
+fn int_in(v: &Value, min: i64, max: i64) -> bool {
+    v.as_i64()
+        .map(|n| (min..=max).contains(&n))
+        .unwrap_or(false)
+}
+
 fn one_of(v: &Value, allowed: &[&str]) -> bool {
     v.as_str().map(|s| allowed.contains(&s)).unwrap_or(false)
 }
@@ -100,7 +111,22 @@ fn validate(key: &str, value: &Value) -> CoreResult<()> {
         | "notifySessionEnd"
         | "notifyUpdates"
         | "notifyBackups"
-        | "saveBackupAuto" => value.is_boolean(),
+        | "saveBackupAuto"
+        | "hwHistory"
+        | "storageAlerts" => value.is_boolean(),
+        "hwWidgets" => value
+            .as_array()
+            .map(|a| {
+                a.len() <= HW_WIDGETS.len()
+                    && a.iter().all(|e| one_of(e, HW_WIDGETS))
+                    && a.iter().collect::<std::collections::HashSet<_>>().len() == a.len()
+            })
+            .unwrap_or(false),
+        "hwIntervalSec" => int_in(value, 1, 10),
+        "hwHistoryIntervalSec" => int_in(value, 5, 300),
+        "hwRetentionDays" => int_in(value, 1, 90),
+        "storageMinFreeGb" => int_in(value, 1, 2000),
+        "storageMinFreePct" => int_in(value, 1, 50),
         "globalShortcut" => {
             value.is_null()
                 || value
@@ -250,7 +276,15 @@ pub fn defaults() -> Map<String, Value> {
         "homeWidgets": ["featured", "overview", "continue", "roblox", "recentlyAdded", "favorites", "activity"],
         "uiDensity": "comfortable",
         "saveBackupAuto": true,
-        "saveBackupKeep": 10
+        "saveBackupKeep": 10,
+        "hwWidgets": ["cpu", "gpu", "ram", "temps", "cores", "fps", "system"],
+        "hwIntervalSec": 1,
+        "hwHistory": false,
+        "hwHistoryIntervalSec": 30,
+        "hwRetentionDays": 14,
+        "storageAlerts": true,
+        "storageMinFreeGb": 20,
+        "storageMinFreePct": 10
     });
     match (v, more) {
         (Value::Object(mut m), Value::Object(extra)) => {

@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, ChevronDown, ChevronUp, Clock, Download, Gamepad2, Heart, LibraryBig, Pencil, Play, Plus, SlidersHorizontal, Sparkles, Trophy } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock, Download, Gamepad2, Heart, LibraryBig, Pencil, Play, Plus, SlidersHorizontal, Sparkles, Trophy } from "lucide-react";
 import { useLanguage, useT, type TKey } from "../i18n";
 import { api, fileUrl, hasBackend } from "../lib/api";
 import { cn } from "../lib/format";
@@ -410,14 +410,57 @@ function OverviewTiles({ overview }: { overview: LibraryOverview }) {
   );
 }
 
+/** Horizontal row with arrow buttons (a mouse wheel only scrolls vertically). */
 function Carousel({ games }: { games: GameSummary[] }) {
+  const t = useT();
+  const ref = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  const update = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    setEdges({ left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 });
+  }, []);
+  useEffect(() => {
+    update();
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [update, games.length]);
+  const scroll = (dir: -1 | 1) => {
+    const el = ref.current;
+    if (el) el.scrollBy({ left: dir * Math.max(el.clientWidth * 0.8, 200), behavior: "smooth" });
+  };
   return (
-    <div className="gv-no-scrollbar -mx-1 flex gap-5 overflow-x-auto px-1 pb-2">
-      {games.map((g) => (
-        <div key={g.id} className="w-40 shrink-0">
-          <GameCard game={g} />
-        </div>
-      ))}
+    <div className="group/car relative">
+      <div ref={ref} onScroll={update} className="gv-no-scrollbar -mx-1 flex gap-5 overflow-x-auto scroll-smooth px-1 pb-2">
+        {games.map((g) => (
+          <div key={g.id} className="w-40 shrink-0">
+            <GameCard game={g} />
+          </div>
+        ))}
+      </div>
+      {edges.left && (
+        <button
+          type="button"
+          aria-label={t("home.scrollLeft")}
+          onClick={() => scroll(-1)}
+          className="absolute top-[38%] -left-3 grid size-9 -translate-y-1/2 place-items-center rounded-full border border-line bg-elevated/95 text-fg shadow-lg hover:bg-elevated"
+        >
+          <ChevronLeft className="size-5" />
+        </button>
+      )}
+      {edges.right && (
+        <button
+          type="button"
+          aria-label={t("home.scrollRight")}
+          onClick={() => scroll(1)}
+          className="absolute top-[38%] -right-3 grid size-9 -translate-y-1/2 place-items-center rounded-full border border-line bg-elevated/95 text-fg shadow-lg hover:bg-elevated"
+        >
+          <ChevronRight className="size-5" />
+        </button>
+      )}
     </div>
   );
 }

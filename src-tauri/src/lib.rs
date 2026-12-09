@@ -8,6 +8,7 @@ mod backup_cmds;
 mod commands;
 mod insight_cmds;
 mod media_cmds;
+mod pc_cmds;
 mod platform_cmds;
 mod saves_cmds;
 mod secrets;
@@ -121,6 +122,7 @@ pub fn run() {
             }
             background::start_tracking(app.handle());
             background::start_background(app.handle());
+            pc_cmds::start_pc_monitor(app.handle());
             shell::start_periodic(app.handle());
             Ok(())
         })
@@ -205,6 +207,23 @@ pub fn run() {
             shell::shell_test_notification,
             shell::app_quit,
             platform_cmds::roblox_add,
+            platform_cmds::epic_catalog_status,
+            pc_cmds::hw_info,
+            pc_cmds::hw_sample,
+            pc_cmds::hw_history,
+            pc_cmds::hw_sessions,
+            pc_cmds::hw_history_clear,
+            pc_cmds::storage_drives,
+            pc_cmds::storage_scan_start,
+            pc_cmds::storage_scan_cancel,
+            pc_cmds::storage_scan_running,
+            pc_cmds::storage_games,
+            pc_cmds::storage_measure_games,
+            pc_cmds::storage_measure_cancel,
+            pc_cmds::storage_cleanup_preview,
+            pc_cmds::storage_cleanup,
+            pc_cmds::storage_alerts,
+            pc_cmds::open_in_explorer,
             saves_cmds::folders_overview,
             saves_cmds::folders_list,
             saves_cmds::folder_add,

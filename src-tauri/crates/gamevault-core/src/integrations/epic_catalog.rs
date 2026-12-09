@@ -25,21 +25,22 @@ pub struct CatalogItem {
 
 pub fn catcache_paths() -> Vec<PathBuf> {
     let mut out = Vec::new();
-    if let Some(pd) = std::env::var_os("PROGRAMDATA") {
+    // Newer launchers keep a cache per user as well.
+    if let Some(la) = std::env::var_os("LOCALAPPDATA") {
         out.push(
-            PathBuf::from(pd)
-                .join("Epic")
+            PathBuf::from(&la)
                 .join("EpicGamesLauncher")
+                .join("Saved")
                 .join("Data")
                 .join("Catalog")
                 .join("catcache.bin"),
         );
     }
-    if let Some(la) = std::env::var_os("LOCALAPPDATA") {
+    if let Some(pd) = std::env::var_os("PROGRAMDATA") {
         out.push(
-            PathBuf::from(la)
+            PathBuf::from(pd)
+                .join("Epic")
                 .join("EpicGamesLauncher")
-                .join("Saved")
                 .join("Data")
                 .join("Catalog")
                 .join("catcache.bin"),
@@ -164,15 +165,35 @@ pub fn read_catcache(path: &Path) -> Vec<CatalogItem> {
 
 /// All catalog items from every cache found on this PC.
 pub fn load() -> Vec<CatalogItem> {
+    load_with_report().0
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheReport {
+    pub path: String,
+    pub exists: bool,
+    pub items: usize,
+}
+
+/// Items plus which cache files were found (for the diagnostics in the settings).
+pub fn load_with_report() -> (Vec<CatalogItem>, Vec<CacheReport>) {
     let mut out: Vec<CatalogItem> = Vec::new();
+    let mut report = Vec::new();
     for p in catcache_paths() {
-        for it in read_catcache(&p) {
+        let items = read_catcache(&p);
+        report.push(CacheReport {
+            path: p.to_string_lossy().into_owned(),
+            exists: p.is_file(),
+            items: items.len(),
+        });
+        for it in items {
             if !out.iter().any(|o| o.id == it.id) {
                 out.push(it);
             }
         }
     }
-    out
+    (out, report)
 }
 
 pub fn is_epic_image_url(url: &str) -> bool {

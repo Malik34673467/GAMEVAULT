@@ -216,6 +216,9 @@ export function SettingsPage() {
             {info ? `${info.version} · ${t("settings.schema")} v${info.schemaVersion ?? "?"}` : "…"}
           </span>
         </Row>
+        <Row label={t("settings.epicCheck")} hint={t("settings.epicCheckHint")}>
+          <EpicCheck />
+        </Row>
         <Row label={t("settings.diagnostics")} hint={t("settings.diagnosticsHint")}>
           <Button size="sm" icon={<ClipboardCopy className="size-4" />} onClick={() => void copyDiagnostics(info, values).then(() => toast.success(t("settings.diagnosticsCopied")))}>
             {t("settings.diagnosticsCopy")}
@@ -681,5 +684,26 @@ function NotificationsSection() {
         </Button>
       </Row>
     </Section>
+  );
+}
+
+/** Shows whether the Epic launcher's catalog cache was found and which games it covers. */
+function EpicCheck() {
+  const t = useT();
+  const [r, setR] = useState<Awaited<ReturnType<typeof api.epicCatalogStatus>> | null>(null);
+  if (!r) {
+    return (
+      <Button size="sm" disabled={!hasBackend} onClick={() => api.epicCatalogStatus().then(setR).catch(toast.error)}>
+        {t("settings.epicCheckButton")}
+      </Button>
+    );
+  }
+  const found = r.caches.filter((c) => c.exists);
+  return (
+    <div className="max-w-md text-right text-[12px] text-fg-2">
+      <p>{found.length ? t("settings.epicCacheFound", { items: found.reduce((s, c) => s + c.items, 0) }) : t("settings.epicCacheMissing")}</p>
+      <p>{t("settings.epicMatched", { matched: r.matched, total: r.epicGames })}</p>
+      {r.unmatched.length > 0 && <p className="text-muted">{t("settings.epicUnmatched", { titles: r.unmatched.join(", ") })}</p>}
+    </div>
   );
 }

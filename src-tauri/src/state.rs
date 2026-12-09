@@ -57,6 +57,8 @@ pub struct Jobs {
     pub achievements: Arc<JobFlag>,
     pub media: Arc<JobFlag>,
     pub backup: Arc<JobFlag>,
+    pub storage_scan: Arc<JobFlag>,
+    pub game_sizes: Arc<JobFlag>,
 }
 
 /// The last library scan and the Steam Web API error reason (if any).

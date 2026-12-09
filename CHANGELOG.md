@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.6.0 – Hardware-Center und Speicher-Manager (Erweiterung Phase 1) (2026-12-09)
+
+### Neu: Bereich „PC“ in der Seitenleiste
+
+- **Hardware:** Live-Werte für Prozessor (Auslastung, Takt, Kerne/Threads, Auslastung pro Kern), Arbeitsspeicher und
+  Grafikkarte (NVIDIA: Auslastung, Grafikspeicher, Takt, Lüfter, Leistung, Temperatur über den Treiber; andere
+  Karten: Name und Grafikspeicher). Systemkarte mit Windows-Version, PC-Name, Laufzeit. Karten ein-/ausblendbar,
+  Aktualisierung 1–10 s. Gemessen wird nur, solange die Seite offen ist
+- **Verlauf (optional, standardmäßig aus):** speichert die Werte alle 10–120 s, Aufbewahrung 3–90 Tage, Ansicht
+  30 Min. / 1 Std. / 24 Std. / 7 Tage als Diagramm oder Tabelle, dazu **Hardware pro Spielsitzung** (CPU/GPU
+  Durchschnitt und Maximum, RAM, GPU-Temperatur)
+- **Speicher:** alle Laufwerke mit belegt/frei, SSD/HDD und Wechseldatenträger. **Ordner-Analyse** im Hintergrund,
+  jederzeit abbrechbar, mit Fortschritt: Aufteilung nach Art (Spiele, Programme, Videos, Bilder, Dokumente,
+  Downloads, temporäre Dateien, Sonstiges), größte Unterordner, Ordner und Dateien – jeweils im Explorer öffnen
+- **Spiele-Speicher:** Größe jedes installierten Spiels pro Laufwerk, „Alle messen“ oder einzeln
+- **Aufräumen:** temporäre Dateien (älter als 24 Std.) und GAMEVAULTs eigene Vorschaubilder. Vorher siehst du jede
+  Datei und den Platz, den du gewinnst; nur was du bestätigst, wandert **in den Papierkorb** (nichts wird endgültig
+  gelöscht). Andere Ordner kann die Funktion gar nicht anfassen
+- **Speicher-Warnungen:** Windows-Benachrichtigung, wenn ein Laufwerk unter deine Grenze fällt (GB oder %) oder an
+  einem Tag mehr als 20 GB bzw. 10 % verliert – höchstens einmal pro Tag und Laufwerk
+
+### Korrekturen
+
+- **Roblox** zeigt kein Bild eines Erlebnisses mehr (ein übernommenes Bild wird beim Update entfernt)
+- **„Weiterspielen“** lässt sich jetzt mit Pfeil-Schaltflächen scrollen (auch die anderen Reihen der Startseite)
+- **Epic-Bilder:** Der Katalog-Cache wird zusätzlich unter `%LOCALAPPDATA%` gesucht. Neu unter Einstellungen →
+  „Epic-Bilder prüfen“: zeigt, ob der Cache gefunden wurde und welche Epic-Spiele darin fehlen
+
+### Bericht Erweiterung Phase 1
+
+- **Geänderte/neue Dateien:** `services/hardware.rs`, `services/storage.rs` (neu), `src-tauri/src/pc_cmds.rs` (neu),
+  `migrations/0007_hardware_storage.sql` (neu), `settings.rs`, `state.rs`, `shell.rs`, `lib.rs`, `ipc_tests.rs`;
+  Oberfläche: `HardwarePage.tsx`, `StoragePage.tsx` (neu), `Sidebar.tsx`, `App.tsx`, `api.ts`, `mockBackend.ts`,
+  `types/api.ts`, `stores/settings.ts`, `i18n/de.ts`, `i18n/en.ts`, `__tests__/pc.test.ts` (neu)
+- **Neue Abhängigkeiten:** `nvml-wrapper` 0.11 (NVIDIA-Werte, lädt `nvml.dll` des Treibers nur wenn vorhanden),
+  `trash` 5 (Papierkorb); bei `sysinfo` zusätzlich die Teile „disk“ und „component“
+- **Datenbank (Version 7):** Tabellen `hw_samples` (Verlauf), `drive_history` (freier Platz pro Tag, 90 Tage),
+  `game_sizes` (gemessene Spielgrößen)
+- **Neue Einstellungen:** `hwWidgets`, `hwIntervalSec`, `hwHistory`, `hwHistoryIntervalSec`, `hwRetentionDays`,
+  `storageAlerts`, `storageMinFreeGb`, `storageMinFreePct` – alle geprüft
+- **Tests:** Rust 132 + 8 IPC-Vertragstests (neu u. a.: echte Messwerte ohne erfundene Werte, Sensorwahl,
+  Verlauf/Sitzungen, Ordner-Analyse mit Größen/Arten/Abbruch, Aufräumen nur in erlaubten Ordnern inkl.
+  `..`-Tricks, Warnungen), Oberfläche 23 Tests; zusätzlich die echte App unter Linux gestartet (Werte, Verlauf und
+  Laufwerks-Tagesstand werden geschrieben)
+- **Einschränkungen:** CPU-Temperatur unter Windows meist „nicht verfügbar“ (kein offizieller Weg ohne
+  Kernel-Treiber); Live-Werte der Grafikkarte nur für NVIDIA; FPS noch nicht eingebaut (folgt als Phase 10b über
+  die Windows-Ereignisaufzeichnung); SSD/HDD-Erkennung ohne NVMe-Unterscheidung
+- **Offen:** Test auf Windows mit echter Hardware *(Malik)*; FPS (10b); danach Phase 11 (Guardian + Automatisierung)
+
 ## 0.5.2 – DLCs, Mods übersichtlicher, Roblox auf der Startseite, echte Spielzeit (2026-12-09)
 
 - **Nur echtes Spielen zählt:** Ein Spiel gilt nur als „läuft“, solange es ein sichtbares Fenster hat. Programme, die

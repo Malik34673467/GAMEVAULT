@@ -56,6 +56,15 @@ import type {
   Platform,
   SettingKey,
   Settings,
+  CleanupGroup,
+  CleanupReport,
+  Drive,
+  GameStorage,
+  HwHistoryPoint,
+  HwSnapshot,
+  SessionWithHardware,
+  StorageAlert,
+  SystemInfo,
 } from "../types/api";
 
 export class ApiError extends Error {
@@ -160,6 +169,25 @@ export const api = {
   shellTestNotification: () => call<void>("shell_test_notification"),
   appQuit: () => call<void>("app_quit"),
   robloxAdd: (input: string) => call<number>("roblox_add", { input }),
+  epicCatalogStatus: () =>
+    call<{ caches: { path: string; exists: boolean; items: number }[]; epicGames: number; matched: number; unmatched: string[] }>("epic_catalog_status"),
+  // Hardware & storage
+  hwInfo: () => call<SystemInfo>("hw_info"),
+  hwSample: () => call<HwSnapshot>("hw_sample"),
+  hwHistory: (range: "30m" | "1h" | "24h" | "7d") => call<HwHistoryPoint[]>("hw_history", { range }),
+  hwSessions: () => call<SessionWithHardware[]>("hw_sessions"),
+  hwHistoryClear: () => call<void>("hw_history_clear"),
+  storageDrives: () => call<Drive[]>("storage_drives"),
+  storageScanStart: (path: string) => call<void>("storage_scan_start", { path }),
+  storageScanCancel: () => call<void>("storage_scan_cancel"),
+  storageScanRunning: () => call<boolean>("storage_scan_running"),
+  storageGames: () => call<GameStorage[]>("storage_games"),
+  storageMeasureGames: (gameId: number | null) => call<void>("storage_measure_games", { gameId }),
+  storageMeasureCancel: () => call<void>("storage_measure_cancel"),
+  storageCleanupPreview: () => call<CleanupGroup[]>("storage_cleanup_preview"),
+  storageCleanup: (paths: string[]) => call<CleanupReport>("storage_cleanup", { paths }),
+  storageAlerts: () => call<StorageAlert[]>("storage_alerts"),
+  openInExplorer: (path: string) => call<void>("open_in_explorer", { path }),
   // Saves & mods
   foldersOverview: () => call<GameWithFolders[]>("folders_overview"),
   foldersList: (gameId: number, kind: FolderKind) => call<GameFolder[]>("folders_list", { gameId, kind }),

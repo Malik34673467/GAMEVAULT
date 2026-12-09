@@ -49,6 +49,14 @@ export const DEFAULT_SETTINGS: Settings = {
   uiDensity: "comfortable",
   saveBackupAuto: true,
   saveBackupKeep: 10,
+  hwWidgets: ["cpu", "gpu", "ram", "temps", "cores", "fps", "system"],
+  hwIntervalSec: 1,
+  hwHistory: false,
+  hwHistoryIntervalSec: 30,
+  hwRetentionDays: 14,
+  storageAlerts: true,
+  storageMinFreeGb: 20,
+  storageMinFreePct: 10,
 };
 
 /** Settings that the desktop shell (tray, autostart, shortcut) must re-read. */
