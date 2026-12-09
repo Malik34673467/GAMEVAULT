@@ -215,6 +215,7 @@ pub fn run() {
             saves_cmds::save_backup_delete,
             saves_cmds::save_backups_open,
             saves_cmds::mods_list,
+            saves_cmds::mods_detect,
             saves_cmds::mod_set_enabled,
             saves_cmds::mods_install,
             saves_cmds::mod_remove,

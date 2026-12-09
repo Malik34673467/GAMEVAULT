@@ -36,6 +36,7 @@ import type {
   GameWithFolders,
   SaveBackup,
   ModEntry,
+  GameModSuggestions,
   UpdateInfo,
   UpdateStatus,
   ArtworkKind,
@@ -160,7 +161,9 @@ export const api = {
   // Saves & mods
   foldersOverview: () => call<GameWithFolders[]>("folders_overview"),
   foldersList: (gameId: number, kind: FolderKind) => call<GameFolder[]>("folders_list", { gameId, kind }),
-  folderAdd: (gameId: number, kind: FolderKind, path: string) => call<GameFolder>("folder_add", { gameId, kind, path }),
+  folderAdd: (gameId: number, kind: FolderKind, path: string, pattern: string | null = null, label: string | null = null) =>
+    call<GameFolder>("folder_add", { gameId, kind, path, pattern, label }),
+  modsDetect: (gameId: number | null) => call<GameModSuggestions[]>("mods_detect", { gameId }),
   folderRemove: (id: number) => call<void>("folder_remove", { id }),
   folderOpen: (id: number) => call<void>("folder_open", { id }),
   saveSuggestions: (gameId: number) => call<string[]>("save_suggestions", { gameId }),

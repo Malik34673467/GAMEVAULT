@@ -46,6 +46,43 @@ pub fn player_installed(dirs: &[PathBuf]) -> bool {
     })
 }
 
+/// The newest installed `RobloxPlayerBeta.exe` (Roblox updates into new version folders).
+pub fn player_exe(dirs: &[PathBuf]) -> Option<PathBuf> {
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for d in dirs {
+        let Ok(rd) = std::fs::read_dir(d.join("Versions")) else {
+            continue;
+        };
+        for v in rd.flatten() {
+            let exe = v.path().join("RobloxPlayerBeta.exe");
+            if let Ok(m) = std::fs::metadata(&exe) {
+                let t = m.modified().unwrap_or(std::time::UNIX_EPOCH);
+                if best.as_ref().map(|(bt, _)| t > *bt).unwrap_or(true) {
+                    best = Some((t, exe));
+                }
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// External ID of the Roblox app itself (experiences use their place ID).
+pub const APP_ID: &str = "app";
+
+/// The Roblox app itself – experiences are grouped under it in GAMEVAULT.
+pub fn app_entry(exe: &Path) -> DetectedGame {
+    DetectedGame {
+        platform_id: ID.into(),
+        external_id: APP_ID.into(),
+        title: "Roblox".into(),
+        install_dir: None,
+        executable: Some(exe.to_string_lossy().into_owned()),
+        working_dir: exe.parent().map(|p| p.to_string_lossy().into_owned()),
+        launch_uri: None,
+        size_bytes: None,
+    }
+}
+
 /// Log files (newest last). Roblox itself deletes old logs after a while.
 pub fn log_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut out: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
@@ -223,7 +260,11 @@ pub fn detect_in(dirs: &[PathBuf]) -> (AdapterResult, Vec<(String, Visit)>) {
     }
     let visits = read_visits(dirs);
     let plain: Vec<Visit> = visits.iter().map(|(_, v)| v.clone()).collect();
-    (AdapterResult::found(ID, from_visits(&plain), 0), visits)
+    let mut games = from_visits(&plain);
+    if let Some(exe) = player_exe(dirs) {
+        games.insert(0, app_entry(&exe));
+    }
+    (AdapterResult::found(ID, games, 0), visits)
 }
 
 pub fn detect() -> AdapterResult {
@@ -322,7 +363,14 @@ mod tests {
         std::fs::write(root.join("logs").join("0.650_Studio_x.log"), LOG).unwrap();
         let (r, visits) = detect_in(&data_dirs(tmp.path()));
         assert_eq!(r.status, DetectStatus::Found);
-        assert_eq!(r.games.len(), 2);
+        assert_eq!(r.games.len(), 3, "the Roblox app + two experiences");
+        let app = r.games.iter().find(|g| g.external_id == APP_ID).unwrap();
+        assert_eq!(app.title, "Roblox");
+        assert!(app
+            .executable
+            .as_deref()
+            .unwrap()
+            .ends_with("RobloxPlayerBeta.exe"));
         assert_eq!(visits.len(), 2, "studio logs are ignored");
         let (none, _) = detect_in(&[]);
         assert_eq!(none.status, DetectStatus::NotInstalled);

@@ -35,6 +35,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "roblox_mods_saves",
         sql: include_str!("../../migrations/0004_roblox_mods_saves.sql"),
     },
+    Migration {
+        version: 5,
+        name: "mod_detection",
+        sql: include_str!("../../migrations/0005_mod_detection.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

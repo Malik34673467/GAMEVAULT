@@ -118,6 +118,7 @@ fn harness() -> Harness {
             crate::saves_cmds::save_backups_list,
             crate::saves_cmds::save_backup_delete,
             crate::saves_cmds::mods_list,
+            crate::saves_cmds::mods_detect,
             crate::saves_cmds::mod_set_enabled,
             crate::saves_cmds::mods_install,
             crate::saves_cmds::mod_notes,

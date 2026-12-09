@@ -226,6 +226,9 @@ const en: Translations = {
     collectionCoverAuto: "Automatic",
   },
   game: {
+    robloxExperiences: "Roblox experiences ({n})",
+    robloxAdd: "Add experience",
+    robloxNone: "No Roblox experiences yet. Played ones are found automatically at the next scan; add others by link.",
     install: "Install",
     installViaSteam: "Steam opens the installation of “{title}”.",
     playtimeSources: "GAMEVAULT: {tracked} · Steam: {steam}",
@@ -632,6 +635,7 @@ const en: Translations = {
     loadMore: "Load more",
   },
   folders: {
+    onlyFiles: "only: {files}",
     chooseGame: "Choose a game …",
     withSaves: "With save folder",
     withMods: "With mod folder",
@@ -666,6 +670,17 @@ const en: Translations = {
     vaultText: "Your library, play times, collections and settings. Backed up automatically every day.",
   },
   modsPage: {
+    detect: {
+      button: "Detect mods",
+      title: "Mods found",
+      forGame: "Found for this game",
+      text: "GAMEVAULT found known mod loaders and mod folders in your game folders. \"Use\" adds the folder – in the game's main folder only the detected mod files count, game files stay untouched.",
+      none: "No mods were found in the folders of your installed games.",
+      count: "{n} found",
+      take: "Use",
+      already: "Added",
+      added: "Mod folder added ({n} mods).",
+    },
     title: "Mods",
     subtitle: "Turn mods on and off per game, add new ones and keep notes.",
     pickGame: "Choose a game above.",
@@ -892,6 +907,7 @@ const en: Translations = {
     startupText: "Your data was not changed. Check the logs or restart GAMEVAULT.",
     technical: "Technical details",
     reasons: {
+      not_a_mod: "That is a game file, not a mod – GAMEVAULT does not touch it.",
       invalid_roblox_link: "That is not a valid Roblox link or place ID.",
       roblox_not_found: "Roblox does not know this game.",
       folder_missing: "This folder does not exist.",

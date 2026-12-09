@@ -89,12 +89,12 @@ Unter **Actions** im Repo siehst du den Build (ca. 10–20 Minuten). Danach gibt
 1. Versionsnummer erhöhen (macht normalerweise Claude): `package.json`, `src-tauri\tauri.conf.json`, `src-tauri\Cargo.toml`
 2. ```powershell
    git add .
-   git commit -m "GAMEVAULT 0.5.0"
+   git commit -m "GAMEVAULT 0.5.1"
    git push
-   git tag v0.5.0
-   git push origin v0.5.0
+   git tag v0.5.1
+   git push origin v0.5.1
    ```
-3. Nach dem Build meldet deine App: „GAMEVAULT 0.5.0 ist verfügbar“.
+3. Nach dem Build meldet deine App: „GAMEVAULT 0.5.1 ist verfügbar“.
 
 > Tipp: Wenn du GitHub unter claude.ai → Einstellungen → Connectors verbindest, kann Claude Schritt 5 und
 > neue Versionen direkt für dich hochladen.

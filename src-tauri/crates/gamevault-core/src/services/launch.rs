@@ -97,13 +97,49 @@ pub fn launch(db: &Database, guard: &LaunchGuard, game_id: i64) -> CoreResult<La
 }
 
 /// Hands a validated launcher link to Windows, which passes it to the
-/// registered launcher (Steam, Epic …). No shell is involved.
+/// registered launcher (Steam, Epic, Roblox …). No command line is involved.
+///
+/// `ShellExecuteW` is used instead of `explorer.exe <link>`: Explorer treats links
+/// with `?`, `&` or `%3A` (Epic, Roblox) like a path and just opens a folder window.
+#[cfg(windows)]
 pub fn system_open_uri(uri: &str) -> std::io::Result<()> {
-    #[cfg(windows)]
-    let mut cmd = Command::new("explorer.exe");
-    #[cfg(not(windows))]
-    let mut cmd = Command::new("xdg-open");
-    cmd.arg(uri).spawn().map(|_| ())
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let wide = |s: &str| -> Vec<u16> {
+        std::ffi::OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    };
+    let op = wide("open");
+    let file = wide(uri);
+    // SAFETY: both strings are NUL-terminated UTF-16 buffers that live until the call returns.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Values up to 32 are error codes (e.g. 31 = no program registered for this link).
+    let code = result as isize;
+    if code > 32 {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "ShellExecuteW failed ({code})"
+        )))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn system_open_uri(uri: &str) -> std::io::Result<()> {
+    Command::new("xdg-open").arg(uri).spawn().map(|_| ())
 }
 
 /// Launch with a custom watch window and URI opener (used by tests).

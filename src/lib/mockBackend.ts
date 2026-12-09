@@ -330,6 +330,7 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
   save_backup_delete: () => undefined,
   save_backups_open: () => undefined,
   mods_list: () => [],
+  mods_detect: () => [],
   mod_set_enabled: () => undefined,
   mods_install: () => 0,
   mod_remove: () => "",

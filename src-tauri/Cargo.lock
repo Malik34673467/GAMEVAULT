@@ -1302,7 +1302,7 @@ dependencies = [
 
 [[package]]
 name = "gamevault"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "gamevault-core",
  "keyring",
@@ -1325,7 +1325,7 @@ dependencies = [
 
 [[package]]
 name = "gamevault-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "image",
  "log",
@@ -1337,6 +1337,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "ureq",
+ "windows-sys 0.61.2",
  "winreg",
  "zip 2.6.1",
 ]

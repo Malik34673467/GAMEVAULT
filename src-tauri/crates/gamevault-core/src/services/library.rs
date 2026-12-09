@@ -138,6 +138,19 @@ pub fn query_games(db: &Database, q: &GameQuery) -> CoreResult<Vec<GameSummary>>
     if q.recently_added {
         where_parts.push("created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-14 days')".into());
     }
+    let searching = q
+        .search
+        .as_deref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    if q.group_roblox && !searching && !q.platforms.iter().any(|p| p == "roblox") {
+        where_parts.push(
+            // Only when the Roblox app itself is in the library – otherwise they would vanish.
+            "(NOT EXISTS (SELECT 1 FROM games WHERE platform_id = 'roblox' AND platform_game_id = 'app')
+              OR id NOT IN (SELECT id FROM games WHERE platform_id = 'roblox' AND COALESCE(platform_game_id, '') <> 'app'))"
+                .into(),
+        );
+    }
     if !q.platforms.is_empty() {
         where_parts.push(format!(
             "platform_id IN ({})",

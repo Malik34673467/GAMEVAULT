@@ -251,6 +251,21 @@ pub fn sync_visits(db: &Database, visits: &[(String, Visit)]) -> CoreResult<usiz
             OR external_playtime.last_played_at IS NOT excluded.last_played_at",
         [],
     )?;
+    // The Roblox app itself shows the time of all experiences together.
+    added += tx.execute(
+        "INSERT INTO external_playtime(game_id, source, minutes, last_played_at)
+         SELECT g.id, 'roblox', (SELECT CAST(COALESCE(SUM(seconds), 0) / 60 AS INTEGER) FROM roblox_visits),
+                (SELECT strftime('%Y-%m-%dT%H:%M:%fZ', MAX(started_at + seconds), 'unixepoch') FROM roblox_visits)
+         FROM games g
+         WHERE g.platform_id = 'roblox' AND g.platform_game_id = 'app'
+           AND EXISTS (SELECT 1 FROM roblox_visits)
+         ON CONFLICT(game_id, source) DO UPDATE SET minutes = excluded.minutes,
+           last_played_at = excluded.last_played_at,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE external_playtime.minutes <> excluded.minutes
+            OR external_playtime.last_played_at IS NOT excluded.last_played_at",
+        [],
+    )?;
     tx.commit()?;
     Ok(added)
 }
@@ -543,5 +558,64 @@ mod tests {
         assert!(add_by_input(&db, &http, "https://example.com/x").is_err());
         let g = library::get_game(&db, id).unwrap();
         assert_eq!(g.summary.title, "Obby Run");
+    }
+
+    #[test]
+    fn experiences_are_grouped_under_the_roblox_app() {
+        let db = Database::open_in_memory().unwrap();
+        let http = api();
+        let mut conn = db.conn().unwrap();
+        let tx = conn.transaction().unwrap();
+        let mut rep = ImportReport::default();
+        let app = platforms::import_one(
+            &tx,
+            &roblox::app_entry(Path::new("C:/R/Versions/v1/RobloxPlayerBeta.exe")),
+            None,
+            &mut rep,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        drop(conn);
+        add_by_input(&db, &http, "111").unwrap();
+        sync_visits(
+            &db,
+            &[(
+                "a.log".into(),
+                Visit {
+                    place_id: "100".into(),
+                    universe_id: None,
+                    started: 0,
+                    ended: 3600,
+                },
+            )],
+        )
+        .unwrap();
+        let q = |group: bool, platforms: Vec<String>| {
+            library::query_games(
+                &db,
+                &crate::models::GameQuery {
+                    group_roblox: group,
+                    platforms,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .into_iter()
+            .map(|g| g.title)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(q(true, vec![]), vec!["Roblox"]);
+        assert_eq!(q(false, vec![]).len(), 2);
+        assert_eq!(
+            q(true, vec!["roblox".into()]).len(),
+            2,
+            "Roblox filter shows the experiences"
+        );
+        let a = library::get_game(&db, app).unwrap();
+        assert_eq!(
+            a.external_playtime_seconds,
+            Some(3600),
+            "the app shows the time of all experiences"
+        );
     }
 }

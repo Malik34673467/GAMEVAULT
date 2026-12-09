@@ -49,6 +49,47 @@ pub struct GameFolder {
     pub kind: FolderKind,
     pub path: String,
     pub exists: bool,
+    /// Only names matching this list count as mods (`*.asi;dinput8.dll`), e.g. in a game's main folder.
+    pub pattern: Option<String>,
+    /// What was detected there (e.g. "Script Hook V / ASI").
+    pub label: Option<String>,
+}
+
+/// Case-insensitive match against a `;`-separated list with `*` wildcards.
+pub fn matches_pattern(pattern: &str, name: &str) -> bool {
+    let name = name.to_lowercase();
+    pattern
+        .split(';')
+        .map(|p| p.trim().to_lowercase())
+        .filter(|p| !p.is_empty())
+        .any(|p| glob(&p, &name))
+}
+
+fn glob(p: &str, s: &str) -> bool {
+    let parts: Vec<&str> = p.split('*').collect();
+    if parts.len() == 1 {
+        return p == s;
+    }
+    let (first, last) = (parts[0], parts[parts.len() - 1]);
+    if !s.starts_with(first) || !s.ends_with(last) || s.len() < first.len() + last.len() {
+        return false;
+    }
+    let mut rest = &s[first.len()..s.len() - last.len()];
+    for mid in &parts[1..parts.len() - 1] {
+        match rest.find(mid) {
+            Some(i) => rest = &rest[i + mid.len()..],
+            None => return false,
+        }
+    }
+    true
+}
+
+fn valid_pattern(p: &str) -> bool {
+    !p.trim().is_empty()
+        && p.len() <= 300
+        && !p.contains(['/', '\\', ':', '"', '<', '>', '|', '?'])
+        && p.split(';')
+            .all(|x| x.trim() != "*" && !x.trim().is_empty())
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -115,7 +156,7 @@ fn game_title(db: &Database, game_id: i64) -> CoreResult<String> {
 pub fn folders(db: &Database, game_id: i64, kind: FolderKind) -> CoreResult<Vec<GameFolder>> {
     let conn = db.conn()?;
     let mut stmt = conn.prepare(
-        "SELECT id, game_id, path FROM game_folders WHERE game_id = ?1 AND kind = ?2 ORDER BY id",
+        "SELECT id, game_id, path, pattern, label FROM game_folders WHERE game_id = ?1 AND kind = ?2 ORDER BY id",
     )?;
     let rows = stmt.query_map(params![game_id, kind.as_str()], |r| {
         let path: String = r.get(2)?;
@@ -125,6 +166,8 @@ pub fn folders(db: &Database, game_id: i64, kind: FolderKind) -> CoreResult<Vec<
             kind,
             exists: Path::new(&path).is_dir(),
             path,
+            pattern: r.get(3)?,
+            label: r.get(4)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -162,14 +205,24 @@ pub fn add_folder(
     game_id: i64,
     kind: FolderKind,
     path: &str,
+    pattern: Option<&str>,
+    label: Option<&str>,
 ) -> CoreResult<GameFolder> {
     game_title(db, game_id)?;
     let p = check_folder(path)?;
+    if let Some(pat) = pattern {
+        if !valid_pattern(pat) {
+            return Err(CoreError::validation("pattern", "invalid"));
+        }
+    }
+    let label = label.map(|l| l.chars().take(80).collect::<String>());
     let text = p.to_string_lossy().into_owned();
     let conn = db.conn()?;
     conn.execute(
-        "INSERT OR IGNORE INTO game_folders(game_id, kind, path) VALUES (?1, ?2, ?3)",
-        params![game_id, kind.as_str(), text],
+        "INSERT INTO game_folders(game_id, kind, path, pattern, label) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(game_id, kind, path) DO UPDATE SET pattern = excluded.pattern,
+           label = COALESCE(excluded.label, label)",
+        params![game_id, kind.as_str(), text, pattern, label],
     )?;
     let id: i64 = conn.query_row(
         "SELECT id FROM game_folders WHERE game_id = ?1 AND kind = ?2 AND path = ?3",
@@ -182,6 +235,8 @@ pub fn add_folder(
         kind,
         path: text,
         exists: true,
+        pattern: pattern.map(str::to_string),
+        label,
     })
 }
 
@@ -615,9 +670,14 @@ pub fn list_mods(db: &Database, game_id: i64) -> CoreResult<Vec<ModEntry>> {
         let base = PathBuf::from(&f.path);
         for (dir, enabled) in [(base.clone(), true), (base.join(DISABLED_DIR), false)] {
             for e in entries(&dir) {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if let Some(p) = &f.pattern {
+                    if !matches_pattern(p, &name) {
+                        continue;
+                    }
+                }
                 let meta = e.metadata().ok();
                 let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
-                let name = e.file_name().to_string_lossy().into_owned();
                 out.push(ModEntry {
                     folder_id: f.id,
                     folder: f.path.clone(),
@@ -643,11 +703,27 @@ pub fn list_mods(db: &Database, game_id: i64) -> CoreResult<Vec<ModEntry>> {
 }
 
 fn mod_folder(db: &Database, game_id: i64, folder_id: i64) -> CoreResult<PathBuf> {
+    Ok(PathBuf::from(
+        mod_folder_entry(db, game_id, folder_id)?.path,
+    ))
+}
+
+fn mod_folder_entry(db: &Database, game_id: i64, folder_id: i64) -> CoreResult<GameFolder> {
     folders(db, game_id, FolderKind::Mods)?
         .into_iter()
         .find(|f| f.id == folder_id && f.exists)
-        .map(|f| PathBuf::from(f.path))
         .ok_or_else(|| CoreError::not_found("folder", folder_id))
+}
+
+/// In a folder with a name list, only listed names may be moved (never game files).
+fn check_allowed(db: &Database, game_id: i64, folder_id: i64, name: &str) -> CoreResult<PathBuf> {
+    let f = mod_folder_entry(db, game_id, folder_id)?;
+    if let Some(p) = &f.pattern {
+        if !matches_pattern(p, name) {
+            return Err(CoreError::validation("name", "not_a_mod"));
+        }
+    }
+    Ok(PathBuf::from(f.path))
 }
 
 fn check_mod_name(name: &str) -> CoreResult<()> {
@@ -671,7 +747,7 @@ pub fn set_mod_enabled(
     enabled: bool,
 ) -> CoreResult<()> {
     check_mod_name(name)?;
-    let base = mod_folder(db, game_id, folder_id)?;
+    let base = check_allowed(db, game_id, folder_id, name)?;
     let off = base.join(DISABLED_DIR);
     let (from, to) = if enabled {
         (off.join(name), base.join(name))
@@ -775,7 +851,7 @@ pub fn remove_mod(
     removed_root: &Path,
 ) -> CoreResult<String> {
     check_mod_name(name)?;
-    let base = mod_folder(db, game_id, folder_id)?;
+    let base = check_allowed(db, game_id, folder_id, name)?;
     let from = [base.join(name), base.join(DISABLED_DIR).join(name)]
         .into_iter()
         .find(|p| p.exists())
@@ -845,7 +921,15 @@ mod tests {
             create_save_backup(&db, &root, id, "manual").is_err(),
             "no folder yet"
         );
-        add_folder(&db, id, FolderKind::Saves, saves.to_str().unwrap()).unwrap();
+        add_folder(
+            &db,
+            id,
+            FolderKind::Saves,
+            saves.to_str().unwrap(),
+            None,
+            None,
+        )
+        .unwrap();
         let b = create_save_backup(&db, &root, id, "manual").unwrap();
         assert_eq!(b.files, 1);
 
@@ -891,7 +975,15 @@ mod tests {
         let mods = tmp.path().join("game").join("lml");
         fs::create_dir_all(mods.join("Better Horses")).unwrap();
         fs::write(mods.join("Better Horses").join("install.xml"), b"<x/>").unwrap();
-        let f = add_folder(&db, id, FolderKind::Mods, mods.to_str().unwrap()).unwrap();
+        let f = add_folder(
+            &db,
+            id,
+            FolderKind::Mods,
+            mods.to_str().unwrap(),
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(list_mods(&db, id).unwrap().len(), 1);
 
         set_mod_enabled(&db, id, f.id, "Better Horses", false).unwrap();
@@ -922,6 +1014,6 @@ mod tests {
         let moved = remove_mod(&db, id, f.id, "Trainer.asi", &tmp.path().join("removed")).unwrap();
         assert!(Path::new(&moved).is_file());
         assert_eq!(list_mods(&db, id).unwrap().len(), 1);
-        assert!(add_folder(&db, id, FolderKind::Mods, "/").is_err());
+        assert!(add_folder(&db, id, FolderKind::Mods, "/", None, None).is_err());
     }
 }

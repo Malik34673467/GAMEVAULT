@@ -56,12 +56,12 @@ export function buildQuery(view: LibraryView, f: LibraryFilters): GameQuery {
   };
   switch (view.kind) {
     case "favorites": q.favoritesOnly = true; break;
-    case "installed": q.installed = true; break;
-    case "notInstalled": q.installed = false; break;
+    case "installed": q.installed = true; q.groupRoblox = true; break;
+    case "notInstalled": q.installed = false; q.groupRoblox = true; break;
     case "recentlyPlayed": q.recentlyPlayed = true; break;
     case "recentlyAdded": q.recentlyAdded = true; break;
     case "collection": q.collectionId = view.id; break;
-    case "all": break;
+    case "all": q.groupRoblox = true; break;
   }
   switch (f.playtime) {
     case "none": q.maxPlaytimeMinutes = 0; break;

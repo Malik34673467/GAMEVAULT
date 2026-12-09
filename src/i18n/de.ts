@@ -227,6 +227,9 @@ const de = {
     collectionCoverAuto: "Automatisch",
   },
   game: {
+    robloxExperiences: "Roblox-Erlebnisse ({n})",
+    robloxAdd: "Erlebnis hinzufügen",
+    robloxNone: "Noch keine Roblox-Erlebnisse. Gespielte werden beim nächsten Suchen automatisch gefunden, andere fügst du per Link hinzu.",
     install: "Installieren",
     installViaSteam: "Steam öffnet die Installation von „{title}“.",
     playtimeSources: "GAMEVAULT: {tracked} · Steam: {steam}",
@@ -633,6 +636,7 @@ const de = {
     loadMore: "Mehr laden",
   },
   folders: {
+    onlyFiles: "nur: {files}",
     chooseGame: "Spiel auswählen …",
     withSaves: "Mit Spielstand-Ordner",
     withMods: "Mit Mod-Ordner",
@@ -667,6 +671,17 @@ const de = {
     vaultText: "Deine Bibliothek, Spielzeiten, Sammlungen und Einstellungen. Wird täglich automatisch gesichert.",
   },
   modsPage: {
+    detect: {
+      button: "Mods erkennen",
+      title: "Gefundene Mods",
+      forGame: "Für dieses Spiel gefunden",
+      text: "GAMEVAULT hat in den Spielordnern bekannte Mod-Loader und Mod-Ordner gefunden. „Übernehmen“ trägt den Ordner ein – im Hauptordner des Spiels zählen nur die gefundenen Mod-Dateien, Spieldateien bleiben unangetastet.",
+      none: "In den Ordnern deiner installierten Spiele wurden keine Mods gefunden.",
+      count: "{n} gefunden",
+      take: "Übernehmen",
+      already: "Eingetragen",
+      added: "Mod-Ordner übernommen ({n} Mods).",
+    },
     title: "Mods",
     subtitle: "Mods pro Spiel an- und ausschalten, hinzufügen und mit Notizen versehen.",
     pickGame: "Wähle oben ein Spiel aus.",
@@ -893,6 +908,7 @@ const de = {
     startupText: "Deine Daten wurden nicht verändert. Prüfe die Protokolle oder starte GAMEVAULT neu.",
     technical: "Technische Details",
     reasons: {
+      not_a_mod: "Das ist eine Spieldatei, keine Mod – GAMEVAULT verändert sie nicht.",
       invalid_roblox_link: "Das ist kein gültiger Roblox-Link und keine Place-ID.",
       roblox_not_found: "Roblox kennt dieses Spiel nicht.",
       folder_missing: "Dieser Ordner existiert nicht.",

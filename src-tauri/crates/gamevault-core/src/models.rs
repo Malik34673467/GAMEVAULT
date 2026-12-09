@@ -217,6 +217,9 @@ pub struct GameQuery {
     pub sort_dir: SortDir,
     #[serde(default)]
     pub limit: Option<i64>,
+    /// Shows Roblox experiences only under the Roblox app (unless searched or filtered for Roblox).
+    #[serde(default)]
+    pub group_roblox: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

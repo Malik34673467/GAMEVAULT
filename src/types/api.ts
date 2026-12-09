@@ -116,6 +116,8 @@ export interface GameQuery {
   sort?: SortField;
   sortDir?: SortDir;
   limit?: number | null;
+  /** Roblox experiences only appear under the Roblox app. */
+  groupRoblox?: boolean;
 }
 
 export interface MostPlayed {
@@ -705,6 +707,24 @@ export interface GameFolder {
   kind: FolderKind;
   path: string;
   exists: boolean;
+  pattern: string | null;
+  label: string | null;
+}
+
+export interface ModSuggestion {
+  path: string;
+  pattern: string | null;
+  label: string;
+  mods: number;
+  examples: string[];
+  alreadyAdded: boolean;
+}
+
+export interface GameModSuggestions {
+  gameId: number;
+  title: string;
+  installDir: string;
+  suggestions: ModSuggestion[];
 }
 
 export interface GameWithFolders {

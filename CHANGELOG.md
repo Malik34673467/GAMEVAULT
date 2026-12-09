@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.1 – Mod-Erkennung, Roblox gruppiert, Start-Korrektur (2026-12-09)
+
+- **Start über Launcher-Links repariert:** Epic- und Roblox-Spiele öffneten nur den Explorer. GAMEVAULT gibt Links jetzt
+  direkt an Windows weiter (wie ein Doppelklick auf den Link), statt sie über `explorer.exe` zu öffnen
+- **Mod-Erkennung:** „Mods erkennen“ durchsucht die Ordner aller installierten Spiele nach bekannten Mod-Loadern und
+  Mod-Ordnern – u. a. Lenny's Mod Loader (`lml`), Script Hook V/RDR2, ASI-Plugins, OpenIV, ReShade, ENB, BepInEx,
+  MelonLoader, Cyberpunk (Archive-Mods, Cyber Engine Tweaks, redscript, TweakXL, RED4ext), SKSE/F4SE, UE4SS,
+  Unreal-`~mods`, dazu Mod-Ordner von BG3, Sims 4, ETS2/ATS, Cities: Skylines. Mit einem Klick übernommen
+- **Spieldateien sind geschützt:** Im Hauptordner eines Spiels gelten nur die gefundenen Mod-Dateien (z. B. `*.asi`,
+  `dinput8.dll`, `ScriptHookV.dll`) als Mods – alles andere kann GAMEVAULT dort weder ausschalten noch entfernen
+- **Roblox gruppiert:** Roblox selbst ist jetzt ein eigener Eintrag (startet die Roblox-App, zeigt die gesamte
+  Roblox-Spielzeit). Die einzelnen Erlebnisse erscheinen auf seiner Seite statt einzeln in „Alle Spiele“; über den
+  Plattformfilter „Roblox“ oder die Suche sind sie weiter direkt zu finden
+
 ## 0.5.0 – Phasen 7–9, Roblox, Hintergrundbetrieb, Bilder- und Erfolge-Korrekturen (2026-12-09)
 
 ### Korrekturen

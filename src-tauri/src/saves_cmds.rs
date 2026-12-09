@@ -64,9 +64,40 @@ pub async fn folder_add(
     game_id: i64,
     kind: FolderKind,
     path: String,
+    pattern: Option<String>,
+    label: Option<String>,
 ) -> ApiResult<GameFolder> {
     state
-        .with_db(move |db| sm::add_folder(db, game_id, kind, &path))
+        .with_db(move |db| {
+            sm::add_folder(
+                db,
+                game_id,
+                kind,
+                &path,
+                pattern.as_deref(),
+                label.as_deref(),
+            )
+        })
+        .await
+}
+
+/// Looks for mod loaders and mod folders in the install folders (one game or all).
+#[tauri::command]
+pub async fn mods_detect<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    game_id: Option<i64>,
+) -> ApiResult<Vec<gamevault_core::services::mod_detect::GameModSuggestions>> {
+    let p = app.path();
+    let documents = p
+        .document_dir()
+        .or_else(|_| p.home_dir().map(|h| h.join("Documents")))
+        .unwrap_or_default();
+    let local = p.local_data_dir().unwrap_or_default();
+    state
+        .with_db(move |db| {
+            gamevault_core::services::mod_detect::detect(db, game_id, &documents, &local)
+        })
         .await
 }
 

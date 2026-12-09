@@ -22,6 +22,7 @@ pub mod services {
     pub mod launch;
     pub mod library;
     pub mod media;
+    pub mod mod_detect;
     pub mod notifications;
     pub mod platforms;
     pub mod provider;

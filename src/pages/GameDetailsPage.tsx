@@ -27,7 +27,8 @@ import { useLibrary } from "../stores/library";
 import { useNav } from "../stores/nav";
 import { useSettings } from "../stores/settings";
 import { toast } from "../stores/toast";
-import type { CompletionStatus, GameDetails } from "../types/api";
+import type { CompletionStatus, GameDetails, GameSummary } from "../types/api";
+import { GameCard } from "../components/games/GameCard";
 import { GameCover } from "../components/games/GameCover";
 const StatsTab = lazy(() => import("../components/games/StatsTab").then((m) => ({ default: m.StatsTab })));
 import { ChallengeList, GameAchievements } from "../components/insights/AchievementParts";
@@ -269,6 +270,39 @@ function InfoRow({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** On the Roblox app: all Roblox experiences, each with its own play button and time. */
+function RobloxExperiences({ appId }: { appId: number }) {
+  const t = useT();
+  const version = useLibrary((s) => s.version);
+  const [games, setGames] = useState<GameSummary[] | null>(null);
+  useEffect(() => {
+    data
+      .queryGames({ platforms: ["roblox"], sort: "lastPlayed", sortDir: "desc" })
+      .then((list) => setGames(list.filter((g) => g.id !== appId)))
+      .catch(() => setGames([]));
+  }, [version, appId]);
+  const list = games ?? [];
+  return (
+    <section>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h2 className="text-[15px] font-semibold">{t("game.robloxExperiences", { n: list.length })}</h2>
+        <Button size="sm" icon={<Plus className="size-4" />} onClick={() => openDialog({ kind: "import" })}>
+          {t("game.robloxAdd")}
+        </Button>
+      </div>
+      {list.length === 0 ? (
+        <p className="rounded-xl border border-dashed border-line px-5 py-6 text-sm text-muted">{t("game.robloxNone")}</p>
+      ) : (
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-4">
+          {list.map((g) => (
+            <GameCard key={g.id} game={g} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function Overview({ game }: { game: GameDetails }) {
   const t = useT();
   const lang = useLanguage();
@@ -281,6 +315,7 @@ function Overview({ game }: { game: GameDetails }) {
   return (
     <div className="grid grid-cols-1 gap-10 pb-10 xl:grid-cols-[1fr_420px]">
       <div className="min-w-0 space-y-8">
+        {game.platformId === "roblox" && game.platformGameId === "app" && <RobloxExperiences appId={game.id} />}
         <section>
           <h2 className="mb-3 text-[15px] font-semibold">{t("game.about")}</h2>
           {game.description ? (

@@ -53,9 +53,17 @@ function FolderList({ gameId, kind, folders, onChanged }: { gameId: number; kind
       {folders.map((f) => (
         <div key={f.id} className="flex items-center gap-2 rounded-lg border border-line bg-bg-2/60 px-3 py-2">
           <FolderOpen className={cn("size-4 shrink-0", f.exists ? "text-accent" : "text-danger")} />
-          <span className="min-w-0 flex-1 truncate font-mono text-[12px]" title={f.path}>
-            {f.path}
-          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-mono text-[12px]" title={f.path}>
+              {f.path}
+            </p>
+            {(f.label || f.pattern) && (
+              <p className="truncate text-[11px] text-muted" title={f.pattern ?? undefined}>
+                {f.label}
+                {f.pattern && ` · ${t("folders.onlyFiles", { files: f.pattern.split(";").join(", ") })}`}
+              </p>
+            )}
+          </div>
           {!f.exists && <span className="text-[11px] text-danger">{t("folders.missing")}</span>}
           <button type="button" className="rounded p-1 text-muted hover:bg-elevated hover:text-fg" title={t("settings.openFolder")} onClick={() => api.folderOpen(f.id).catch(toast.error)}>
             <FolderOpen className="size-3.5" />
