@@ -498,7 +498,7 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
   minecraft_overview: () => {
     const prof = (id: string, client: string, launcher: string, name: string, version: string, loader: string | null, mods: number, group: string | null = null, managedMods = 0) => ({
       id, client, launcher, name, gameDir: `C:\\Users\\Demo\\${client}\\${name}`, modsDir: mods ? `C:\\Users\\Demo\\${client}\\${name}\\mods` : null,
-      version, loader, loaderVersion: null, lastPlayed: null, mods, modsEnabled: mods, launchDirect: false, launchable: true, sharedWith: [], group, managedMods,
+      version, loader, loaderVersion: null, lastPlayed: null, mods, modsEnabled: mods, launchDirect: false, launchable: true, sharedWith: [], group, managedMods, preselect: false,
     });
     return {
       clients: [
@@ -517,6 +517,13 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
     };
   },
   remote_screen_status: () => null,
+  appearance_set_image: (a) => {
+    const images = { ...((settings.uiImages as Record<string, string>) ?? {}) };
+    if (a.path) images[a.slot as string] = a.path as string;
+    else delete images[a.slot as string];
+    settings.uiImages = images;
+    return (a.path as string | null) ?? null;
+  },
   appearance_set_background: (a) => { settings.uiBackground = (a.path as string | null) ?? null; return settings.uiBackground; },
   remote_usb_status: () => ({ adb: "C:\\Users\\Demo\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe", devices: [{ serial: "R5CT1234ABC", model: "SM S918B", state: "device", reversed: true }], problem: null }),
   remote_screen_stop: () => null,
@@ -530,7 +537,7 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
   minecraft_set_mods_enabled: () => 0,
   minecraft_install_mods: () => [],
   minecraft_remove_mod: () => "",
-  minecraft_launch: () => false,
+  minecraft_launch: () => "launcher",
   minecraft_open_folder: () => null,
   minecraft_dirs: () => [],
   minecraft_dir_add: () => null,

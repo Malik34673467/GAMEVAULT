@@ -304,6 +304,9 @@ export interface Settings {
   uiBackground: string | null;
   uiBackgroundDim: number;
   uiBackgroundBlur: boolean;
+  uiColors: Partial<Record<import("../lib/look").UiColorKey, string>>;
+  uiImages: Partial<Record<import("../lib/look").UiImageSlot, string>>;
+  uiImageDim: number;
   remotePort: number;
   tempAlert: boolean;
   tempLimitC: number;
@@ -900,6 +903,7 @@ export interface MinecraftProfile {
   sharedWith: string[];
   group: string | null;
   managedMods: number;
+  preselect: boolean;
 }
 
 export interface MinecraftOverview {

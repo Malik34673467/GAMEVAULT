@@ -25,6 +25,7 @@ import { useNav } from "../../stores/nav";
 import { useSettings } from "../../stores/settings";
 import { toast } from "../../stores/toast";
 import type { PageName } from "../../types/api";
+import { useSlotImage } from "../../lib/look";
 
 interface NavEntry {
   page: PageName;
@@ -61,6 +62,7 @@ const tools: NavEntry[] = [
 
 export function Sidebar() {
   const t = useT();
+  const picture = useSlotImage("sidebar");
   const collapsed = useSettings((s) => s.values.sidebarCollapsed);
   const setSetting = useSettings((s) => s.set);
   const current = useNav((s) => s.current);
@@ -98,7 +100,7 @@ export function Sidebar() {
   return (
     <aside
       className="flex h-full shrink-0 flex-col border-r border-line bg-sidebar transition-[width] duration-200 ease-out"
-      style={{ width: collapsed ? "var(--gv-sidebar-w-collapsed)" : "var(--gv-sidebar-w)" }}
+      style={{ ...picture, width: collapsed ? "var(--gv-sidebar-w-collapsed)" : "var(--gv-sidebar-w)" }}
     >
       <div data-tauri-drag-region className={cn("flex h-16 shrink-0 items-center gap-2.5", collapsed ? "justify-center" : "px-5")}>
         <img src={logo} alt="" className="pointer-events-none size-8 rounded-lg" />

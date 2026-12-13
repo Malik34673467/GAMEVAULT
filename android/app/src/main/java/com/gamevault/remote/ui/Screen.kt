@@ -108,8 +108,8 @@ abstract class Screen(val act: MainActivity) : RemoteClient.Listener {
 
     /** Big page title with an optional small line above it. */
     fun header(title: String, over: String? = null) = act.vbox {
-        if (over != null) addView(act.text(over.uppercase(), 11.5f, C.accent2, true).apply { letterSpacing = 0.12f })
-        addView(act.text(title, 28f, C.fg, true), lp(top = if (over != null) act.dp(2) else 0))
+        if (over != null) addView(act.text(over.uppercase(), 11f, C.muted, true).apply { letterSpacing = 0.12f })
+        addView(act.text(title, 26f, C.fg, true), lp(top = if (over != null) act.dp(2) else 0))
     }
 
     /** Title with a back button – for pages opened from a tab (Files, PC modules). */
@@ -118,7 +118,7 @@ abstract class Screen(val act: MainActivity) : RemoteClient.Listener {
             gravity = android.view.Gravity.CENTER_VERTICAL
             addView(act.button(S.t("‹ Zurück", "‹ Back"), Style.GHOST) { act.closePage() }.apply { setPadding(act.dp(4), act.dp(8), act.dp(12), act.dp(8)) })
         })
-        addView(act.text(title, 28f, C.fg, true), lp(top = act.dp(4)))
+        addView(act.text(title, 26f, C.fg, true), lp(top = act.dp(4)))
     }
 
     fun confirm(title: String, message: String, yes: String, action: () -> Unit) {

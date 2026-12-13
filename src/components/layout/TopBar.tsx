@@ -11,6 +11,7 @@ import { useNotifications } from "../../stores/notifications";
 import { useSettings } from "../../stores/settings";
 import { IconButton } from "../ui/Button";
 import { GlobalSearch } from "./GlobalSearch";
+import { useSlotImage } from "../../lib/look";
 import type { AppNotification, JobProgress } from "../../types/api";
 
 function Breadcrumb() {
@@ -223,8 +224,9 @@ function JobIndicator() {
 }
 
 export function TopBar() {
+  const picture = useSlotImage("topbar");
   return (
-    <header data-tauri-drag-region className="flex h-16 shrink-0 items-center gap-4 border-b border-line px-4">
+    <header data-tauri-drag-region className="flex h-16 shrink-0 items-center gap-4 border-b border-line px-4" style={picture}>
       <div className="w-64 min-w-0 shrink-0">
         <Breadcrumb />
       </div>

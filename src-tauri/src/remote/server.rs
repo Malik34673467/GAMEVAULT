@@ -349,6 +349,7 @@ async fn connection(
     let device = match s("t").as_str() {
         "hello" => match backend.authenticate(&s("device"), &s("token"), &ip) {
             Some(d) => {
+                log::info!("remote: {} connected from {ip}", d.name);
                 send(json!({ "t": "welcome", "d": backend.welcome(&d) })).await;
                 d
             }

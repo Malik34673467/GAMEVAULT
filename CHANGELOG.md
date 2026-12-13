@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.9.2 – Fehlerbehebung Handy-Navigation (2026-12-14)
+
+- **Behoben:** Die neue Navigationsleiste der Handy-App zog sich über den ganzen Bildschirm und verdeckte alle
+  Seiten (sie wirkten leer, „Mehr“ war nicht erreichbar).
+- Der PC schreibt jetzt auch erfolgreiche Handy-Verbindungen und Kopplungsanfragen ins Protokoll.
+- **Handy-App im Look der Desktop-App:** ruhigere Flächen, deutlich weniger runde Ecken, Symbole in eckigen
+  Kacheln, Abschnittstitel wie am PC, schwebende Leiste unten.
+- **Desktop: viel mehr Farben** (Einstellungen → Darstellung → Farben): Hintergrund, Felder, Seitenleiste, Karten,
+  Menüs, Rahmen, Text, Nebentext, dezenter Text, heller Akzent und die Statusfarben – jede einzeln, mit Zurücksetzen.
+- **Desktop: eigene Bilder für einzelne Bereiche:** Seitenleiste, obere Leiste, Banner auf der Startseite
+  (mit Begrüßung) sowie Fenster und Dialoge – abgedunkelt, damit Text lesbar bleibt.
+- **Minecraft: Profil direkt starten** auch beim **offiziellen Launcher**: er öffnet sich mit dem gewählten Profil
+  schon ausgewählt, du klickst nur noch „Spielen“. Prism, PolyMC, MultiMC und ATLauncher starten das Profil weiterhin
+  ganz direkt. NoRisk, LabyMod, CurseForge, Modrinth, Badlion und Lunar bieten von außen keinen Profil-Start an –
+  dort öffnet sich der Launcher.
+
 ## 0.9.1 – Verbindung repariert, Kabel, 120 fps, neues Design (2026-12-14)
 
 ### Handy-Verbindung

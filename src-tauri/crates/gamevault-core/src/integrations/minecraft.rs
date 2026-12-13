@@ -76,6 +76,12 @@ pub struct McProfile {
     pub group: Option<String>,
     /// Mods the launcher itself manages (NoRisk) – shown, but switched in the launcher.
     pub managed_mods: usize,
+    /// The launcher opens with exactly this profile chosen (official launcher) –
+    /// only "Play" is left to click.
+    pub preselect: bool,
+    /// Where the launcher keeps its profile list and the key of this profile.
+    #[serde(skip)]
+    pub preselect_key: Option<(PathBuf, String)>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -229,6 +235,7 @@ struct Draft {
     mods_dir: Option<Option<PathBuf>>,
     group: Option<String>,
     managed_mods: usize,
+    preselect_key: Option<(PathBuf, String)>,
 }
 
 fn draft(client: &'static str, launcher: &str, name: String, game_dir: PathBuf) -> Draft {
@@ -245,6 +252,7 @@ fn draft(client: &'static str, launcher: &str, name: String, game_dir: PathBuf) 
         mods_dir: None,
         group: None,
         managed_mods: 0,
+        preselect_key: None,
     }
 }
 
@@ -288,6 +296,7 @@ fn official(dot_minecraft: &Path, out: &mut Vec<Draft>) {
         d.loader = loader;
         d.loader_version = lv;
         d.last_played = s(p, "lastUsed").filter(|x| !x.starts_with("1970"));
+        d.preselect_key = Some((dot_minecraft.join("launcher_profiles.json"), key.clone()));
         out.push(d);
     }
 }
@@ -1226,6 +1235,8 @@ pub fn scan(env: &McEnv) -> McOverview {
                 shared_with,
                 group: d.group,
                 managed_mods: d.managed_mods,
+                preselect: d.preselect_key.is_some() && launchable_for(d.client, has_exe, env),
+                preselect_key: d.preselect_key,
             }
         })
         .collect();
@@ -1310,6 +1321,49 @@ pub fn launch_command(env: &McEnv, p: &McProfile) -> CoreResult<(PathBuf, Vec<St
         ));
     }
     Err(CoreError::validation("minecraft", "no_launcher"))
+}
+
+fn launchable_for(client: &str, has_exe: bool, env: &McEnv) -> bool {
+    has_exe || (client == "official" && store_installed(env))
+}
+
+/// Official launcher: marks the profile as "last used", so the launcher opens with it
+/// chosen. The profile list is backed up once and written atomically; nothing else in
+/// it changes.
+pub fn preselect(p: &McProfile) -> CoreResult<bool> {
+    let Some((file, key)) = &p.preselect_key else {
+        return Ok(false);
+    };
+    let raw = fs::read(file)?;
+    let mut v: Value =
+        serde_json::from_str(String::from_utf8_lossy(&raw).trim_start_matches('\u{feff}'))
+            .map_err(|_| CoreError::validation("minecraft", "launcher_profiles_unreadable"))?;
+    let Some(entry) = v
+        .get_mut("profiles")
+        .and_then(|p| p.get_mut(key))
+        .and_then(Value::as_object_mut)
+    else {
+        return Ok(false);
+    };
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    // The launcher writes e.g. "2026-12-01T10:00:00.000Z".
+    let iso = crate::services::media::unix_to_iso(secs);
+    let stamp = format!(
+        "{}.000Z",
+        iso.trim_end_matches('Z').split('.').next().unwrap_or(&iso)
+    );
+    entry.insert("lastUsed".into(), Value::String(stamp));
+    let backup = file.with_extension("json.gamevault-backup");
+    if !backup.exists() {
+        let _ = fs::write(&backup, &raw);
+    }
+    let tmp = file.with_extension("json.gamevault-tmp");
+    fs::write(&tmp, serde_json::to_vec_pretty(&v).unwrap_or_default())?;
+    fs::rename(&tmp, file)?;
+    Ok(true)
 }
 
 pub fn client_display(key: &str) -> &'static str {
@@ -1674,6 +1728,38 @@ mod tests {
             (None, None, Some("1.21.4".into()))
         );
         assert_eq!(parse_version_id("latest-release"), (None, None, None));
+    }
+
+    #[test]
+    fn official_profile_is_preselected() {
+        let tmp = tempfile::tempdir().unwrap();
+        let e = env(tmp.path());
+        let dot = e.appdata.join(".minecraft");
+        fs::create_dir_all(&dot).unwrap();
+        fs::write(
+            dot.join("launcher_profiles.json"),
+            serde_json::json!({ "profiles": {
+                "a": { "name": "Fabric", "type": "custom", "lastVersionId": "fabric-loader-0.15.11-1.20.1", "lastUsed": "2020-01-01T00:00:00.000Z", "icon": "Furnace" },
+                "b": { "name": "Vanilla", "type": "custom", "lastVersionId": "1.21", "lastUsed": "2025-01-01T00:00:00.000Z" }
+            }, "settings": { "keepLauncherOpen": true }, "version": 3 })
+            .to_string(),
+        )
+        .unwrap();
+        let o = scan(&e);
+        let fabric = o.profiles.iter().find(|p| p.name == "Fabric").unwrap();
+        assert!(fabric.preselect_key.is_some());
+        assert!(preselect(fabric).unwrap());
+        let v: Value =
+            serde_json::from_slice(&fs::read(dot.join("launcher_profiles.json")).unwrap()).unwrap();
+        let used = v["profiles"]["a"]["lastUsed"].as_str().unwrap();
+        assert!(used > "2025" && used.ends_with(".000Z"), "{used}");
+        // Everything else stays as it was.
+        assert_eq!(v["profiles"]["a"]["icon"], "Furnace");
+        assert_eq!(v["profiles"]["b"]["lastUsed"], "2025-01-01T00:00:00.000Z");
+        assert_eq!(v["settings"]["keepLauncherOpen"], true);
+        assert!(dot
+            .join("launcher_profiles.json.gamevault-backup")
+            .is_file());
     }
 
     #[test]

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { AlertOctagon, Download, FlaskConical, FolderOpen } from "lucide-react";
 import { currentLanguage, detectLanguage, translate, useT } from "./i18n";
 import { api, fileUrl, hasBackend, onEvent } from "./lib/api";
+import { applyColors } from "./lib/look";
 import { data } from "./lib/data";
 import { useLibrary } from "./stores/library";
 import { useNav } from "./stores/nav";
@@ -167,6 +168,8 @@ function useAppearance() {
   useEffect(() => {
     document.documentElement.dataset.density = density;
   }, [density]);
+  const colors = useSettings((s) => s.values.uiColors);
+  useEffect(() => applyColors(colors), [colors]);
   const corners = useSettings((s) => s.values.uiCorners);
   const tint = useSettings((s) => s.values.uiTint);
   const glass = useSettings((s) => s.values.uiGlass);

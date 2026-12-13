@@ -198,10 +198,7 @@ class MainActivity : Activity() {
             val dim = (com.gamevault.remote.ui.Theme.backgroundDim * 255).toInt().coerceIn(0, 235)
             frame.addView(View(this).apply { setBackgroundColor(com.gamevault.remote.ui.Theme.withAlpha(C.bg, dim)) }, FrameLayout.LayoutParams(MATCH, MATCH))
         } else {
-            frame.background = android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(C.glow, C.bg, C.bg),
-            )
+            frame.setBackgroundColor(C.bg)
         }
         return frame
     }
@@ -263,7 +260,8 @@ class MainActivity : Activity() {
         navPill = View(this).apply {
             background = rounded(com.gamevault.remote.ui.Theme.soft(C.accent, 52), com.gamevault.remote.ui.Theme.radius(20) * resources.displayMetrics.density)
         }
-        navFrame.addView(navPill, FrameLayout.LayoutParams(0, MATCH))
+        // Fixed size (set in selectTab): MATCH_PARENT here would stretch the bar over the whole screen.
+        navFrame.addView(navPill, FrameLayout.LayoutParams(0, 0))
         nav = hbox()
         navFrame.addView(nav, FrameLayout.LayoutParams(MATCH, WRAP))
         for ((i, s) in screens.withIndex()) {
@@ -326,7 +324,11 @@ class MainActivity : Activity() {
         val item = nav.getChildAt(i) ?: return
         if (item.width == 0) return
         val lpPill = pill.layoutParams as FrameLayout.LayoutParams
-        if (lpPill.width != item.width) { lpPill.width = item.width; pill.layoutParams = lpPill }
+        if (lpPill.width != item.width || lpPill.height != item.height) {
+            lpPill.width = item.width
+            lpPill.height = item.height
+            pill.layoutParams = lpPill
+        }
         if (animate && com.gamevault.remote.ui.Theme.animations) {
             pill.animate().translationX(item.left.toFloat()).setDuration(220).setInterpolator(android.view.animation.OvershootInterpolator(0.8f)).start()
         } else {

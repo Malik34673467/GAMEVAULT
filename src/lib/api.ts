@@ -240,6 +240,7 @@ export const api = {
   remoteControl: (action: "request" | "stop") => call<string | null>("remote_control", { action }),
   remoteControlInput: (event: Record<string, unknown>) => call<void>("remote_control_input", { event }),
   remoteTransfers: () => call<RemoteTransfer[]>("remote_transfers"),
+  appearanceSetImage: (slot: string, path: string | null) => call<string | null>("appearance_set_image", { slot, path }),
   appearanceSetBackground: (path: string | null) => call<string | null>("appearance_set_background", { path }),
   remoteUsbStatus: () => call<import("../types/api").UsbStatus>("remote_usb_status"),
   remoteScreenStatus: () => call<{ deviceId: string; deviceName: string; seconds: number } | null>("remote_screen_status"),
@@ -329,7 +330,7 @@ export const api = {
   minecraftInstallMods: (profileId: string, sources: string[]) => call<string[]>("minecraft_install_mods", { profileId, sources }),
   minecraftRemoveMod: (profileId: string, file: string) => call<string>("minecraft_remove_mod", { profileId, file }),
   /** Returns true when exactly this profile starts, false when only the launcher opens. */
-  minecraftLaunch: (profileId: string) => call<boolean>("minecraft_launch", { profileId }),
+  minecraftLaunch: (profileId: string) => call<"direct" | "preselected" | "launcher">("minecraft_launch", { profileId }),
   minecraftOpenFolder: (profileId: string) => call<void>("minecraft_open_folder", { profileId }),
   minecraftDirs: () => call<string[]>("minecraft_dirs"),
   minecraftDirAdd: (path: string) => call<void>("minecraft_dir_add", { path }),

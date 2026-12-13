@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import { useT } from "../../i18n";
 import { cn } from "../../lib/format";
 import { Button, IconButton } from "./Button";
+import { useSlotImage } from "../../lib/look";
 
 interface ModalProps {
   open: boolean;
@@ -17,6 +18,7 @@ interface ModalProps {
 export function Modal({ open, onClose, title, children, footer, width = "md" }: ModalProps) {
   const t = useT();
   const panel = useRef<HTMLDivElement>(null);
+  const picture = useSlotImage("dialogs", 80);
 
   useEffect(() => {
     if (!open) return;
@@ -49,6 +51,7 @@ export function Modal({ open, onClose, title, children, footer, width = "md" }: 
         aria-label={title}
         tabIndex={-1}
         onMouseDown={(e) => e.stopPropagation()}
+        style={picture}
         className={cn(
           "gv-pop-in flex max-h-full w-full flex-col rounded-2xl border border-line bg-card shadow-gv outline-none",
           width === "sm" && "max-w-md",

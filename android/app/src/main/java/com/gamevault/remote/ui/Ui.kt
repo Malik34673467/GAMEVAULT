@@ -86,7 +86,11 @@ fun Context.text(s: CharSequence, size: Float = 14f, color: Int = C.fg, bold: Bo
 }
 
 fun Context.title(s: String) = text(s, 24f, C.fg, true)
-fun Context.section(s: String) = text(s, 16f, C.fg, true).apply { setPadding(0, dp(18), 0, dp(8)) }
+/** Section label like the desktop app: small, upper case, muted. */
+fun Context.section(s: String) = text(s.uppercase(), 11.5f, C.muted, true).apply {
+    letterSpacing = 0.1f
+    setPadding(dp(2), dp(22), 0, dp(8))
+}
 fun Context.hint(s: String) = text(s, 12.5f, C.muted)
 
 fun Context.card(block: LinearLayout.() -> Unit) = vbox((14 * Theme.space).toInt()) {
@@ -244,7 +248,8 @@ fun Context.icon(ic: Ic, color: Int = C.fg, size: Int = 22) = android.widget.Ima
 
 /** Icon inside a soft coloured circle. */
 fun Context.iconBubble(ic: Ic, color: Int, size: Int = 44) = FrameLayout(this).apply {
-    background = if (Theme.corners == "sharp") rounded(Theme.soft(color), rad(12)) else GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Theme.soft(color)) }
+    // Rounded square like the desktop app's icon tiles (a circle only with "very round").
+    background = if (Theme.corners != "pill") rounded(Theme.soft(color), rad(18)) else GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Theme.soft(color)) }
     addView(icon(ic, color, size / 2), FrameLayout.LayoutParams(dp(size / 2), dp(size / 2), Gravity.CENTER))
     layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
 }

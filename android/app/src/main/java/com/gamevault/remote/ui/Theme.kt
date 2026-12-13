@@ -149,8 +149,9 @@ object Theme {
         accent = base
         accent2 = if (dark) mix(base, Color.WHITE, 0.38f) else mix(base, Color.BLACK, 0.22f)
         onAccent = if (luminance(base) > 0.6) Color.parseColor("#111216") else Color.WHITE
-        heroA = mix(base, Color.BLACK, 0.12f)
-        heroB = mix(base, Color.BLACK, 0.68f)
+        // Calm, dark accent surface like the desktop app (white text stays readable).
+        heroA = mix(base, Color.parseColor("#101114"), 0.55f)
+        heroB = mix(base, Color.parseColor("#101114"), 0.86f)
         glow = mix(base, bg, if (dark) 0.78f else 0.86f)
         ripple = if (dark) Color.argb(60, 255, 255, 255) else Color.argb(40, 0, 0, 0)
     }
@@ -166,7 +167,7 @@ object Theme {
     val space: Float get() = when (density) { "compact" -> 0.8f; "large" -> 1.2f; else -> 1f }
 
     /** Corner radius in dp for a base value of the normal look. */
-    fun radius(base: Int): Float = when (corners) { "sharp" -> base * 0.35f; "pill" -> base * 1.6f; else -> base.toFloat() }
+    fun radius(base: Int): Float = when (corners) { "sharp" -> base * 0.3f; "pill" -> base * 1.0f; else -> base * 0.58f }
 
     // ----- Colour helpers -----------------------------------------------------------
 

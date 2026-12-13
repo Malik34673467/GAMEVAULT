@@ -136,10 +136,21 @@ pub async fn minecraft_launch<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
     profile_id: String,
-) -> ApiResult<bool> {
-    let (exe, args, direct, name) = with_profile(&app, &state, profile_id, |e, p| {
+) -> ApiResult<String> {
+    let (exe, args, mode, name) = with_profile(&app, &state, profile_id, |e, p| {
         let (exe, args) = mc::launch_command(e, p)?;
-        Ok((exe, args, p.launch_direct, p.name.clone()))
+        // Official launcher: open it with this profile already chosen.
+        let mode = if p.launch_direct {
+            "direct"
+        } else if mc::preselect(p).unwrap_or_else(|err| {
+            log::warn!("minecraft: could not preselect {}: {err}", p.name);
+            false
+        }) {
+            "preselected"
+        } else {
+            "launcher"
+        };
+        Ok((exe, args, mode, p.name.clone()))
     })
     .await?;
     log::info!(
@@ -156,7 +167,7 @@ pub async fn minecraft_launch<R: Runtime>(
         log::error!("minecraft launch failed: {e}");
         payload("launch", Some("launch_failed"), e.to_string())
     })?;
-    Ok(direct)
+    Ok(mode.to_string())
 }
 
 #[tauri::command]

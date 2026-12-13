@@ -78,6 +78,15 @@ fn string_list(v: &Value, max_items: usize, max_len: usize) -> bool {
         .unwrap_or(false)
 }
 
+/// Colours the user may set themselves (Settings → Appearance → Colours).
+pub const UI_COLOR_KEYS: &[&str] = &[
+    "bg", "bg2", "sidebar", "card", "elevated", "fg", "fg2", "muted", "line", "accent2", "success",
+    "warning", "danger", "info",
+];
+
+/// Places that can show an own picture.
+pub const UI_IMAGE_SLOTS: &[&str] = &["sidebar", "topbar", "home", "dialogs"];
+
 fn int_in(v: &Value, min: i64, max: i64) -> bool {
     v.as_i64()
         .map(|n| (min..=max).contains(&n))
@@ -95,7 +104,19 @@ fn validate(key: &str, value: &Value) -> CoreResult<()> {
         "theme" => one_of(value, &["dark", "light", "system", "amoled"]),
         "uiCorners" => one_of(value, &["sharp", "round", "pill"]),
         "uiBackground" => value.is_null() || value.as_str().is_some_and(|s| s.len() < 1024),
-        "uiBackgroundDim" => int_in(value, 0, 90),
+        "uiBackgroundDim" | "uiImageDim" => int_in(value, 0, 90),
+        "uiColors" => value.as_object().is_some_and(|m| {
+            m.len() <= UI_COLOR_KEYS.len()
+                && m.iter().all(|(k, v)| {
+                    UI_COLOR_KEYS.contains(&k.as_str())
+                        && v.as_str().map(is_hex_color).unwrap_or(false)
+                })
+        }),
+        "uiImages" => value.as_object().is_some_and(|m| {
+            m.iter().all(|(k, v)| {
+                UI_IMAGE_SLOTS.contains(&k.as_str()) && v.as_str().is_some_and(|s| s.len() < 1024)
+            })
+        }),
         "accentColor" => value.as_str().map(is_hex_color).unwrap_or(false),
         "reducedMotion"
         | "sidebarCollapsed"
@@ -352,7 +373,10 @@ pub fn defaults() -> Map<String, Value> {
         "uiGlass": false,
         "uiBackground": null,
         "uiBackgroundDim": 60,
-        "uiBackgroundBlur": true
+        "uiBackgroundBlur": true,
+        "uiColors": {},
+        "uiImages": {},
+        "uiImageDim": 55
     });
     match (v, more, look) {
         (Value::Object(mut m), Value::Object(extra), Value::Object(look)) => {
@@ -442,6 +466,23 @@ mod tests {
         assert!(set(&db, "language", json!("fr")).is_err());
         assert!(set(&db, "accentColor", json!("purple")).is_err());
         assert!(set(&db, "accentColor", json!("#12345G")).is_err());
+        // Own colours and pictures: only known keys, only hex colours.
+        set(
+            &db,
+            "uiColors",
+            json!({ "fg": "#FFEEDD", "card": "#101010" }),
+        )
+        .unwrap();
+        assert!(set(&db, "uiColors", json!({ "fg": "red" })).is_err());
+        assert!(set(&db, "uiColors", json!({ "script": "#000000" })).is_err());
+        set(
+            &db,
+            "uiImages",
+            json!({ "sidebar": "C:\\x\\ui-sidebar-1.png" }),
+        )
+        .unwrap();
+        assert!(set(&db, "uiImages", json!({ "everywhere": "x.png" })).is_err());
+        assert!(set(&db, "theme", json!("amoled")).is_ok());
         assert!(set(&db, "lastPage", json!({"page": "nowhere"})).is_err());
         assert!(set(&db, "profileName", json!("   ")).is_err());
         assert!(set(&db, "profileName", json!("x".repeat(33))).is_err());

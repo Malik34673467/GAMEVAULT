@@ -18,6 +18,7 @@ import { toast } from "../stores/toast";
 import { HOME_WIDGETS, type Dashboard, type GameDetails, type GameSummary, type HomeWidget, type LibraryOverview } from "../types/api";
 import { GameCard } from "../components/games/GameCard";
 import { GameCover } from "../components/games/GameCover";
+import { useSlotImage } from "../lib/look";
 import { Button } from "../components/ui/Button";
 import { EmptyState, SectionHeader, Skeleton } from "../components/ui/Feedback";
 
@@ -151,6 +152,7 @@ export function HomePage() {
 
   return (
     <div className="space-y-10">
+      <HomeBanner />
       <div className="-mb-6 flex justify-end">
         <button type="button" onClick={() => setCustomize(true)} className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-fg">
           <SlidersHorizontal className="size-3.5" /> {t("home.customize")}
@@ -516,6 +518,20 @@ function HomeSkeleton() {
           <Skeleton key={i} className="aspect-[2/3] w-40 rounded-xl" />
         ))}
       </div>
+    </div>
+  );
+}
+
+/** Own picture at the top of the home page (Settings → Appearance → Own pictures). */
+function HomeBanner() {
+  const t = useT();
+  const picture = useSlotImage("home", 25);
+  const name = useSettings((s) => s.values.profileName);
+  if (!picture) return null;
+  return (
+    <div className="relative flex h-44 items-end overflow-hidden rounded-xl border border-line p-6" style={picture}>
+      <div className="absolute inset-0 bg-gradient-to-t from-[var(--gv-bg-solid)]/80 to-transparent" />
+      <p className="relative text-2xl font-bold tracking-tight text-white drop-shadow">{t("home.hello", { name })}</p>
     </div>
   );
 }

@@ -309,6 +309,7 @@ impl Backend for TauriBackend {
             replaces,
         };
         let who = req.name.clone();
+        log::info!("remote: pairing request from {who} ({ip})");
         let _ = self.app.emit("gv://remote-pair-request", req);
         // The question must not get lost behind a game or in the tray.
         if let Some(w) = self.app.get_webview_window("main") {

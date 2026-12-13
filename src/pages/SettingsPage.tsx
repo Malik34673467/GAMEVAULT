@@ -25,7 +25,8 @@ import {
   X,
 } from "lucide-react";
 import { useLanguage, useT, type TKey } from "../i18n";
-import { api, hasBackend, pickFile, pickFolder } from "../lib/api";
+import { api, fileUrl, hasBackend, pickFile, pickFolder } from "../lib/api";
+import { UI_COLORS, UI_IMAGE_SLOTS } from "../lib/look";
 import { errorMessage } from "../lib/errors";
 import { cn, formatRelative } from "../lib/format";
 import { DEFAULT_SETTINGS, useSettings } from "../stores/settings";
@@ -441,8 +442,111 @@ function AppearanceCategory() {
           <Toggle label={t("settings.sidebarCollapsed")} checked={values.sidebarCollapsed} onChange={(v) => set("sidebarCollapsed", v)} />
         </Row>
       </Section>
+      <Section title={t("settings.look.colorsTitle")} hint={t("settings.look.colorsHint")}>
+        <div data-row className="grid grid-cols-1 gap-2 py-4 sm:grid-cols-2">
+          {UI_COLORS.map((c) => {
+            const own = values.uiColors?.[c.key];
+            const shown = own ?? cssColor(c.vars[0]);
+            return (
+              <div key={c.key} className="flex items-center gap-3 rounded-lg border border-line bg-bg-2 px-3 py-2">
+                <label className="relative size-7 shrink-0 cursor-pointer overflow-hidden rounded-md border border-line-strong" style={{ background: shown }}>
+                  <input
+                    type="color"
+                    aria-label={t(`settings.look.color.${c.key}`)}
+                    value={toHex(shown)}
+                    onChange={(e) => set("uiColors", { ...values.uiColors, [c.key]: e.target.value.toUpperCase() })}
+                    className="absolute inset-0 cursor-pointer opacity-0"
+                  />
+                </label>
+                <span className="min-w-0 flex-1 truncate text-[13px]">{t(`settings.look.color.${c.key}`)}</span>
+                {own && (
+                  <button
+                    type="button"
+                    className="text-[11px] text-muted hover:text-fg"
+                    onClick={() => {
+                      const next = { ...values.uiColors };
+                      delete next[c.key];
+                      set("uiColors", next);
+                    }}
+                  >
+                    {t("settings.look.resetOne")}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        {Object.keys(values.uiColors ?? {}).length > 0 && (
+          <div className="py-3">
+            <Button size="sm" variant="ghost" onClick={() => set("uiColors", {})}>
+              {t("settings.look.resetColors")}
+            </Button>
+          </div>
+        )}
+      </Section>
+      <Section title={t("settings.look.imagesTitle")} hint={t("settings.look.imagesHint")}>
+        {UI_IMAGE_SLOTS.map((slot) => {
+          const path = values.uiImages?.[slot];
+          const url = fileUrl(path ?? null);
+          return (
+            <Row key={slot} label={t(`settings.look.slot.${slot}`)}>
+              <div className="flex items-center gap-2">
+                {url && <span className="h-8 w-14 rounded border border-line bg-cover bg-center" style={{ backgroundImage: `url("${url}")` }} />}
+                <Button
+                  size="sm"
+                  onClick={async () => {
+                    const f = await pickFile(t("settings.look.images"), ["png", "jpg", "jpeg", "webp", "gif", "bmp"]);
+                    if (!f) return;
+                    try {
+                      await api.appearanceSetImage(slot, f);
+                      await useSettings.getState().load();
+                    } catch (e) {
+                      toast.error(e);
+                    }
+                  }}
+                >
+                  {path ? t("settings.look.backgroundChange") : t("settings.look.backgroundPick")}
+                </Button>
+                {path && (
+                  <Button size="sm" variant="ghost" onClick={() => api.appearanceSetImage(slot, null).then(() => useSettings.getState().load()).catch(toast.error)}>
+                    {t("common.remove")}
+                  </Button>
+                )}
+              </div>
+            </Row>
+          );
+        })}
+        {Object.keys(values.uiImages ?? {}).length > 0 && (
+          <Row label={t("settings.look.imageDim")}>
+            <input
+              type="range"
+              min={0}
+              max={90}
+              step={5}
+              aria-label={t("settings.look.imageDim")}
+              value={values.uiImageDim}
+              onChange={(e) => set("uiImageDim", Number(e.target.value))}
+              className="w-48 accent-[var(--gv-accent)]"
+            />
+          </Row>
+        )}
+      </Section>
     </>
   );
+}
+
+/** Current value of a theme colour (for the colour pickers). */
+function cssColor(name: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#000000";
+}
+
+/** <input type=color> only takes #rrggbb. */
+function toHex(c: string): string {
+  if (/^#[0-9a-f]{6}$/i.test(c)) return c;
+  if (/^#[0-9a-f]{3}$/i.test(c)) return "#" + c.slice(1).split("").map((x) => x + x).join("");
+  const m = c.match(/rgba?\((\d+)[ ,]+(\d+)[ ,]+(\d+)/);
+  if (m) return "#" + [m[1], m[2], m[3]].map((x) => Number(x).toString(16).padStart(2, "0")).join("");
+  return "#000000";
 }
 
 function LibraryCategory() {

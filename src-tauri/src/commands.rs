@@ -396,21 +396,57 @@ pub fn appearance_set_background(
     set_background(&db, &state.paths.artwork_dir, path).map_err(|e| ErrorPayload::from(&e))
 }
 
-fn set_background(
+/// Own picture for one place of the app (side bar, top bar, home banner, dialogs).
+#[tauri::command]
+pub fn appearance_set_image(
+    state: tauri::State<'_, AppState>,
+    slot: String,
+    path: Option<String>,
+) -> ApiResult<Option<String>> {
+    let db = state.db()?;
+    set_slot_image(&db, &state.paths.artwork_dir, &slot, path).map_err(|e| ErrorPayload::from(&e))
+}
+
+fn set_slot_image(
     db: &gamevault_core::Database,
     dir: &std::path::Path,
+    slot: &str,
     path: Option<String>,
 ) -> gamevault_core::CoreResult<Option<String>> {
-    // Old pictures go; the file name changes so the window does not show a cached one.
+    use gamevault_core::services::settings;
+    if !settings::UI_IMAGE_SLOTS.contains(&slot) {
+        return Err(gamevault_core::CoreError::validation(
+            "appearance",
+            "unknown_slot",
+        ));
+    }
+    let prefix = format!("ui-{slot}-");
+    let stored = copy_image(dir, &prefix, path)?;
+    let mut images = settings::get_all(db)?
+        .get("uiImages")
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    match &stored {
+        Some(p) => images.insert(slot.to_string(), serde_json::Value::String(p.clone())),
+        None => images.remove(slot),
+    };
+    settings::set(db, "uiImages", serde_json::Value::Object(images))?;
+    Ok(stored)
+}
+
+/// Copies an image into the artwork folder as `<prefix><time>.<ext>` (old ones with the
+/// same prefix go). `None` only removes.
+fn copy_image(
+    dir: &std::path::Path,
+    prefix: &str,
+    path: Option<String>,
+) -> gamevault_core::CoreResult<Option<String>> {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        if e.file_name().to_string_lossy().starts_with("ui-background") {
+        if e.file_name().to_string_lossy().starts_with(prefix) {
             let _ = std::fs::remove_file(e.path());
         }
     }
-    let Some(src) = path else {
-        gamevault_core::services::settings::set(db, "uiBackground", serde_json::Value::Null)?;
-        return Ok(None);
-    };
+    let Some(src) = path else { return Ok(None) };
     let src = std::path::PathBuf::from(src);
     let ext = src
         .extension()
@@ -429,15 +465,23 @@ fn set_background(
     std::fs::create_dir_all(dir).map_err(gamevault_core::CoreError::from)?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
+        .map(|d| d.as_millis())
         .unwrap_or(0);
-    let dest = dir.join(format!("ui-background-{stamp}.{ext}"));
+    let dest = dir.join(format!("{prefix}{stamp}.{ext}"));
     std::fs::copy(&src, &dest).map_err(gamevault_core::CoreError::from)?;
-    let out = dest.to_string_lossy().into_owned();
-    gamevault_core::services::settings::set(
-        db,
-        "uiBackground",
-        serde_json::Value::String(out.clone()),
-    )?;
-    Ok(Some(out))
+    Ok(Some(dest.to_string_lossy().into_owned()))
+}
+
+fn set_background(
+    db: &gamevault_core::Database,
+    dir: &std::path::Path,
+    path: Option<String>,
+) -> gamevault_core::CoreResult<Option<String>> {
+    let stored = copy_image(dir, "ui-background", path)?;
+    let value = stored
+        .clone()
+        .map(serde_json::Value::String)
+        .unwrap_or(serde_json::Value::Null);
+    gamevault_core::services::settings::set(db, "uiBackground", value)?;
+    Ok(stored)
 }

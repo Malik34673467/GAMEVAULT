@@ -313,8 +313,14 @@ function ProfileView({ p, lang, onChanged }: { p: MinecraftProfile; lang: Langua
 
   const launch = async () => {
     try {
-      const direct = await api.minecraftLaunch(p.id);
-      toast.success(direct ? t("minecraft.started", { name: p.name }) : t("minecraft.launcherOpened", { name: p.name }));
+      const mode = await api.minecraftLaunch(p.id);
+      toast.success(
+        mode === "direct"
+          ? t("minecraft.started", { name: p.name })
+          : mode === "preselected"
+            ? t("minecraft.preselected", { name: p.name })
+            : t("minecraft.launcherOpened", { name: p.name }),
+      );
     } catch (e) {
       const reason = (e as { reason?: string })?.reason;
       toast.error(reason === "no_launcher" ? t("minecraft.noLauncher") : e);
@@ -345,13 +351,14 @@ function ProfileView({ p, lang, onChanged }: { p: MinecraftProfile; lang: Langua
             {t("minecraft.openFolder")}
           </Button>
           <Button size="sm" variant="primary" icon={<Play className="size-4" />} disabled={!p.launchable} onClick={() => void launch()}>
-            {p.launchDirect ? t("minecraft.start") : t("minecraft.openLauncher")}
+            {p.launchDirect || p.preselect ? t("minecraft.start") : t("minecraft.openLauncher")}
           </Button>
         </div>
       </div>
 
       <div className="space-y-4 p-5">
-        {!p.launchDirect && p.launchable && <p className="text-[11.5px] text-muted">{t("minecraft.launcherOnly", { launcher: p.launcher, name: p.name })}</p>}
+        {!p.launchDirect && p.preselect && <p className="text-[11.5px] text-muted">{t("minecraft.preselectHint", { name: p.name })}</p>}
+        {!p.launchDirect && !p.preselect && p.launchable && <p className="text-[11.5px] text-muted">{t("minecraft.launcherOnly", { launcher: p.launcher, name: p.name })}</p>}
         {!p.launchable && <p className="text-[11.5px] text-muted">{t("minecraft.noLauncher")}</p>}
         <p className="truncate font-mono text-[11px] text-muted" title={p.gameDir}>
           {p.gameDir}
