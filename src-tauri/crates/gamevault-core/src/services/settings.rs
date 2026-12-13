@@ -92,7 +92,10 @@ fn one_of(v: &Value, allowed: &[&str]) -> bool {
 fn validate(key: &str, value: &Value) -> CoreResult<()> {
     let ok = match key {
         "language" => one_of(value, &["de", "en"]),
-        "theme" => one_of(value, &["dark", "light", "system"]),
+        "theme" => one_of(value, &["dark", "light", "system", "amoled"]),
+        "uiCorners" => one_of(value, &["sharp", "round", "pill"]),
+        "uiBackground" => value.is_null() || value.as_str().is_some_and(|s| s.len() < 1024),
+        "uiBackgroundDim" => int_in(value, 0, 90),
         "accentColor" => value.as_str().map(is_hex_color).unwrap_or(false),
         "reducedMotion"
         | "sidebarCollapsed"
@@ -126,6 +129,10 @@ fn validate(key: &str, value: &Value) -> CoreResult<()> {
         | "quietWhileGaming"
         | "notifyDownloads"
         | "remoteEnabled"
+        | "remoteUsb"
+        | "uiTint"
+        | "uiGlass"
+        | "uiBackgroundBlur"
         | "tempAlert"
         | "notifyCrash"
         | "mirrorAutoOpen" => value.is_boolean(),
@@ -331,15 +338,26 @@ pub fn defaults() -> Map<String, Value> {
         "downloadLimitKbps": 0,
         "notifyDownloads": true,
         "remoteEnabled": false,
+        "remoteUsb": true,
         "remotePort": 47820,
         "tempAlert": true,
         "tempLimitC": 85,
         "notifyCrash": true,
         "mirrorAutoOpen": true
     });
-    match (v, more) {
-        (Value::Object(mut m), Value::Object(extra)) => {
+    // Look of the app (Settings → Appearance).
+    let look = json!({
+        "uiCorners": "round",
+        "uiTint": false,
+        "uiGlass": false,
+        "uiBackground": null,
+        "uiBackgroundDim": 60,
+        "uiBackgroundBlur": true
+    });
+    match (v, more, look) {
+        (Value::Object(mut m), Value::Object(extra), Value::Object(look)) => {
             m.extend(extra);
+            m.extend(look);
             m
         }
         _ => unreachable!(),

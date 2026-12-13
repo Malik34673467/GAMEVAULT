@@ -39,7 +39,7 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
             val url = act.input(S.t("Link einfügen (https://…)", "Paste link (https://…)"), type = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
             val cm = act.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
             addBox.addView(act.vbox(16) {
-                background = gradient(android.graphics.Color.parseColor("#233B33"), C.card, radius = act.dp(20).toFloat())
+                background = gradient(Theme.mix(C.success, C.card, 0.8f), C.card, radius = act.rad(20))
                 addView(act.hbox {
                     addView(act.iconBubble(Ic.DOWNLOAD, C.success, 38))
                     addView(act.text(S.t("Link auf dem PC laden", "Download a link on the PC"), 15f, C.fg, true).apply { setPadding(act.dp(12), 0, 0, 0) })

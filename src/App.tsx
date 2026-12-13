@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { AlertOctagon, Download, FlaskConical, FolderOpen } from "lucide-react";
 import { currentLanguage, detectLanguage, translate, useT } from "./i18n";
-import { api, hasBackend, onEvent } from "./lib/api";
+import { api, fileUrl, hasBackend, onEvent } from "./lib/api";
 import { data } from "./lib/data";
 import { useLibrary } from "./stores/library";
 import { useNav } from "./stores/nav";
@@ -167,10 +167,32 @@ function useAppearance() {
   useEffect(() => {
     document.documentElement.dataset.density = density;
   }, [density]);
+  const corners = useSettings((s) => s.values.uiCorners);
+  const tint = useSettings((s) => s.values.uiTint);
+  const glass = useSettings((s) => s.values.uiGlass);
+  const bg = useSettings((s) => s.values.uiBackground);
+  const dim = useSettings((s) => s.values.uiBackgroundDim);
+  useEffect(() => {
+    const d = document.documentElement.dataset;
+    d.corners = corners ?? "round";
+    d.tint = String(Boolean(tint));
+    d.glass = String(Boolean(glass));
+    d.bg = String(Boolean(bg));
+    document.documentElement.style.setProperty("--gv-bg-dim", String((dim ?? 60) / 100));
+  }, [corners, tint, glass, bg, dim]);
 
   useEffect(() => {
     if (lang) document.documentElement.lang = lang;
   }, [lang]);
+}
+
+/** Own background picture behind the whole app (Settings → Appearance). */
+function Backdrop() {
+  const bg = useSettings((s) => s.values.uiBackground);
+  const blur = useSettings((s) => s.values.uiBackgroundBlur);
+  const url = fileUrl(bg);
+  if (!url) return null;
+  return <div aria-hidden className="gv-backdrop" data-blur={String(blur)} style={{ backgroundImage: `url("${url.replace(/"/g, "%22")}")` }} />;
 }
 
 function Shell() {
@@ -227,6 +249,7 @@ function Shell() {
 
   return (
     <div className="flex h-full bg-bg text-fg">
+      <Backdrop />
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar />

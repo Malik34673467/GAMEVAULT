@@ -119,3 +119,21 @@ Das Skript braucht `kotlinc`.
 
 `jvm-test/scan.sh` prüft den QR-Erkenner mit erzeugten Kamerabildern (normal, Zeilen-Padding,
 gedreht, invertiert, verrauscht, klein, leer) und misst die Zeit pro Bild.
+
+## Auf dem eigenen Handy testen (Android Studio)
+
+Das Skript nutzt die Werkzeuge von Android Studio (adb, Gradle, Java) – Android Studio muss nicht geöffnet sein.
+
+1. Am Handy **USB-Debugging** einschalten (Einstellungen → Telefoninfo → 7× auf „Buildnummer“ → Entwickleroptionen).
+2. Handy per Kabel anschließen, „USB-Debugging zulassen“ bestätigen.
+3. In PowerShell:
+   ```powershell
+   cd D:\Projekte\GAMEVAULT\android
+   powershell -ExecutionPolicy Bypass -File .\test-on-phone.ps1
+   ```
+4. App benutzen, danach Enter drücken. Die Protokolle liegen in `android\logs` (wird nicht eingecheckt).
+
+## Per Kabel verbinden
+
+Mit eingeschaltetem USB-Debugging richtet GAMEVAULT die Verbindung über das Kabel selbst ein (Remote-Seite am PC
+zeigt „Verbunden per Kabel“). Ohne Entwickleroptionen: am Handy **USB-Tethering** einschalten.

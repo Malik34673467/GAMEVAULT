@@ -56,6 +56,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.gamevault.remote.ui.Theme.apply(this)
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
         tab = savedInstanceState?.getInt("tab") ?: 0
         val app = App.instance
         val link = intent?.data?.toString()
@@ -106,6 +108,13 @@ class MainActivity : Activity() {
         if (page != null) closePage() else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
+    /** Picks an image for the app background (Design page). */
+    fun pickBackground() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+        @Suppress("DEPRECATION")
+        startActivityForResult(i, REQ_BG)
+    }
+
     /** System file picker; the chosen file is sent to the PC. */
     fun pickFileForUpload() {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
@@ -131,6 +140,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // Unpaired while the app was in the background: go straight to "pair".
+        if (App.instance.store.credentials == null && pairScreen == null) { showPairing(); return }
         App.instance.client.kick()
         current?.show()
     }
@@ -153,45 +164,89 @@ class MainActivity : Activity() {
         pairScreen = p
         contentRoot = p.root
         setContentView(p.root)
+        val pc = App.instance.lastPcName ?: "PC"
+        when (App.instance.unpairNotice) {
+            "removed" -> p.setStatus(S.t(
+                "$pc hat dieses Handy entfernt. Zum Neu-Koppeln am PC unter Remote „Handy koppeln“ öffnen und den QR-Code scannen.",
+                "$pc removed this phone. To pair again, open \"Pair phone\" under Remote on the PC and scan the QR code.",
+            ), C.warning)
+            "denied" -> p.setStatus(S.t(
+                "$pc kennt dieses Handy nicht mehr (am PC entfernt oder neu eingerichtet). Bitte neu koppeln – Name und Rechte werden übernommen, wenn das Handy wiedererkannt wird.",
+                "$pc no longer knows this phone (removed or set up again). Please pair again – name and rights are kept when the phone is recognised.",
+            ), C.warning)
+            "cert" -> p.setStatus(S.t(
+                "$pc hat ein neues Sicherheitszertifikat (neu eingerichtet?). Bitte neu koppeln.",
+                "$pc has a new security certificate (set up again?). Please pair again.",
+            ), C.warning)
+        }
+        App.instance.unpairNotice = null
+    }
+
+    /** Background of the whole app: own image (dimmed, blurred) or a soft glow of the accent colour. */
+    private fun backdrop(): View {
+        val uri = com.gamevault.remote.ui.Theme.backgroundUri
+        val frame = FrameLayout(this).apply { setBackgroundColor(C.bg) }
+        val bmp = uri?.let { loadBackground(it) }
+        if (bmp != null) {
+            frame.addView(ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setImageBitmap(bmp)
+                if (com.gamevault.remote.ui.Theme.backgroundBlur && Build.VERSION.SDK_INT >= 31) {
+                    setRenderEffect(android.graphics.RenderEffect.createBlurEffect(dp(18).toFloat(), dp(18).toFloat(), android.graphics.Shader.TileMode.CLAMP))
+                }
+            }, FrameLayout.LayoutParams(MATCH, MATCH))
+            val dim = (com.gamevault.remote.ui.Theme.backgroundDim * 255).toInt().coerceIn(0, 235)
+            frame.addView(View(this).apply { setBackgroundColor(com.gamevault.remote.ui.Theme.withAlpha(C.bg, dim)) }, FrameLayout.LayoutParams(MATCH, MATCH))
+        } else {
+            frame.background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(C.glow, C.bg, C.bg),
+            )
+        }
+        return frame
+    }
+
+    /** Reads the chosen background image, scaled down to about the screen size. */
+    private fun loadBackground(uri: String): android.graphics.Bitmap? = try {
+        val u = android.net.Uri.parse(uri)
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(u)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+        val target = resources.displayMetrics.heightPixels.coerceAtLeast(800)
+        var sample = 1
+        while (bounds.outHeight / (sample * 2) >= target && bounds.outWidth / (sample * 2) >= target / 3) sample *= 2
+        contentResolver.openInputStream(u)?.use {
+            android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+        }
+    } catch (_: Exception) {
+        null
     }
 
     fun showMain() {
         pairScreen = null
-        val root = vbox {
-            // Soft purple glow at the top, like the desktop app.
-            background = android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(android.graphics.Color.parseColor("#1D1838"), C.bg, C.bg),
-            )
-            fitsSystemWindows = true
-        }
+        App.instance.client.removeListener(stateListener)
+        val stackRoot = FrameLayout(this)
+        stackRoot.addView(backdrop(), FrameLayout.LayoutParams(MATCH, MATCH))
+        val root = vbox { fitsSystemWindows = true }
+        stackRoot.addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
         banner = hbox {
-            background = rounded(C.elevated, dp(16).toFloat(), C.line, dp(1))
+            background = rounded(C.elevated, com.gamevault.remote.ui.Theme.radius(16) * resources.displayMetrics.density, C.line, dp(1))
             setPadding(dp(16), dp(6), dp(6), dp(6))
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(14), dp(8), dp(14), 0) }
         }
         bannerText = text("", 13f, C.fg2)
         banner.addView(bannerText, lp(0, WRAP, weight = 1f))
-        banner.addView(button(S.t("Erneut versuchen", "Retry"), Style.GHOST) {
-            if (App.instance.client.state == RemoteClient.State.DENIED || App.instance.client.state == RemoteClient.State.CERT_CHANGED) {
-                App.instance.unpair()
-                showPairing()
-            } else if (App.instance.pausedByPc) {
-                App.instance.resume()
-            } else {
+        banner.addView(button(S.t("Details", "Details"), Style.GHOST) {
+            openPage(com.gamevault.remote.ui.DiagnosticsScreen(this))
+        }.apply { minHeight = dp(34) })
+        banner.addView(button(S.t("Erneut", "Retry"), Style.GHOST) {
+            if (App.instance.pausedByPc) App.instance.resume() else {
                 App.instance.connectIfPaired()
                 App.instance.client.kick()
             }
         }.apply { minHeight = dp(34) })
         root.addView(banner, banner.layoutParams)
         content = FrameLayout(this)
-        // Floating navigation bar with icons.
-        nav = hbox {
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-            background = rounded(C.card, dp(26).toFloat(), C.line, dp(1))
-            elevation = dp(10).toFloat()
-        }
         screens = listOf(
             Triple(S.t("Start", "Home"), Ic.HOME, DashboardScreen(this) as Screen),
             Triple(S.t("Spiele", "Games"), Ic.GAMEPAD, ControlScreen(this)),
@@ -199,6 +254,18 @@ class MainActivity : Activity() {
             Triple(S.t("Bildschirm", "Screen"), Ic.SCREEN, MirrorScreen(this)),
             Triple(S.t("Mehr", "More"), Ic.MORE, MoreScreen(this)),
         )
+        // Floating navigation: icons with a coloured pill that slides to the chosen tab.
+        val navFrame = FrameLayout(this).apply {
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = rounded(com.gamevault.remote.ui.Theme.withAlpha(C.card, if (com.gamevault.remote.ui.Theme.glass) 0xD8 else 0xFF), com.gamevault.remote.ui.Theme.radius(26) * resources.displayMetrics.density, C.line, dp(1))
+            elevation = dp(12).toFloat()
+        }
+        navPill = View(this).apply {
+            background = rounded(com.gamevault.remote.ui.Theme.soft(C.accent, 52), com.gamevault.remote.ui.Theme.radius(20) * resources.displayMetrics.density)
+        }
+        navFrame.addView(navPill, FrameLayout.LayoutParams(0, MATCH))
+        nav = hbox()
+        navFrame.addView(nav, FrameLayout.LayoutParams(MATCH, WRAP))
         for ((i, s) in screens.withIndex()) {
             nav.addView(vbox {
                 gravity = Gravity.CENTER
@@ -211,18 +278,32 @@ class MainActivity : Activity() {
         }
         val stack = FrameLayout(this)
         stack.addView(content, FrameLayout.LayoutParams(MATCH, MATCH))
-        stack.addView(nav, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).apply { setMargins(dp(14), 0, dp(14), dp(14)) })
+        stack.addView(navFrame, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).apply { setMargins(dp(14), 0, dp(14), dp(14)) })
         root.addView(stack, lp(MATCH, 0, weight = 1f))
-        contentRoot = root
-        setContentView(root)
+        contentRoot = stackRoot
+        setContentView(stackRoot)
         App.instance.client.addListener(stateListener)
         App.instance.connectIfPaired()
         showBanner(App.instance.client.state)
-        selectTab(tab.coerceIn(0, screens.size - 1))
+        nav.post { selectTab(tab.coerceIn(0, screens.size - 1), animate = false) }
+        selectTab(tab.coerceIn(0, screens.size - 1), animate = false)
     }
 
-    fun selectTab(i: Int) {
+    private var navPill: View? = null
+
+    /** New look chosen (Design page): build everything again and stay on that page. */
+    fun restyle() {
+        com.gamevault.remote.ui.Theme.apply(this)
+        current?.hide()
+        current = null
+        page = null
+        showMain()
+        openPage(com.gamevault.remote.ui.DesignScreen(this))
+    }
+
+    fun selectTab(i: Int, animate: Boolean = true) {
         if (screens.isEmpty()) return
+        val from = tab
         tab = i
         page = null
         current?.hide()
@@ -230,13 +311,26 @@ class MainActivity : Activity() {
         current = s
         content.removeAllViews()
         content.addView(s.root, FrameLayout.LayoutParams(MATCH, MATCH))
+        if (animate && from != i && com.gamevault.remote.ui.Theme.animations) {
+            s.root.translationX = dp(if (i > from) 24 else -24).toFloat()
+            s.root.animate().translationX(0f).setDuration(200).start()
+        }
         s.show()
         for (k in 0 until nav.childCount) {
             val item = nav.getChildAt(k) as LinearLayout
             val on = k == i
             ((item.getChildAt(0) as ImageView).drawable as IconDrawable).setColor(if (on) C.accent2 else C.muted)
             (item.getChildAt(1) as TextView).setTextColor(if (on) C.fg else C.muted)
-            item.background = if (on) com.gamevault.remote.ui.rounded(android.graphics.Color.argb(40, 139, 108, 255), dp(20).toFloat()) else null
+        }
+        val pill = navPill ?: return
+        val item = nav.getChildAt(i) ?: return
+        if (item.width == 0) return
+        val lpPill = pill.layoutParams as FrameLayout.LayoutParams
+        if (lpPill.width != item.width) { lpPill.width = item.width; pill.layoutParams = lpPill }
+        if (animate && com.gamevault.remote.ui.Theme.animations) {
+            pill.animate().translationX(item.left.toFloat()).setDuration(220).setInterpolator(android.view.animation.OvershootInterpolator(0.8f)).start()
+        } else {
+            pill.translationX = item.left.toFloat()
         }
     }
 
@@ -246,7 +340,7 @@ class MainActivity : Activity() {
         banner.visibility = if (state == RemoteClient.State.ONLINE) View.GONE else View.VISIBLE
         bannerText.text = when (state) {
             RemoteClient.State.CONNECTING -> S.t("Verbinde mit $pc …", "Connecting to $pc …")
-            RemoteClient.State.OFFLINE -> if (App.instance.pausedByPc) S.t("Vom PC getrennt.", "Disconnected by the PC.") else S.t("$pc nicht erreichbar – PC an und im gleichen WLAN?", "$pc not reachable – PC on and on the same Wi-Fi?")
+            RemoteClient.State.OFFLINE -> if (App.instance.pausedByPc) S.t("Vom PC getrennt.", "Disconnected by the PC.") else S.t("$pc nicht erreichbar", "$pc not reachable") + (App.instance.client.lastProblem?.let { " · " + S.problem(it) } ?: "")
             RemoteClient.State.DENIED -> S.t("Der PC kennt dieses Handy nicht mehr. Bitte neu koppeln.", "The PC no longer knows this phone. Please pair again.")
             RemoteClient.State.CERT_CHANGED -> S.t(
                 "$pc hat ein neues Sicherheitszertifikat (neu eingerichtet?). Bitte neu koppeln – der PC erkennt dieses Handy wieder, Name und Rechte bleiben.",
@@ -323,6 +417,16 @@ class MainActivity : Activity() {
             }
             return
         }
+        if (requestCode == REQ_BG) {
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null) {
+                try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+                com.gamevault.remote.ui.Theme.backgroundUri = uri.toString()
+                com.gamevault.remote.ui.Theme.save(this)
+                restyle()
+            }
+            return
+        }
         if (requestCode == REQ_SCAN) {
             val text = data?.getStringExtra(ScanActivity.EXTRA_TEXT)
             when {
@@ -341,5 +445,6 @@ class MainActivity : Activity() {
         private const val REQ_AUDIO = 43
         private const val REQ_SCAN = 44
         private const val REQ_UPLOAD = 45
+        private const val REQ_BG = 46
     }
 }

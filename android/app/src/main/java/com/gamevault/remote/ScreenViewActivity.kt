@@ -66,6 +66,8 @@ class ScreenViewActivity : Activity(), RemoteClient.Listener {
         Preset("low", 480, 12, 55),
         Preset("mid", 720, 24, 70),
         Preset("high", 1080, 30, 80),
+        Preset("smooth", 720, 60, 65),
+        Preset("ultra", 1080, 120, 62),
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -99,7 +101,7 @@ class ScreenViewActivity : Activity(), RemoteClient.Listener {
             })
             addView(info)
             addView(segmented(
-                listOf("low" to S.t("Mobil", "Mobile"), "mid" to S.t("Mittel", "Medium"), "high" to S.t("Hoch", "High")),
+                listOf("low" to S.t("Mobil", "Mobile"), "mid" to S.t("Mittel", "Medium"), "high" to S.t("Scharf", "Sharp"), "smooth" to "60 fps", "ultra" to "120 fps"),
                 start,
             ) { id ->
                 store.screenPreset = id

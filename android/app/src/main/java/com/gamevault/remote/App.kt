@@ -51,6 +51,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        com.gamevault.remote.ui.Theme.load(this)
         store = Store(this)
         notifier = Notifier(this)
         client = RemoteClient { r -> main.post(r) }
@@ -73,8 +74,8 @@ class App : Application() {
                     // Short drops (Wi-Fi roaming) are not worth a message.
                     RemoteClient.State.OFFLINE, RemoteClient.State.CONNECTING ->
                         if (wasOnline) { main.removeCallbacks(lostCheck); main.postDelayed(lostCheck, 15_000) }
-                    RemoteClient.State.DENIED -> notifier.unpaired()
-                    RemoteClient.State.CERT_CHANGED -> notifier.certChanged()
+                    RemoteClient.State.DENIED -> unpairedBy("denied")
+                    RemoteClient.State.CERT_CHANGED -> unpairedBy("cert")
                 }
             }
 
@@ -110,6 +111,7 @@ class App : Application() {
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(a: Activity) {
                 visible++
+                client.foreground = true
                 main.removeCallbacks(idleStop)
                 Ringer.stop()
                 pausedByPc = false
@@ -117,6 +119,7 @@ class App : Application() {
             }
             override fun onActivityStopped(a: Activity) {
                 visible--
+                if (visible == 0) client.foreground = false
                 if (visible == 0 && !store.background) main.postDelayed(idleStop, 30_000)
             }
             override fun onActivityCreated(a: Activity, b: Bundle?) {}
@@ -154,6 +157,23 @@ class App : Application() {
                 client.stop()
             }
         }
+    }
+
+    /**
+     * Why the last pairing ended (removed on the PC, unknown to the PC, new certificate).
+     * The pairing screen shows it once.
+     */
+    var unpairNotice: String? = null
+    var lastPcName: String? = null
+
+    /** The PC does not know this phone any more: forget the pairing and go to "pair". */
+    fun unpairedBy(reason: String) {
+        if (store.credentials == null) return
+        if (reason == "cert") notifier.certChanged() else notifier.unpaired()
+        unpairNotice = reason
+        lastPcName = pcName()
+        unpair()
+        (resumedActivity as? MainActivity)?.showPairing()
     }
 
     fun unpair() {
@@ -205,7 +225,7 @@ class App : Application() {
         client.stop()
         RemoteService.stop(this)
         if (reason == "removed") {
-            notifier.unpaired()
+            unpairedBy("removed")
         } else {
             pausedByPc = true
             notifier.disconnectedByPc()

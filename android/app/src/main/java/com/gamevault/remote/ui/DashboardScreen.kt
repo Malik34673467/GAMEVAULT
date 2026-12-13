@@ -49,7 +49,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         ram = RingView(this, "RAM")
         chips = FlowLayout(this)
         body.addView(vbox(18) {
-            background = gradient(Color.parseColor("#6A47F0"), Color.parseColor("#2E2170"), Color.parseColor("#1C1F25"), radius = dp(26).toFloat())
+            background = gradient(C.heroA, C.heroB, Theme.mix(C.heroB, Color.BLACK, 0.35f), radius = rad(26))
             elevation = dp(6).toFloat()
             addView(hbox {
                 addView(iconBubble(Ic.SCREEN, Color.WHITE, 40))
@@ -69,7 +69,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         body.addView(hbox {
             val tiles = listOf(
                 tile(Ic.SCREEN, S.t("Bildschirm", "Screen"), C.accent2) { act.selectTab(3) },
-                tile(Ic.CLIPBOARD, S.t("Ablage", "Clipboard"), Color.parseColor("#4FC3F7")) { Sheets.clipboard(act) },
+                tile(Ic.CLIPBOARD, S.t("Ablage", "Clipboard"), C.info) { Sheets.clipboard(act) },
                 tile(Ic.DOWNLOAD, "Downloads", C.success) { act.selectTab(2) },
                 tile(Ic.POWER, S.t("Ein/Aus", "Power"), C.danger) { Sheets.power(act) },
             )
@@ -161,7 +161,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
             Covers.get(id) { cover.setImageBitmap(it) }
             nowBox.addView(act.hbox {
                 setPadding(act.dp(12), act.dp(12), act.dp(14), act.dp(12))
-                background = gradient(Color.parseColor("#1F3B2E"), C.card, radius = act.dp(18).toFloat(), orientation = GradientDrawable.Orientation.LEFT_RIGHT)
+                background = gradient(Theme.mix(C.success, C.card, 0.82f), C.card, radius = act.rad(18), orientation = GradientDrawable.Orientation.LEFT_RIGHT)
                 addView(cover, LinearLayout.LayoutParams(act.dp(52), act.dp(70)))
                 addView(act.vbox {
                     setPadding(act.dp(14), 0, act.dp(8), 0)

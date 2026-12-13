@@ -20,22 +20,35 @@ import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
 
-/** GAMEVAULT colours (same as the desktop app's dark theme). */
+/** Colours of the current look ([Theme]); every screen reads them here. */
 object C {
-    val bg = Color.parseColor("#101114")
-    val bg2 = Color.parseColor("#17191E")
-    val card = Color.parseColor("#1C1F25")
-    val elevated = Color.parseColor("#222630")
-    val line = Color.parseColor("#262A33")
-    val fg = Color.parseColor("#F3F3F5")
-    val fg2 = Color.parseColor("#A1A4AE")
-    val muted = Color.parseColor("#707581")
-    val accent = Color.parseColor("#8B6CFF")
-    val accent2 = Color.parseColor("#B8A2FF")
+    val bg get() = Theme.bg
+    val bg2 get() = Theme.bg2
+    val card get() = Theme.card
+    val elevated get() = Theme.elevated
+    val line get() = Theme.line
+    val fg get() = Theme.fg
+    val fg2 get() = Theme.fg2
+    val muted get() = Theme.muted
+    val accent get() = Theme.accent
+    val accent2 get() = Theme.accent2
+    val onAccent get() = Theme.onAccent
+    val heroA get() = Theme.heroA
+    val heroB get() = Theme.heroB
+    val glow get() = Theme.glow
+    val ripple get() = Theme.ripple
     val success = Color.parseColor("#3ECF8E")
     val warning = Color.parseColor("#F5B547")
     val danger = Color.parseColor("#F2555A")
+    val info = Color.parseColor("#4FC3F7")
+    /** Text on the coloured hero cards (always light). */
+    val onHero = Color.WHITE
+    val onHero2 = Color.argb(200, 255, 255, 255)
 }
+
+/** Corner radius of the current look (px). */
+fun Context.rad(base: Int): Float = dp(Theme.radius(base)).toFloat()
+fun View.rad(base: Int): Float = context.rad(base)
 
 fun Context.dp(v: Number): Int = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 fun View.dp(v: Number): Int = context.dp(v)
@@ -66,7 +79,7 @@ fun Context.hbox(block: LinearLayout.() -> Unit = {}) = LinearLayout(this).apply
 
 fun Context.text(s: CharSequence, size: Float = 14f, color: Int = C.fg, bold: Boolean = false) = TextView(this).apply {
     text = s
-    textSize = size
+    textSize = size * Theme.textScale
     setTextColor(color)
     if (bold) typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     setLineSpacing(0f, 1.15f)
@@ -76,8 +89,8 @@ fun Context.title(s: String) = text(s, 24f, C.fg, true)
 fun Context.section(s: String) = text(s, 16f, C.fg, true).apply { setPadding(0, dp(18), 0, dp(8)) }
 fun Context.hint(s: String) = text(s, 12.5f, C.muted)
 
-fun Context.card(block: LinearLayout.() -> Unit) = vbox(14) {
-    background = rounded(C.card, dp(16).toFloat(), C.line, dp(1))
+fun Context.card(block: LinearLayout.() -> Unit) = vbox((14 * Theme.space).toInt()) {
+    background = rounded(C.card, rad(16), C.line, dp(1))
     block()
 }
 
@@ -85,19 +98,20 @@ enum class Style { PRIMARY, SECONDARY, DANGER, GHOST }
 
 fun Context.button(label: String, style: Style = Style.SECONDARY, onClick: (View) -> Unit) = TextView(this).apply {
     text = label
-    textSize = 14f
+    textSize = 14f * Theme.textScale
     gravity = Gravity.CENTER
     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-    minHeight = dp(44)
+    minHeight = dp(44 * Theme.space)
     setPadding(dp(16), dp(10), dp(16), dp(10))
     val (bgc, fgc, stroke) = when (style) {
-        Style.PRIMARY -> Triple(C.accent, Color.WHITE, null)
+        Style.PRIMARY -> Triple(C.accent, C.onAccent, null)
         Style.SECONDARY -> Triple(C.elevated, C.fg, C.line)
         Style.DANGER -> Triple(Color.argb(40, 242, 85, 90), C.danger, Color.argb(90, 242, 85, 90))
         Style.GHOST -> Triple(Color.TRANSPARENT, C.fg2, null)
     }
     setTextColor(fgc)
-    background = RippleDrawable(ColorStateList.valueOf(Color.argb(60, 255, 255, 255)), rounded(bgc, dp(12).toFloat(), stroke, dp(1)), null)
+    background = RippleDrawable(ColorStateList.valueOf(C.ripple), rounded(bgc, rad(12), stroke, dp(1)), null)
+    pressScale()
     isClickable = true
     isFocusable = true
     setOnClickListener { if (isEnabled) onClick(it) }
@@ -113,10 +127,10 @@ fun Context.input(hintText: String, singleLine: Boolean = true, type: Int = Inpu
     hint = hintText
     setHintTextColor(C.muted)
     setTextColor(C.fg)
-    textSize = 15f
+    textSize = 15f * Theme.textScale
     inputType = if (singleLine) type else type or InputType.TYPE_TEXT_FLAG_MULTI_LINE
     isSingleLine = singleLine
-    background = rounded(C.bg2, dp(12).toFloat(), C.line, dp(1))
+    background = rounded(C.bg2, rad(12), C.line, dp(1))
     setPadding(dp(14), dp(12), dp(14), dp(12))
 }
 
@@ -129,22 +143,22 @@ fun Context.switchRow(label: String, hintText: String?, checked: Boolean, onChan
     }, lp(0, WRAP, weight = 1f))
     addView(Switch(context).apply {
         isChecked = checked
-        thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Color.WHITE, C.fg2))
-        trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(C.accent, C.elevated))
+        thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(C.onAccent, C.fg2))
+        trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(C.accent, C.line))
         setOnCheckedChangeListener { _, v -> onChange(v) }
     })
 }
 
 /** A row of choices, one selected (quality, fps …). */
 fun Context.segmented(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit): LinearLayout {
-    val row = hbox { background = rounded(C.bg2, dp(12).toFloat(), C.line, dp(1)); setPadding(dp(3), dp(3), dp(3), dp(3)) }
+    val row = hbox { background = rounded(C.bg2, rad(12), C.line, dp(1)); setPadding(dp(3), dp(3), dp(3), dp(3)) }
     var current = selected
     fun paint() {
         for (i in 0 until row.childCount) {
             val v = row.getChildAt(i) as TextView
             val on = v.tag == current
-            v.setTextColor(if (on) C.fg else C.muted)
-            v.background = if (on) rounded(C.elevated, dp(10).toFloat()) else null
+            v.setTextColor(if (on) C.onAccent else C.muted)
+            v.background = if (on) rounded(C.accent, rad(10)) else null
         }
     }
     for ((id, label) in options) {
@@ -196,7 +210,7 @@ fun Context.spacer(h: Int) = View(this).apply { layoutParams = LinearLayout.Layo
 
 fun Context.badge(s: String, color: Int) = text(s, 11.5f, color, true).apply {
     setPadding(dp(8), dp(3), dp(8), dp(3))
-    background = rounded(Color.argb(36, Color.red(color), Color.green(color), Color.blue(color)), dp(8).toFloat())
+    background = rounded(Theme.soft(color, 36), rad(8))
 }
 
 fun Context.frame(block: FrameLayout.() -> Unit) = FrameLayout(this).apply(block)
@@ -230,7 +244,7 @@ fun Context.icon(ic: Ic, color: Int = C.fg, size: Int = 22) = android.widget.Ima
 
 /** Icon inside a soft coloured circle. */
 fun Context.iconBubble(ic: Ic, color: Int, size: Int = 44) = FrameLayout(this).apply {
-    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.argb(46, Color.red(color), Color.green(color), Color.blue(color))) }
+    background = if (Theme.corners == "sharp") rounded(Theme.soft(color), rad(12)) else GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Theme.soft(color)) }
     addView(icon(ic, color, size / 2), FrameLayout.LayoutParams(dp(size / 2), dp(size / 2), Gravity.CENTER))
     layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
 }
@@ -240,6 +254,8 @@ fun gradient(vararg colors: Int, radius: Float, orientation: GradientDrawable.Or
 
 /** Circular gauge (0..100) with value and label – used for CPU/GPU/RAM. */
 class RingView(ctx: Context, private val label: String) : View(ctx) {
+    /** On a hero card (white text) or on a normal card (theme text). */
+    var onHero = true
     private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = Color.argb(40, 255, 255, 255) }
     private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val big = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
@@ -279,6 +295,11 @@ class RingView(ctx: Context, private val label: String) : View(ctx) {
             if (kotlin.math.abs(t - shown) > 0.3f) postInvalidateOnAnimation() else shown = t
             canvas.drawArc(oval, 135f, 270f * shown / 100f, false, arc)
         }
+        if (!onHero) {
+            track.color = C.line
+            big.color = C.fg
+            small.color = C.fg2
+        }
         big.textSize = width * 0.22f
         small.textSize = width * 0.12f
         val value = text ?: t?.let { "${it.toInt()}%" } ?: "–"
@@ -292,7 +313,7 @@ class CoverView(ctx: Context) : android.widget.ImageView(ctx) {
     init {
         scaleType = ScaleType.CENTER_CROP
         clipToOutline = true
-        background = rounded(C.elevated, ctx.dp(14).toFloat())
+        background = rounded(C.elevated, ctx.rad(14))
     }
 
     override fun onMeasure(w: Int, h: Int) {
@@ -321,8 +342,9 @@ fun placeholderCover(title: String, radius: Float): android.graphics.drawable.Dr
 /** Round, pressable action tile with icon and label (Home screen). */
 fun Context.tile(ic: Ic, label: String, color: Int, onClick: () -> Unit) = vbox {
     gravity = Gravity.CENTER_HORIZONTAL
-    setPadding(dp(6), dp(14), dp(6), dp(12))
-    background = RippleDrawable(ColorStateList.valueOf(Color.argb(50, 255, 255, 255)), rounded(C.card, dp(20).toFloat(), C.line, dp(1)), null)
+    setPadding(dp(6), dp(14 * Theme.space), dp(6), dp(12 * Theme.space))
+    background = RippleDrawable(ColorStateList.valueOf(C.ripple), rounded(C.card, rad(20), C.line, dp(1)), null)
+    pressScale()
     isClickable = true
     setOnClickListener { onClick() }
     addView(iconBubble(ic, color, 44))
@@ -332,16 +354,16 @@ fun Context.tile(ic: Ic, label: String, color: Int, onClick: () -> Unit) = vbox 
 /** Small rounded label with a dot (status). */
 fun Context.statusPill(textValue: String, color: Int) = hbox {
     setPadding(dp(10), dp(5), dp(12), dp(5))
-    background = rounded(Color.argb(38, Color.red(color), Color.green(color), Color.blue(color)), dp(20).toFloat())
+    background = rounded(Theme.soft(color, 38), rad(20))
     addView(dot(color, 8))
     addView(text(textValue, 12f, color, true).apply { setPadding(dp(6), 0, 0, 0) })
 }
 
 /** A plain settings row with an icon on the left (More screen). */
 fun Context.iconRow(ic: Ic, title: String, sub: String?, color: Int = C.accent2, trailing: View? = null, onClick: (() -> Unit)? = null) = hbox {
-    setPadding(dp(4), dp(10), dp(4), dp(10))
+    setPadding(dp(4), dp(10 * Theme.space), dp(4), dp(10 * Theme.space))
     if (onClick != null) {
-        background = RippleDrawable(ColorStateList.valueOf(Color.argb(40, 255, 255, 255)), null, rounded(Color.WHITE, dp(12).toFloat()))
+        background = RippleDrawable(ColorStateList.valueOf(C.ripple), null, rounded(Color.WHITE, rad(12)))
         isClickable = true
         setOnClickListener { onClick() }
     }
@@ -355,7 +377,30 @@ fun Context.iconRow(ic: Ic, title: String, sub: String?, color: Int = C.accent2,
 }
 
 fun View.fadeIn() {
+    if (!Theme.animations) { alpha = 1f; translationY = 0f; return }
     alpha = 0f
-    translationY = dp(10).toFloat()
-    animate().alpha(1f).translationY(0f).setDuration(180).start()
+    translationY = dp(12).toFloat()
+    animate().alpha(1f).translationY(0f).setDuration(220).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+}
+
+/** Slightly shrinks while pressed (only with animations on). */
+@android.annotation.SuppressLint("ClickableViewAccessibility")
+fun View.pressScale() {
+    setOnTouchListener { v, e ->
+        if (Theme.animations) when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(90).start()
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+        }
+        false
+    }
+}
+
+/** Big centred message with icon and buttons (empty lists, "not connected" …). */
+fun Context.emptyState(ic: Ic, title: String, sub: String?, vararg actions: View) = vbox {
+    gravity = Gravity.CENTER_HORIZONTAL
+    setPadding(dp(18), dp(36), dp(18), dp(28))
+    addView(iconBubble(ic, C.accent2, 64))
+    addView(text(title, 18f, C.fg, true).apply { gravity = Gravity.CENTER }, lp(top = dp(14)))
+    if (sub != null) addView(text(sub, 13.5f, C.fg2).apply { gravity = Gravity.CENTER }, lp(top = dp(6)))
+    for ((i, a) in actions.withIndex()) addView(a, lp(top = dp(if (i == 0) 18 else 8)))
 }

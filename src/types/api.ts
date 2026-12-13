@@ -224,7 +224,7 @@ export interface PageState {
 }
 
 export type Language = "de" | "en";
-export type Theme = "dark" | "light" | "system";
+export type Theme = "dark" | "light" | "system" | "amoled";
 export type CardSize = "small" | "medium" | "large";
 export type LibraryView = "grid" | "list";
 
@@ -297,6 +297,13 @@ export interface Settings {
   downloadLimitKbps: number;
   notifyDownloads: boolean;
   remoteEnabled: boolean;
+  remoteUsb: boolean;
+  uiCorners: "sharp" | "round" | "pill";
+  uiTint: boolean;
+  uiGlass: boolean;
+  uiBackground: string | null;
+  uiBackgroundDim: number;
+  uiBackgroundBlur: boolean;
   remotePort: number;
   tempAlert: boolean;
   tempLimitC: number;
@@ -891,6 +898,8 @@ export interface MinecraftProfile {
   launchDirect: boolean;
   launchable: boolean;
   sharedWith: string[];
+  group: string | null;
+  managedMods: number;
 }
 
 export interface MinecraftOverview {
@@ -904,6 +913,7 @@ export interface MinecraftMod {
   sizeBytes: number;
   meta: JarMeta | null;
   issues: ("wrong_loader" | "duplicate")[];
+  managed?: boolean;
 }
 
 export interface GameBadges {
@@ -1376,4 +1386,17 @@ export interface MirrorSession {
   audioCodec: "opus" | "aac" | null;
   sampleRate: number;
   channels: number;
+}
+
+export interface UsbDevice {
+  serial: string;
+  model: string | null;
+  state: string;
+  reversed: boolean;
+}
+
+export interface UsbStatus {
+  adb: string | null;
+  devices: UsbDevice[];
+  problem: string | null;
 }

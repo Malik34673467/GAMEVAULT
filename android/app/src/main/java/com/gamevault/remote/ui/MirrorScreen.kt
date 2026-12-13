@@ -17,6 +17,7 @@ import com.gamevault.remote.net.RemoteClient
 
 /** Share the phone's screen (and sound) with the PC – Android asks every time. */
 class MirrorScreen(act: MainActivity) : Screen(act) {
+    override val needsPc = false
     private lateinit var state: TextView
     private lateinit var sub: TextView
     private lateinit var bigButton: FrameLayout
@@ -40,7 +41,7 @@ class MirrorScreen(act: MainActivity) : Screen(act) {
             addView(android.widget.ImageView(context).apply {
                 setImageDrawable(bigIcon)
                 scaleType = android.widget.ImageView.ScaleType.CENTER
-                background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Color.parseColor("#8B6CFF"), Color.parseColor("#5B3FD6"))).apply { shape = GradientDrawable.OVAL }
+                background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(C.accent, C.heroA)).apply { shape = GradientDrawable.OVAL }
                 elevation = dp(8).toFloat()
                 setOnClickListener { toggle() }
                 contentDescription = S.t("Teilen starten oder beenden", "Start or stop sharing")
@@ -48,7 +49,7 @@ class MirrorScreen(act: MainActivity) : Screen(act) {
         }
         body.addView(vbox(18) {
             gravity = Gravity.CENTER_HORIZONTAL
-            background = gradient(Color.parseColor("#2A2150"), C.card, radius = dp(26).toFloat(), orientation = GradientDrawable.Orientation.TOP_BOTTOM)
+            background = gradient(C.glow, C.card, radius = rad(26), orientation = GradientDrawable.Orientation.TOP_BOTTOM)
             addView(bigButton, LinearLayout.LayoutParams(dp(160), dp(160)))
             addView(state, lp(top = dp(4)))
             addView(sub, lp(top = dp(4)))
@@ -74,7 +75,7 @@ class MirrorScreen(act: MainActivity) : Screen(act) {
                 store.mirrorBitrate = defaultBitrate(store.mirrorHeight, store.mirrorFps)
             }, lp(top = dp(6)))
             addView(text(S.t("Bilder pro Sekunde", "Frames per second"), 13f, C.fg2), lp(top = dp(14)))
-            addView(segmented(listOf("30" to "30 fps", "60" to "60 fps"), store.mirrorFps.toString()) {
+            addView(segmented(listOf("30" to "30", "60" to "60", "90" to "90", "120" to "120 fps"), store.mirrorFps.toString()) {
                 store.mirrorFps = it.toInt()
                 store.mirrorBitrate = defaultBitrate(store.mirrorHeight, store.mirrorFps)
             }, lp(top = dp(6)))
@@ -99,7 +100,12 @@ class MirrorScreen(act: MainActivity) : Screen(act) {
 
     private fun defaultBitrate(h: Int, fps: Int): Int {
         val base = when (h) { 480 -> 2500; 1080 -> 10000; else -> 5000 }
-        return if (fps >= 60) base * 3 / 2 else base
+        return when {
+            fps >= 120 -> base * 2
+            fps >= 90 -> base * 7 / 4
+            fps >= 60 -> base * 3 / 2
+            else -> base
+        }
     }
 
     private fun level(kbps: Int, h: Int, fps: Int): String {

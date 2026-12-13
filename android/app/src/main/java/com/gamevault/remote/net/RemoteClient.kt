@@ -146,6 +146,9 @@ class RemoteClient(private val post: (Runnable) -> Unit) {
 
     fun can(perm: String) = permissions.contains(perm)
 
+    /** App in front: retry every few seconds instead of backing off to 30 s. */
+    @Volatile var foreground = false
+
     fun start(c: Credentials) {
         creds = c
         if (running) { kick(); return }
@@ -230,7 +233,7 @@ class RemoteClient(private val post: (Runnable) -> Unit) {
                 setState(State.CERT_CHANGED)
                 running = false
                 break
-            } catch (_: Exception) { null }
+            } catch (e: Exception) { log("-", "round failed: ${e.message}"); null }
             if (socket != null) {
                 backoff = 1000L
                 runConnection(socket)
@@ -238,35 +241,88 @@ class RemoteClient(private val post: (Runnable) -> Unit) {
             }
             setState(State.OFFLINE)
             synchronized(wake) { try { wake.wait(backoff) } catch (_: InterruptedException) {} }
-            backoff = (backoff * 2).coerceAtMost(30_000L)
+            backoff = (backoff * 2).coerceAtMost(if (foreground) 5_000L else 30_000L)
         }
     }
 
-    /** Tries the known addresses, then asks the network where the PC is now. */
+    /**
+     * Tries all known addresses at the same time (first one that logs in wins), then asks
+     * the network where the PC is now. 127.0.0.1 comes first: with a USB cable and
+     * "adb reverse" the PC is reachable there.
+     */
     private fun open(c: Credentials): WebSocket {
-        val tried = LinkedHashSet<String>()
-        val order = listOfNotNull(connectedHost) + c.hosts + extraHosts
-        pinMismatches = 0
-        for (h in order) {
-            if (!tried.add(h)) continue
-            tryLogin(h, c.port, c)?.let { return it }
-        }
-        for (pc in Discovery.find(c.port)) {
-            if (pc.fp == c.fp && tried.add(pc.host)) tryLogin(pc.host, pc.port, c)?.let { return it }
-        }
+        pinMismatches.set(0)
+        val order = (listOf(USB_HOST) + listOfNotNull(connectedHost) + c.hosts + extraHosts).distinct()
+        race(order.map { it to c.port }, c)?.let { return it }
+        val found = try { Discovery.find(c.port) } catch (e: Exception) { log("-", "discovery: ${e.javaClass.simpleName}"); emptyList() }
+        val fresh = found.filter { it.fp == c.fp && it.host !in order }.map { it.host to it.port }
+        if (found.isNotEmpty()) log("-", "discovery: ${found.size} PC(s), ${fresh.size} new address(es)")
+        if (fresh.isNotEmpty()) race(fresh, c)?.let { return it }
         // The PC's own address answered, but with another certificate: it was set up again.
-        if (pinMismatches > 0 && ++pinRounds >= 2) throw CertChanged()
+        if (pinMismatches.get() > 0 && ++pinRounds >= 2) throw CertChanged()
         throw IOException("PC not reachable")
+    }
+
+    /** Logs in on all [targets] in parallel. Denied by the PC → [PairingFailed]. */
+    private fun race(targets: List<Pair<String, Int>>, c: Credentials): WebSocket? {
+        if (targets.isEmpty()) return null
+        val results = LinkedBlockingQueue<Any>()
+        val winner = java.util.concurrent.atomic.AtomicBoolean(false)
+        for ((host, port) in targets) {
+            Thread({
+                val r: Any = try { tryLogin(host, port, c) ?: NONE } catch (e: PairingFailed) { e }
+                if (r is WebSocket && !winner.compareAndSet(false, true)) r.close() else results.offer(r)
+            }, "gv-try-$host").apply { isDaemon = true; start() }
+        }
+        var left = targets.size
+        val end = System.currentTimeMillis() + LOGIN_WAIT_MS
+        var denied: PairingFailed? = null
+        while (left > 0) {
+            val wait = end - System.currentTimeMillis()
+            if (wait <= 0) break
+            val r = results.poll(wait, TimeUnit.MILLISECONDS) ?: break
+            left--
+            when (r) {
+                is WebSocket -> return r
+                is PairingFailed -> denied = r
+            }
+        }
+        // A late winner after the timeout closes itself (winner flag).
+        if (!winner.compareAndSet(false, true)) {
+            // Someone won in the meantime: take it.
+            results.poll(200, TimeUnit.MILLISECONDS)?.let { if (it is WebSocket) return it }
+        }
+        denied?.let { throw it }
+        return null
     }
 
     /** Addresses the PC told us in its last welcome (e.g. Tailscale for mobile data). */
     @Volatile var extraHosts: List<String> = emptyList()
-    @Volatile private var pinMismatches = 0
-    private var pinRounds = 0
+    private val pinMismatches = java.util.concurrent.atomic.AtomicInteger(0)
+    @Volatile private var pinRounds = 0
+
+    /** Last connection attempts, newest last (shown under "Verbindung prüfen"). */
+    private val diagLog = java.util.ArrayDeque<String>()
+    fun diagnostics(): List<String> = synchronized(diagLog) { diagLog.toList() }
+    /** Short reason of the last failed round, e.g. "timeout" or "refused". */
+    @Volatile var lastProblem: String? = null
+        private set
+
+    private fun log(host: String, what: String) {
+        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date())
+        synchronized(diagLog) {
+            diagLog.addLast("$time  $host  $what")
+            while (diagLog.size > 80) diagLog.removeFirst()
+        }
+    }
 
     private fun tryLogin(host: String, port: Int, c: Credentials): WebSocket? {
-        val socket = try { WebSocket.connect(host, port, PinnedTrustManager(c.fp), 4000) } catch (e: Exception) {
-            if (isPinMismatch(e)) pinMismatches++
+        val socket = try { WebSocket.connect(host, port, PinnedTrustManager(c.fp), if (host == USB_HOST) 1500 else 4000) } catch (e: Exception) {
+            val why = describe(e)
+            // Nothing listening on the phone itself is normal without a cable.
+            if (host != USB_HOST || why != "refused") log(host, why)
+            if (host != USB_HOST) lastProblem = why
+            if (isPinMismatch(e)) pinMismatches.incrementAndGet()
             return null
         }
         try {
@@ -281,14 +337,22 @@ class RemoteClient(private val post: (Runnable) -> Unit) {
                     extraHosts = w.list("hosts").mapNotNull { it as? String }
                     connectedHost = host
                     pinRounds = 0
+                    lastProblem = null
+                    log(host, "ok" + if (host == USB_HOST) " (USB)" else "")
                     return socket
                 }
-                "denied" -> { socket.close(); throw PairingFailed(m.str("reason") ?: "denied") }
-                else -> { socket.close(); return null }
+                "denied" -> {
+                    socket.close()
+                    val reason = m.str("reason") ?: "denied"
+                    log(host, "denied: $reason")
+                    throw PairingFailed(reason)
+                }
+                else -> { socket.close(); log(host, "unexpected reply"); return null }
             }
         } catch (e: PairingFailed) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            log(host, "login: ${describe(e)}")
             socket.close()
             return null
         }
@@ -363,6 +427,27 @@ class RemoteClient(private val post: (Runnable) -> Unit) {
 
     companion object {
         private val STOP = Any()
+        private val NONE = Any()
+        /** PC through the USB cable (`adb reverse tcp:PORT tcp:PORT`). */
+        const val USB_HOST = "127.0.0.1"
+        private const val LOGIN_WAIT_MS = 7_000L
+
+        /** Short, readable cause of a failed connection. */
+        fun describe(e: Throwable): String {
+            if (isPinMismatch(e)) return "certificate changed"
+            var t: Throwable? = e
+            while (t != null) {
+                when (t) {
+                    is java.net.SocketTimeoutException -> return "timeout"
+                    is java.net.ConnectException -> return if (t.message?.contains("ECONNREFUSED") == true || t.message?.contains("refused", true) == true) "refused" else "unreachable"
+                    is java.net.NoRouteToHostException -> return "no route"
+                    is java.net.UnknownHostException -> return "unknown host"
+                    is javax.net.ssl.SSLException -> return "tls: ${t.message?.take(60)}"
+                }
+                t = t.cause
+            }
+            return e.javaClass.simpleName + (e.message?.let { ": " + it.take(60) } ?: "")
+        }
 
         /**
          * Pairs with a PC. Blocks until the user at the PC allowed or denied it

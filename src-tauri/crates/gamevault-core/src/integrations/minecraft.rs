@@ -72,6 +72,10 @@ pub struct McProfile {
     pub launchable: bool,
     /// Other profiles that use the same mods folder (changes affect them too).
     pub shared_with: Vec<String>,
+    /// Section inside the launcher (e.g. NoRisk: "SERVER", "MODPACKS"), if it has one.
+    pub group: Option<String>,
+    /// Mods the launcher itself manages (NoRisk) – shown, but switched in the launcher.
+    pub managed_mods: usize,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -91,6 +95,9 @@ pub struct McMod {
     pub meta: Option<JarMeta>,
     /// wrong_loader · duplicate
     pub issues: Vec<String>,
+    /// Managed by the launcher (NoRisk): read-only in GAMEVAULT.
+    #[serde(default)]
+    pub managed: bool,
 }
 
 // ----- helpers --------------------------------------------------------------------------
@@ -218,6 +225,10 @@ struct Draft {
     last_played: Option<String>,
     /// Arguments for starting exactly this profile with the client's exe.
     launch_args: Option<Vec<String>>,
+    /// `None`: `<game dir>/mods`. `Some(None)`: no mods folder. `Some(Some(d))`: this folder.
+    mods_dir: Option<Option<PathBuf>>,
+    group: Option<String>,
+    managed_mods: usize,
 }
 
 fn draft(client: &'static str, launcher: &str, name: String, game_dir: PathBuf) -> Draft {
@@ -231,6 +242,9 @@ fn draft(client: &'static str, launcher: &str, name: String, game_dir: PathBuf) 
         loader_version: None,
         last_played: None,
         launch_args: None,
+        mods_dir: None,
+        group: None,
+        managed_mods: 0,
     }
 }
 
@@ -539,6 +553,224 @@ fn gdlauncher(root: &Path, out: &mut Vec<Draft>) {
     }
 }
 
+/// Temporary folder that is removed again when dropped.
+struct TmpDir(PathBuf);
+
+impl TmpDir {
+    fn new() -> Option<Self> {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let p = std::env::temp_dir().join(format!("gamevault-mc-{}-{n}", std::process::id()));
+        fs::create_dir_all(&p).ok()?;
+        Some(TmpDir(p))
+    }
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TmpDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Opens another program's SQLite database without touching it: the file (and its
+/// write-ahead log) is copied to a temporary folder first.
+/// A copied database; the connection closes before the folder is removed.
+struct DbCopy {
+    conn: rusqlite::Connection,
+    _dir: TmpDir,
+}
+
+fn open_copy(db: &Path) -> Option<DbCopy> {
+    let tmp = TmpDir::new()?;
+    let name = db.file_name()?.to_string_lossy().into_owned();
+    fs::copy(db, tmp.path().join(&name)).ok()?;
+    for ext in ["-wal", "-shm"] {
+        let side = db.with_file_name(format!("{name}{ext}"));
+        if side.is_file() {
+            let _ = fs::copy(&side, tmp.path().join(format!("{name}{ext}")));
+        }
+    }
+    let conn = rusqlite::Connection::open(tmp.path().join(&name)).ok()?;
+    Some(DbCopy { conn, _dir: tmp })
+}
+
+/// NoRisk Client launcher (V3): profiles and their mods live in `meta/app.db`, game
+/// folders in `data/profiles/<path>`. Own jars go to `custom_mods`.
+fn norisk(root: &Path, out: &mut Vec<Draft>) {
+    let db = root.join("meta").join("app.db");
+    let Some(copy) = open_copy(&db) else {
+        return;
+    };
+    let conn = &copy.conn;
+    let managed: HashMap<String, usize> = conn
+        .prepare("SELECT profile_id, COUNT(*) FROM profile_mods GROUP BY profile_id")
+        .and_then(|mut st| {
+            st.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize))
+            })
+            .map(|rows| rows.flatten().collect())
+        })
+        .unwrap_or_default();
+    let Ok(mut st) = conn.prepare(
+        "SELECT id, name, path, game_version, loader, loader_version, last_played, group_name, is_standard_version FROM profiles",
+    ) else {
+        return;
+    };
+    let rows = st.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, Option<String>>(3)?,
+            r.get::<_, Option<String>>(4)?,
+            r.get::<_, Option<String>>(5)?,
+            r.get::<_, Option<i64>>(6)?,
+            r.get::<_, Option<String>>(7)?,
+            r.get::<_, Option<i64>>(8)?,
+        ))
+    });
+    let Ok(rows) = rows else { return };
+    for (id, name, path, gv, loader, lv, last, group, standard) in rows.flatten() {
+        let game_dir = root
+            .join("data")
+            .join("profiles")
+            .join(path.replace('\\', "/"));
+        let mut d = draft("norisk", "NoRisk Client", name, game_dir.clone());
+        d.version = gv;
+        d.loader = loader
+            .as_deref()
+            .map(capital_loader)
+            .filter(|l| l != "Vanilla");
+        d.loader_version = lv.map(|v| v.split(' ').next().unwrap_or(&v).to_string());
+        // Nanoseconds since 1970.
+        d.last_played = last.filter(|t| *t > 0).map(|t| {
+            let secs = if t > 10_000_000_000_000 {
+                t / 1_000_000_000
+            } else if t > 10_000_000_000 {
+                t / 1000
+            } else {
+                t
+            };
+            crate::services::media::unix_to_iso(secs)
+        });
+        d.group = match (standard.unwrap_or(0) != 0, group) {
+            (_, Some(g)) if !g.is_empty() => Some(g),
+            (true, _) => Some("NORISK CLIENT".into()),
+            _ => None,
+        };
+        d.mods_dir = Some(Some(game_dir.join("custom_mods")));
+        d.managed_mods = managed.get(&id).copied().unwrap_or(0);
+        out.push(d);
+    }
+}
+
+/// LabyMod 4: own mod packs (`modpacks/modpacks.json`) and the plain LabyMod
+/// versions (`fabric/<version>`), all started from the LabyMod launcher.
+fn labymod(laby: &Path, dot_minecraft: &Path, out: &mut Vec<Draft>) {
+    if let Some(v) = read_json(&laby.join("modpacks").join("modpacks.json")) {
+        for (key, p) in v
+            .get("packs")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+        {
+            let loader = s(p, "modLoader").unwrap_or_else(|| "fabric".into());
+            let version = s(p, "version");
+            let name = s(p, "name")
+                .map(|n| n.trim_start_matches('.').to_string())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| key.clone());
+            let pack = laby.join("modpacks").join(key);
+            let mut d = draft("labymod", "LabyMod", name, dot_minecraft.to_path_buf());
+            d.mods_dir = Some(Some(match &version {
+                Some(ver) => pack.join(&loader).join(ver).join("mods"),
+                None => pack.join("mods"),
+            }));
+            d.version = version;
+            d.loader = Some(capital_loader(&loader)).filter(|l| l != "Vanilla");
+            d.group = Some("MODPACKS".into());
+            out.push(d);
+        }
+    }
+    for loader in ["fabric", "forge", "neoforge", "quilt"] {
+        for e in fs::read_dir(laby.join(loader))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let ver = e.file_name().to_string_lossy().into_owned();
+            if !e.path().is_dir() || !ver.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            let mut d = draft(
+                "labymod",
+                "LabyMod",
+                format!("LabyMod 4 · {ver}"),
+                dot_minecraft.to_path_buf(),
+            );
+            d.mods_dir = Some(Some(e.path().join("mods")));
+            d.version = Some(ver);
+            d.loader = Some(capital_loader(loader));
+            out.push(d);
+        }
+    }
+}
+
+/// Badlion Client: one entry per installed Minecraft version (game folder: .minecraft).
+fn badlion(root: &Path, dot_minecraft: &Path, out: &mut Vec<Draft>) {
+    for e in fs::read_dir(root.join("Data"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let n = e.file_name().to_string_lossy().into_owned();
+        let Some(ver) = n.strip_suffix(".jar") else {
+            continue;
+        };
+        if !ver.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let mut d = draft(
+            "badlion",
+            "Badlion Client",
+            format!("Badlion {ver}"),
+            dot_minecraft.to_path_buf(),
+        );
+        d.version = Some(ver.to_string());
+        d.mods_dir = Some(None);
+        out.push(d);
+    }
+}
+
+/// Lunar Client: its profile folders (each a game folder of its own).
+fn lunar(root: &Path, out: &mut Vec<Draft>) {
+    for e in fs::read_dir(root.join("profiles"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if !e.path().is_dir() {
+            continue;
+        }
+        let n = e.file_name().to_string_lossy().into_owned();
+        let mut d = draft("lunar", "Lunar Client", format!("Lunar · {n}"), e.path());
+        let (_, _, mc) = parse_version_id(n.rsplit('-').next().unwrap_or(&n));
+        d.version = mc.or_else(|| {
+            n.rsplit('-')
+                .next()
+                .filter(|v| v.starts_with("1."))
+                .map(str::to_string)
+        });
+        if !e.path().join("mods").is_dir() {
+            d.mods_dir = Some(None);
+        }
+        out.push(d);
+    }
+}
+
 /// Clients without a documented profile format: every folder below `root` (up to
 /// depth 4) that holds a `mods` folder with jars becomes a profile.
 fn generic(root: &Path, client: &'static str, launcher: &str, out: &mut Vec<Draft>) {
@@ -843,7 +1075,7 @@ pub fn scan(env: &McEnv) -> McOverview {
             let laby = dot.join("labymod-neo");
             if laby.is_dir() {
                 data_dirs.insert("labymod", laby.clone());
-                generic(&laby, "labymod", "LabyMod", &mut drafts);
+                labymod(&laby, &dot, &mut drafts);
             }
         }
     }
@@ -877,13 +1109,25 @@ pub fn scan(env: &McEnv) -> McOverview {
             gdlauncher(&dir, &mut drafts);
         }
     }
+    let v3 = a.join("norisk").join("NoRiskClientV3");
+    if v3.join("meta").join("app.db").is_file() {
+        data_dirs.insert("norisk", v3.clone());
+        norisk(&v3, &mut drafts);
+    }
+    let dot = a.join(".minecraft");
+    if a.join("Badlion Client").is_dir() {
+        data_dirs.insert("badlion", a.join("Badlion Client"));
+        badlion(&a.join("Badlion Client"), &dot, &mut drafts);
+    }
+    if env.home.join(".lunarclient").is_dir() {
+        data_dirs.insert("lunar", env.home.join(".lunarclient"));
+        lunar(&env.home.join(".lunarclient"), &mut drafts);
+    }
     let generic_roots: Vec<(PathBuf, &'static str, &str)> = vec![
         (a.join(".norisk"), "norisk", "NoRisk Client"),
-        (a.join("norisk"), "norisk", "NoRisk Client"),
         (a.join("NoRiskClient"), "norisk", "NoRisk Client"),
         (env.home.join(".norisk"), "norisk", "NoRisk Client"),
         (a.join("LabyMod"), "labymod", "LabyMod"),
-        (env.home.join(".lunarclient"), "lunar", "Lunar Client"),
         (a.join(".feather"), "feather", "Feather Client"),
         (a.join(".tlauncher"), "tlauncher", "TLauncher"),
     ];
@@ -932,10 +1176,17 @@ pub fn scan(env: &McEnv) -> McOverview {
         unique.push(d);
     }
 
+    let mods_of = |d: &Draft| -> Option<PathBuf> {
+        match &d.mods_dir {
+            None => mods_dir_of(&d.game_dir),
+            Some(None) => None,
+            Some(Some(m)) => Some(m.clone()),
+        }
+    };
     // Which profiles share a mods folder?
     let mut by_mods: HashMap<String, Vec<String>> = HashMap::new();
     for d in &unique {
-        if let Some(m) = mods_dir_of(&d.game_dir) {
+        if let Some(m) = mods_of(d) {
             by_mods
                 .entry(m.to_string_lossy().to_lowercase())
                 .or_default()
@@ -946,7 +1197,7 @@ pub fn scan(env: &McEnv) -> McOverview {
     let profiles: Vec<McProfile> = unique
         .into_iter()
         .map(|d| {
-            let mods = mods_dir_of(&d.game_dir);
+            let mods = mods_of(&d);
             let (total, on) = count_mods(mods.as_deref());
             let shared_with = mods
                 .as_ref()
@@ -973,6 +1224,8 @@ pub fn scan(env: &McEnv) -> McOverview {
                 launch_direct: has_exe && d.launch_args.is_some(),
                 launchable: has_exe || (d.client == "official" && store_installed(env)),
                 shared_with,
+                group: d.group,
+                managed_mods: d.managed_mods,
             }
         })
         .collect();
@@ -1090,7 +1343,11 @@ pub fn list_mods(p: &McProfile) -> CoreResult<Vec<McMod>> {
             enabled,
             meta,
             issues: Vec::new(),
+            managed: false,
         });
+    }
+    if p.client == "norisk" {
+        out.extend(norisk_managed(p));
     }
     // Issues: a mod for another loader, or the same mod twice (both enabled).
     let mut ids: HashMap<String, usize> = HashMap::new();
@@ -1130,6 +1387,73 @@ pub fn list_mods(p: &McProfile) -> CoreResult<Vec<McMod>> {
             .to_lowercase()
     });
     Ok(out)
+}
+
+/// Mods the NoRisk launcher manages for this profile (from its database).
+fn norisk_managed(p: &McProfile) -> Vec<McMod> {
+    let game = PathBuf::from(&p.game_dir);
+    let Some(root) = game
+        .ancestors()
+        .find(|a| a.file_name().is_some_and(|n| n == "NoRiskClientV3"))
+    else {
+        return Vec::new();
+    };
+    let Some(copy) = open_copy(&root.join("meta").join("app.db")) else {
+        return Vec::new();
+    };
+    let conn = &copy.conn;
+    let rel = game
+        .strip_prefix(root.join("data").join("profiles"))
+        .map(|r| r.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    let sql =
+        "SELECT m.file_name, m.display_name, m.version, m.enabled, m.mod_loaders, m.project_id \
+               FROM profile_mods m JOIN profiles p ON p.id = m.profile_id \
+               WHERE replace(p.path, '\\', '/') = ?1 AND p.name = ?2";
+    let Ok(mut st) = conn.prepare(sql) else {
+        return Vec::new();
+    };
+    let rows = st.query_map(rusqlite::params![rel, p.name], |r| {
+        Ok((
+            r.get::<_, Option<String>>(0)?,
+            r.get::<_, Option<String>>(1)?,
+            r.get::<_, Option<String>>(2)?,
+            r.get::<_, i64>(3)?,
+            r.get::<_, Option<String>>(4)?,
+            r.get::<_, Option<String>>(5)?,
+        ))
+    });
+    let Ok(rows) = rows else { return Vec::new() };
+    rows.flatten()
+        .map(|(file, name, version, enabled, loaders, project)| {
+            let size = file
+                .as_ref()
+                .and_then(|f| fs::metadata(root.join("meta").join("mod_cache").join(f)).ok())
+                .map(|m| m.len())
+                .unwrap_or(0);
+            let loader = loaders
+                .and_then(|l| serde_json::from_str::<Vec<String>>(&l).ok())
+                .and_then(|l| l.into_iter().next())
+                .map(|l| capital_loader(&l))
+                .unwrap_or_default();
+            McMod {
+                file: file
+                    .clone()
+                    .unwrap_or_else(|| name.clone().unwrap_or_default()),
+                enabled: enabled != 0,
+                size_bytes: size,
+                meta: Some(JarMeta {
+                    loader,
+                    id: project,
+                    name: name.or(file),
+                    version,
+                    ..Default::default()
+                }),
+                issues: Vec::new(),
+                managed: true,
+            }
+        })
+        .collect()
 }
 
 fn check_file(name: &str) -> CoreResult<()> {
@@ -1350,6 +1674,109 @@ mod tests {
             (None, None, Some("1.21.4".into()))
         );
         assert_eq!(parse_version_id("latest-release"), (None, None, None));
+    }
+
+    #[test]
+    fn finds_norisk_labymod_badlion_and_lunar() {
+        let tmp = tempfile::tempdir().unwrap();
+        let e = env(tmp.path());
+        // NoRisk V3: profiles in its database, game folders below data/profiles.
+        let nr = e.appdata.join("norisk").join("NoRiskClientV3");
+        fs::create_dir_all(nr.join("meta")).unwrap();
+        fs::create_dir_all(nr.join("data/profiles/Fabric 26.3/custom_mods")).unwrap();
+        jar(
+            &nr.join("data/profiles/Fabric 26.3/custom_mods/own.jar"),
+            "own",
+        );
+        {
+            let c = rusqlite::Connection::open(nr.join("meta/app.db")).unwrap();
+            c.execute_batch(
+                "CREATE TABLE profiles (id TEXT, name TEXT, path TEXT, game_version TEXT, loader TEXT, loader_version TEXT, last_played INTEGER, group_name TEXT, is_standard_version INTEGER);
+                 CREATE TABLE profile_mods (profile_id TEXT, id TEXT, file_name TEXT, display_name TEXT, version TEXT, enabled INTEGER, mod_loaders TEXT, project_id TEXT);
+                 INSERT INTO profiles VALUES ('p1', '26,3', 'Fabric 26.3', '26.3', 'fabric', '0.19.5 (stable)', 1797186636109699800, NULL, 0);
+                 INSERT INTO profiles VALUES ('p2', 'Hide And Seek', 'noriskclient/hideandseek', '1.21.8', 'fabric', '0.17.2', NULL, 'SERVER', 1);
+                 INSERT INTO profile_mods VALUES ('p1', 'm1', 'sodium.jar', 'Sodium', '0.9.4', 0, '[\"fabric\"]', 'AANobbMI');
+                 INSERT INTO profile_mods VALUES ('p1', 'm2', 'fabric-api.jar', 'Fabric API', '0.167', 1, '[\"fabric\"]', 'P7dR8mSH');",
+            )
+            .unwrap();
+        }
+        // LabyMod 4 with a mod pack and a plain version.
+        let dot = e.appdata.join(".minecraft");
+        let laby = dot.join("labymod-neo");
+        fs::create_dir_all(laby.join("modpacks/shaders/fabric/1.21.8/mods")).unwrap();
+        fs::create_dir_all(laby.join("fabric/1.21.4/mods")).unwrap();
+        fs::write(
+            laby.join("modpacks/modpacks.json"),
+            r#"{"packs":{"shaders":{"name":"Shaders - Working","version":"1.21.8","modLoader":"fabric"}}}"#,
+        )
+        .unwrap();
+        // Badlion (versions in Data) and Lunar (profile folders).
+        fs::create_dir_all(e.appdata.join("Badlion Client/Data")).unwrap();
+        fs::write(e.appdata.join("Badlion Client/Data/1.8.9.jar"), b"x").unwrap();
+        fs::write(
+            e.appdata.join("Badlion Client/Data/OptiFine_1.20.4.jar"),
+            b"x",
+        )
+        .unwrap();
+        fs::create_dir_all(e.home.join(".lunarclient/profiles/badlion-1.8")).unwrap();
+
+        let o = scan(&e);
+        let by = |n: &str| {
+            o.profiles.iter().find(|p| p.name == n).unwrap_or_else(|| {
+                panic!(
+                    "{n} missing: {:?}",
+                    o.profiles.iter().map(|p| &p.name).collect::<Vec<_>>()
+                )
+            })
+        };
+        let nr1 = by("26,3");
+        assert_eq!(
+            (
+                nr1.client.as_str(),
+                nr1.version.as_deref(),
+                nr1.loader.as_deref()
+            ),
+            ("norisk", Some("26.3"), Some("Fabric"))
+        );
+        assert_eq!(nr1.loader_version.as_deref(), Some("0.19.5"));
+        assert_eq!((nr1.mods, nr1.managed_mods), (1, 2));
+        assert!(nr1.last_played.as_deref().unwrap().starts_with("2026-12"));
+        assert_eq!(by("Hide And Seek").group.as_deref(), Some("SERVER"));
+        let mods = list_mods(nr1).unwrap();
+        assert_eq!(mods.len(), 3);
+        let sodium = mods.iter().find(|m| m.file == "sodium.jar").unwrap();
+        assert!(sodium.managed && !sodium.enabled);
+        assert!(mods.iter().any(|m| m.file == "own.jar" && !m.managed));
+
+        let pack = by("Shaders - Working");
+        assert_eq!(
+            (
+                pack.client.as_str(),
+                pack.version.as_deref(),
+                pack.group.as_deref()
+            ),
+            ("labymod", Some("1.21.8"), Some("MODPACKS"))
+        );
+        assert!(pack
+            .mods_dir
+            .as_deref()
+            .unwrap()
+            .replace('\\', "/")
+            .ends_with("modpacks/shaders/fabric/1.21.8/mods"));
+        assert_eq!(by("LabyMod 4 · 1.21.4").loader.as_deref(), Some("Fabric"));
+        let bl = by("Badlion 1.8.9");
+        assert_eq!(
+            (bl.version.as_deref(), bl.mods_dir.as_deref()),
+            (Some("1.8.9"), None)
+        );
+        assert!(!o.profiles.iter().any(|p| p.name.contains("OptiFine")));
+        assert_eq!(by("Lunar · badlion-1.8").client, "lunar");
+        for key in ["norisk", "labymod", "badlion", "lunar"] {
+            assert!(
+                o.clients.iter().any(|c| c.key == key),
+                "{key} client listed"
+            );
+        }
     }
 
     #[test]

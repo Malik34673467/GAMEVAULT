@@ -28,6 +28,7 @@ import {
 import { useLanguage, useT, type TKey } from "../i18n";
 import { api, hasBackend, onEvent, pickFile, pickPaths } from "../lib/api";
 import { TransfersPanel } from "../components/remote/TransfersPanel";
+import { UsbCard } from "../components/remote/UsbCard";
 import { cn, formatRelative } from "../lib/format";
 import { useNav } from "../stores/nav";
 import { useSettings } from "../stores/settings";
@@ -166,6 +167,8 @@ export function RemotePage() {
           <p className="text-muted">{t("remote.firewall")}</p>
         </div>
       </section>
+
+      <UsbCard running={running} />
 
       <section>
         <div className="mb-3 flex items-center justify-between">
@@ -484,6 +487,8 @@ function DeviceCard(props: {
             <SettingRow label={t("remote.set.maxFps")}>
               <Select value={settings.maxFps} onChange={(e) => save({ ...settings, maxFps: Number(e.target.value) })} className="w-32">
                 <option value={0}>{t("remote.set.any")}</option>
+                <option value={120}>120 fps</option>
+                <option value={90}>90 fps</option>
                 <option value={60}>60 fps</option>
                 <option value={30}>30 fps</option>
               </Select>

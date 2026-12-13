@@ -77,7 +77,9 @@ impl Default for DeviceSettings {
 
 impl DeviceSettings {
     pub fn validate(&self) -> CoreResult<()> {
-        if ![0, 480, 720, 1080].contains(&self.max_height) || ![0, 30, 60].contains(&self.max_fps) {
+        if ![0, 480, 720, 1080].contains(&self.max_height)
+            || ![0, 30, 60, 90, 120].contains(&self.max_fps)
+        {
             return Err(CoreError::validation("settings", "invalid"));
         }
         Ok(())

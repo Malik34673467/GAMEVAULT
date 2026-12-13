@@ -10,6 +10,7 @@ import com.gamevault.remote.net.RemoteClient
 
 /** Clipboard, notifications, connection and pairing. */
 class MoreScreen(act: MainActivity) : Screen(act) {
+    override val needsPc = false
     private lateinit var pcTitle: TextView
     private lateinit var info: TextView
     private lateinit var rights: FlowLayout
@@ -23,7 +24,7 @@ class MoreScreen(act: MainActivity) : Screen(act) {
         info = text("", 12.5f, Color.argb(200, 255, 255, 255))
         rights = FlowLayout(this)
         body.addView(vbox(18) {
-            background = gradient(Color.parseColor("#3A2C86"), C.card, radius = dp(24).toFloat())
+            background = gradient(C.heroA, C.heroB, radius = rad(24))
             addView(hbox {
                 addView(iconBubble(Ic.SCREEN, Color.WHITE, 44))
                 addView(vbox {
@@ -35,11 +36,17 @@ class MoreScreen(act: MainActivity) : Screen(act) {
             addView(rights, lp(top = dp(14)))
         }, lp(top = dp(16)))
 
+        body.addView(section(S.t("App", "App")))
+        body.addView(card {
+            addView(iconRow(Ic.STAR, S.t("Design", "Design"), S.t("Farben, Hell/Dunkel/AMOLED, Größen, Hintergrundbild, Animationen", "Colours, light/dark/AMOLED, sizes, background image, animations"), C.accent2) { act.openPage(DesignScreen(act)) })
+            addView(iconRow(Ic.WIFI, S.t("Verbindung prüfen", "Check connection"), S.t("Adressen, USB-Kabel, letzte Verbindungsversuche", "Addresses, USB cable, last connection attempts"), C.info) { act.openPage(DiagnosticsScreen(act)) })
+        })
+
         body.addView(section(S.t("Werkzeuge", "Tools")))
         body.addView(card {
             addView(iconRow(Ic.SEND, S.t("Dateien", "Files"), S.t("Dateien an den PC senden oder vom PC laden", "Send files to the PC or get them from it"), C.success) { act.openPage(FilesScreen(act)) })
             addView(iconRow(Ic.STAR, S.t("PC-Module", "PC modules"), S.t("Statistik, Erfolge, Spielstände, Regeln, Guardian, Einstellungen", "Statistics, achievements, saves, rules, Guardian, settings"), C.accent2) { act.openPage(ModulesScreen(act)) })
-            addView(iconRow(Ic.CLIPBOARD, S.t("Zwischenablage", "Clipboard"), S.t("Text zwischen Handy und PC austauschen", "Exchange text between phone and PC"), Color.parseColor("#4FC3F7")) { Sheets.clipboard(act) })
+            addView(iconRow(Ic.CLIPBOARD, S.t("Zwischenablage", "Clipboard"), S.t("Text zwischen Handy und PC austauschen", "Exchange text between phone and PC"), C.info) { Sheets.clipboard(act) })
             addView(iconRow(Ic.POWER, S.t("PC ein/aus", "PC power"), S.t("Herunterfahren oder neu starten", "Shut down or restart"), C.danger) { Sheets.power(act) })
             addView(iconRow(Ic.BELL, S.t("Test-Benachrichtigung", "Test notification"), S.t("Prüft, ob Meldungen vom PC ankommen", "Checks that messages from the PC arrive"), C.warning) {
                 act.askNotificationPermission()

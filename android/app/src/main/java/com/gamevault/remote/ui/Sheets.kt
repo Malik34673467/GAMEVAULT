@@ -80,7 +80,7 @@ class FlowLayout(ctx: Context) : ViewGroup(ctx) {
 
 fun Context.chip(label: String, color: Int = C.fg2, bg: Int = C.elevated) = text(label, 12.5f, color, true).apply {
     setPadding(dp(12), dp(7), dp(12), dp(7))
-    background = rounded(bg, dp(14).toFloat())
+    background = rounded(bg, rad(14))
 }
 
 /** Dialogs used from several screens. */

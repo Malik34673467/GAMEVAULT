@@ -6,11 +6,11 @@
    --------------------------------------------------------------------------- */
 :root,
 :root[data-theme="dark"] {
-  --gv-bg: #101114;
-  --gv-bg-2: #17191e;
-  --gv-sidebar: #131519;
-  --gv-card: #1c1f25;
-  --gv-elevated: #222630;
+  --gv-bg-solid: #101114;
+  --gv-bg-2-solid: #17191e;
+  --gv-sidebar-solid: #131519;
+  --gv-card-solid: #1c1f25;
+  --gv-elevated-solid: #222630;
   --gv-fg: #f3f3f5;
   --gv-fg-2: #a1a4ae;
   --gv-muted: #707581;
@@ -22,11 +22,11 @@
 }
 
 :root[data-theme="light"] {
-  --gv-bg: #f4f4f7;
-  --gv-bg-2: #ebecf0;
-  --gv-sidebar: #e8e9ee;
-  --gv-card: #ffffff;
-  --gv-elevated: #ffffff;
+  --gv-bg-solid: #f4f4f7;
+  --gv-bg-2-solid: #ebecf0;
+  --gv-sidebar-solid: #e8e9ee;
+  --gv-card-solid: #ffffff;
+  --gv-elevated-solid: #ffffff;
   --gv-fg: #17181c;
   --gv-fg-2: #4b4f5a;
   --gv-muted: #7a7f8c;
@@ -35,6 +35,100 @@
   --gv-overlay: rgb(20 22 28 / 0.45);
   --gv-shadow: 0 18px 50px -16px rgb(20 22 40 / 0.28);
   color-scheme: light;
+}
+
+/* AMOLED: true black, for OLED screens. */
+:root[data-theme="amoled"] {
+  --gv-bg-solid: #000000;
+  --gv-bg-2-solid: #08080a;
+  --gv-sidebar-solid: #050506;
+  --gv-card-solid: #0f1013;
+  --gv-elevated-solid: #16171c;
+  --gv-fg: #f3f3f5;
+  --gv-fg-2: #a1a4ae;
+  --gv-muted: #6c717d;
+  --gv-line: #1d1f26;
+  --gv-line-strong: #2a2d36;
+  --gv-overlay: rgb(0 0 0 / 0.78);
+  --gv-shadow: 0 18px 50px -12px rgb(0 0 0 / 0.8);
+  color-scheme: dark;
+}
+
+/* Surfaces come from the solid theme colours – tint, glass and a background picture
+   change them below. */
+:root {
+  --gv-bg: var(--gv-bg-solid);
+  --gv-bg-2: var(--gv-bg-2-solid);
+  --gv-sidebar: var(--gv-sidebar-solid);
+  --gv-card: var(--gv-card-solid);
+  --gv-elevated: var(--gv-elevated-solid);
+  --gv-bg-dim: 0.6;
+}
+
+/* Tinted: surfaces take on a little of the accent colour. */
+html[data-tint="true"] {
+  --gv-bg: color-mix(in oklab, var(--gv-bg-solid) 91%, var(--gv-accent));
+  --gv-bg-2: color-mix(in oklab, var(--gv-bg-2-solid) 90%, var(--gv-accent));
+  --gv-sidebar: color-mix(in oklab, var(--gv-sidebar-solid) 89%, var(--gv-accent));
+  --gv-card: color-mix(in oklab, var(--gv-card-solid) 93%, var(--gv-accent));
+  --gv-elevated: color-mix(in oklab, var(--gv-elevated-solid) 92%, var(--gv-accent));
+}
+
+/* Glass: see-through cards with a soft blur behind them. */
+html[data-glass="true"] {
+  --gv-card: color-mix(in oklab, var(--gv-card-solid) 66%, transparent);
+  --gv-elevated: color-mix(in oklab, var(--gv-elevated-solid) 80%, transparent);
+  --gv-sidebar: color-mix(in oklab, var(--gv-sidebar-solid) 70%, transparent);
+}
+html[data-glass="true"] .bg-card,
+html[data-glass="true"] .bg-sidebar {
+  backdrop-filter: blur(18px) saturate(1.2);
+}
+
+/* Own background picture: the page itself becomes see-through. */
+html[data-bg="true"],
+html[data-bg="true"] body {
+  --gv-bg: transparent;
+  --gv-bg-2: color-mix(in oklab, var(--gv-bg-2-solid) 78%, transparent);
+  --gv-sidebar: color-mix(in oklab, var(--gv-sidebar-solid) 74%, transparent);
+  background: transparent;
+}
+.gv-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background-size: cover;
+  background-position: center;
+}
+.gv-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--gv-bg-solid);
+  opacity: var(--gv-bg-dim);
+}
+.gv-backdrop[data-blur="true"] {
+  filter: blur(14px);
+  inset: -28px;
+}
+
+/* Corners. */
+html[data-corners="sharp"] {
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 5px;
+  --radius-2xl: 6px;
+  --radius-3xl: 8px;
+  --gv-radius: 5px;
+}
+html[data-corners="pill"] {
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1.05rem;
+  --radius-2xl: 1.4rem;
+  --radius-3xl: 2rem;
+  --gv-radius: 18px;
 }
 
 :root {

@@ -10,6 +10,7 @@ pub mod mirror;
 pub mod screen;
 pub mod server;
 pub mod tls;
+pub mod usb;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -37,6 +38,9 @@ struct Running {
 
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
 static PAIRING: Mutex<Option<PairingCode>> = Mutex::new(None);
+/// The code a phone is using right now (waiting for "allow"). Comes back into
+/// [`PAIRING`] when the user does not allow in time, so the phone can simply try again.
+static PAIR_TAKEN: Mutex<Option<PairingCode>> = Mutex::new(None);
 static APP: OnceLock<AppHandle> = OnceLock::new();
 /// Phones that should not get PC notifications (set per device on the PC).
 static MUTED: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
@@ -176,6 +180,9 @@ pub async fn start(app: &AppHandle) -> Result<(), String> {
             .into_bytes();
         tauri::async_runtime::spawn(server::discovery(u, reply, rx.clone()));
     }
+    if crate::background::flag(&settings_map(&db), "remoteUsb") {
+        tauri::async_runtime::spawn(usb::watch(port, rx.clone()));
+    }
     tauri::async_runtime::spawn(hw_pusher(hub.clone(), rx));
     *RUNNING.lock().unwrap_or_else(|p| p.into_inner()) = Some(Running {
         hub,
@@ -273,8 +280,8 @@ impl Backend for TauriBackend {
                 }
                 return Err("wrong_code".into());
             }
-            // One code, one phone.
-            *p = None;
+            // One code, one phone – until the user decided (see `pair_cancelled`).
+            *PAIR_TAKEN.lock().unwrap_or_else(|x| x.into_inner()) = p.take();
         }
         let (id, rx) = self.hub.new_pair_request();
         self.waiters.put(id, rx);
@@ -301,8 +308,37 @@ impl Backend for TauriBackend {
             ip: ip.to_string(),
             replaces,
         };
+        let who = req.name.clone();
         let _ = self.app.emit("gv://remote-pair-request", req);
+        // The question must not get lost behind a game or in the tray.
+        if let Some(w) = self.app.get_webview_window("main") {
+            let _ = w.request_user_attention(Some(tauri::UserAttentionType::Critical));
+        }
+        let de = crate::shell::is_german(&self.app);
+        crate::shell::notify_always(
+            &self.app,
+            if de {
+                "Handy möchte sich koppeln"
+            } else {
+                "Phone wants to pair"
+            },
+            &if de {
+                format!("{who}: In GAMEVAULT auf „Erlauben“ klicken.")
+            } else {
+                format!("{who}: click \"Allow\" in GAMEVAULT.")
+            },
+        );
         Ok(id)
+    }
+
+    fn pair_cancelled(&self) {
+        let taken = PAIR_TAKEN.lock().unwrap_or_else(|x| x.into_inner()).take();
+        if let Some(code) = taken.filter(|c| !c.expired()) {
+            let mut p = PAIRING.lock().unwrap_or_else(|x| x.into_inner());
+            if p.is_none() {
+                *p = Some(code);
+            }
+        }
     }
 
     fn pair_finish(
@@ -310,6 +346,7 @@ impl Backend for TauriBackend {
         phone: &PairingPhone,
         ip: &str,
     ) -> Result<(AuthedDevice, String), String> {
+        *PAIR_TAKEN.lock().unwrap_or_else(|x| x.into_inner()) = None;
         let db = self.app.state::<AppState>().db().map_err(|e| e.code)?;
         let (id, token, reused) = core_remote::pair_device(
             &db,
@@ -801,6 +838,12 @@ pub fn remote_control_input(event: Value) -> ApiResult<()> {
 pub fn remote_screen_status() -> Option<Value> {
     screen::viewer()
         .map(|(id, name, secs)| json!({ "deviceId": id, "deviceName": name, "seconds": secs }))
+}
+
+/// Phones on the USB cable (adb) – for the Remote page.
+#[tauri::command]
+pub fn remote_usb_status() -> usb::UsbStatus {
+    usb::status()
 }
 
 /// Ends the PC screen view from the PC.

@@ -234,6 +234,8 @@ pub fn run() {
             remote::remote_transfers,
             remote::remote_control,
             remote::remote_screen_status,
+            remote::remote_usb_status,
+            commands::appearance_set_background,
             remote::remote_screen_stop,
             remote::remote_control_input,
             remote::remote_transfer_cancel,

@@ -58,6 +58,8 @@ pub trait Backend: Send + Sync + 'static {
     /// The user allowed it: store the device. Returns (device, secret token).
     fn pair_finish(&self, phone: &PairingPhone, ip: &str)
         -> Result<(AuthedDevice, String), String>;
+    /// The user did not allow it (or not in time): the code may be used again.
+    fn pair_cancelled(&self) {}
     fn welcome(&self, dev: &AuthedDevice) -> Value;
     /// Runs a request (blocking is fine – it runs on a worker thread).
     fn handle(&self, dev: &AuthedDevice, method: &str, params: Value) -> Result<Value, String>;
@@ -381,6 +383,7 @@ async fn connection(
             };
             hub.drop_pending(req);
             if !allowed {
+                backend.pair_cancelled();
                 send(json!({ "t": "denied", "reason": "not_allowed" })).await;
                 let _ = tx.send(Message::Close(None)).await;
                 drop(tx);

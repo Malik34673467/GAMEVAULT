@@ -57,7 +57,7 @@ class ControlScreen(act: MainActivity) : Screen(act) {
         val opts = listOf("all" to S.t("Installiert", "Installed"), "fav" to S.t("Favoriten", "Favourites"), "recent" to S.t("Zuletzt gespielt", "Recently played"), "library" to S.t("Ganze Bibliothek", "Whole library"))
         for ((id, label) in opts) {
             val on = id == filter
-            filterRow.addView(act.chip(label, if (on) Color.WHITE else C.fg2, if (on) C.accent else C.elevated).apply {
+            filterRow.addView(act.chip(label, if (on) C.onAccent else C.fg2, if (on) C.accent else C.elevated).apply {
                 setOnClickListener {
                     val reloadNeeded = (id == "library") != (filter == "library")
                     filter = id
@@ -80,7 +80,7 @@ class ControlScreen(act: MainActivity) : Screen(act) {
                 for (p in list) {
                     row.addView(act.hbox {
                         setPadding(dp(12), dp(10), dp(16), dp(10))
-                        background = rounded(C.card, dp(16).toFloat(), C.line, dp(1))
+                        background = rounded(C.card, rad(16), C.line, dp(1))
                         addView(act.icon(Ic.PLAY, C.accent2, 16))
                         addView(act.text(p.str("name") ?: "?", 14f, C.fg, true).apply { setPadding(dp(8), 0, 0, 0) })
                         setOnClickListener {
@@ -125,6 +125,15 @@ class ControlScreen(act: MainActivity) : Screen(act) {
             }, lp(top = act.dp(8)))
             return
         }
+        if (Theme.gameLayout == "list") {
+            val box = act.card { }
+            for ((i, g) in list.take(200).withIndex()) {
+                if (i > 0) box.addView(android.view.View(act).apply { setBackgroundColor(C.line) }, LinearLayout.LayoutParams(MATCH, act.dp(1)))
+                box.addView(gameRow(g))
+            }
+            grid.addView(box, lp(top = act.dp(14)))
+            return
+        }
         // Three covers per row.
         for (rowItems in list.take(150).chunked(3)) {
             val row = act.hbox { gravity = Gravity.TOP }
@@ -136,16 +145,41 @@ class ControlScreen(act: MainActivity) : Screen(act) {
         }
     }
 
+    /** One game as a list row: small cover, title, platform/playtime, state. */
+    private fun gameRow(g: Map<String, Any?>) = act.hbox {
+        val id = g.long("id") ?: 0
+        val title = g.str("title") ?: "?"
+        setPadding(0, act.dp(8 * Theme.space), 0, act.dp(8 * Theme.space))
+        val cover = CoverView(act).apply { setImageDrawable(placeholderCover(title, act.rad(10))) }
+        if (g.bool("hasCover")) Covers.get(id) { cover.setImageBitmap(it) }
+        addView(cover, LinearLayout.LayoutParams(act.dp(44), WRAP))
+        addView(act.vbox {
+            setPadding(act.dp(12), 0, act.dp(8), 0)
+            addView(act.text(title, 14.5f, C.fg, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            val pt = g.long("playtimeSeconds") ?: 0
+            addView(act.hint(listOfNotNull(
+                g.str("platformId")?.replaceFirstChar { it.uppercase() },
+                if (pt > 0) formatDuration(pt) else null,
+                if (g["installed"] == false) S.t("nicht installiert", "not installed") else null,
+            ).joinToString(" · ")))
+        }, lp(0, WRAP, weight = 1f))
+        if (g.bool("favorite")) addView(act.icon(Ic.STAR, C.warning, 16))
+        if (g.bool("running")) addView(act.statusPill(S.t("Läuft", "Running"), C.success), LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = act.dp(8) })
+        isClickable = true
+        setOnClickListener { details(g) }
+    }
+
     private fun gameCell(g: Map<String, Any?>) = act.vbox {
         val id = g.long("id") ?: 0
         val title = g.str("title") ?: "?"
-        val cover = CoverView(act).apply { setImageDrawable(placeholderCover(title, act.dp(14).toFloat())) }
+        val cover = CoverView(act).apply { setImageDrawable(placeholderCover(title, act.rad(14))) }
         if (g.bool("hasCover")) Covers.get(id) { cover.setImageBitmap(it) }
+        pressScale()
         addView(act.frame {
             addView(cover)
             if (g.bool("running")) {
                 addView(act.statusPill(S.t("Läuft", "Running"), C.success).apply {
-                    background = rounded(Color.argb(210, 16, 17, 20), act.dp(20).toFloat())
+                    background = rounded(Color.argb(210, 16, 17, 20), act.rad(20))
                 }, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START).apply { setMargins(act.dp(6), act.dp(6), 0, 0) })
             }
             if (g.bool("favorite")) {

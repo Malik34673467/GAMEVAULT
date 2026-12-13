@@ -384,3 +384,60 @@ pub async fn session_correct(state: State<'_, AppState>, id: i64, minutes: i64) 
         .with_db(move |db| tracking::correct_session(db, id, minutes))
         .await
 }
+
+/// Background image of the app (Settings → Appearance): copied into the app's artwork
+/// folder (which the window may show) and stored in the settings. `None` removes it.
+#[tauri::command]
+pub fn appearance_set_background(
+    state: tauri::State<'_, AppState>,
+    path: Option<String>,
+) -> ApiResult<Option<String>> {
+    let db = state.db()?;
+    set_background(&db, &state.paths.artwork_dir, path).map_err(|e| ErrorPayload::from(&e))
+}
+
+fn set_background(
+    db: &gamevault_core::Database,
+    dir: &std::path::Path,
+    path: Option<String>,
+) -> gamevault_core::CoreResult<Option<String>> {
+    // Old pictures go; the file name changes so the window does not show a cached one.
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().starts_with("ui-background") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    let Some(src) = path else {
+        gamevault_core::services::settings::set(db, "uiBackground", serde_json::Value::Null)?;
+        return Ok(None);
+    };
+    let src = std::path::PathBuf::from(src);
+    let ext = src
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .filter(|e| ["png", "jpg", "jpeg", "webp", "gif", "bmp"].contains(&e.as_str()))
+        .ok_or_else(|| gamevault_core::CoreError::validation("appearance", "not_an_image"))?;
+    let size = std::fs::metadata(&src)
+        .map_err(gamevault_core::CoreError::from)?
+        .len();
+    if size > 40 * 1024 * 1024 {
+        return Err(gamevault_core::CoreError::validation(
+            "appearance",
+            "too_big",
+        ));
+    }
+    std::fs::create_dir_all(dir).map_err(gamevault_core::CoreError::from)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let dest = dir.join(format!("ui-background-{stamp}.{ext}"));
+    std::fs::copy(&src, &dest).map_err(gamevault_core::CoreError::from)?;
+    let out = dest.to_string_lossy().into_owned();
+    gamevault_core::services::settings::set(
+        db,
+        "uiBackground",
+        serde_json::Value::String(out.clone()),
+    )?;
+    Ok(Some(out))
+}

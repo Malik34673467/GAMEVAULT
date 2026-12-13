@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Box,
+  ChevronRight,
   Download,
   FolderOpen,
   FolderPlus,
@@ -51,6 +52,24 @@ export function MinecraftPage() {
   useEffect(() => void load(), [load]);
 
   const profile = o?.profiles.find((p) => p.id === selected) ?? null;
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  /** Profiles per launcher, inside a launcher per section (NoRisk: own, server, mod packs …). */
+  const groups = useMemo(() => {
+    if (!o) return [];
+    return o.clients
+      .map((c) => {
+        const profiles = o.profiles.filter((p) => p.client === c.key);
+        const sections = new Map<string, MinecraftProfile[]>();
+        for (const p of profiles) {
+          const k = p.group ?? "";
+          sections.set(k, [...(sections.get(k) ?? []), p]);
+        }
+        // Own profiles first, then the launcher's sections.
+        const ordered = [...sections.entries()].sort((a, b) => (a[0] === "" ? -1 : b[0] === "" ? 1 : a[0].localeCompare(b[0])));
+        return { key: c.key, name: c.name, exe: c.exe, profiles, sections: ordered };
+      })
+      .filter((g) => g.profiles.length > 0);
+  }, [o]);
   const dragging = useFileDrop((paths) => setDropped(paths), dropped == null && profile?.modsDir != null);
 
   const addDir = async () => {
@@ -83,22 +102,6 @@ export function MinecraftPage() {
         </div>
       </header>
 
-      {o && o.clients.length > 0 && (
-        <div className="mb-5 flex flex-wrap gap-2">
-          {o.clients.map((c) => (
-            <span
-              key={c.key}
-              title={c.exe ?? c.dataDir ?? ""}
-              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-3 py-1 text-[12px]"
-            >
-              <span className={cn("size-1.5 rounded-full", c.exe ? "bg-success" : "bg-muted")} />
-              {c.name}
-              <span className="text-muted">· {t("minecraft.profilesN", { n: c.profiles })}</span>
-            </span>
-          ))}
-        </div>
-      )}
-
       {o && o.profiles.length === 0 ? (
         <div className="rounded-xl border border-dashed border-line px-6 py-14 text-center">
           <Box className="mx-auto size-8 text-muted" />
@@ -107,30 +110,57 @@ export function MinecraftPage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[300px_1fr]">
-          <aside className="space-y-1">
-            <p className="px-1 pb-1 text-[11px] font-semibold tracking-wider text-muted uppercase">{t("minecraft.profiles")}</p>
-            {o?.profiles.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => setSelected(p.id)}
-                className={cn(
-                  "flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left",
-                  selected === p.id ? "bg-accent/12" : "hover:bg-elevated/60",
-                )}
-              >
-                <Box className={cn("mt-0.5 size-4 shrink-0", selected === p.id ? "text-accent" : "text-muted")} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium">{p.name}</span>
-                  <span className="block truncate text-[11px] text-muted">
-                    {p.launcher}
-                    {p.version && ` · ${p.version}`}
-                    {p.loader && ` · ${p.loader}`}
-                    {p.modsDir && ` · ${t("minecraft.modsN", { n: p.mods })}`}
-                  </span>
-                </span>
-              </button>
-            ))}
+          <aside className="space-y-3">
+            {groups.map((g) => {
+              const open = !collapsed.has(g.key);
+              return (
+                <div key={g.key} className="rounded-xl border border-line bg-card/60">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = new Set(collapsed);
+                      if (open) next.add(g.key);
+                      else next.delete(g.key);
+                      setCollapsed(next);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2.5 text-left"
+                  >
+                    <ChevronRight className={cn("size-4 text-muted transition-transform", open && "rotate-90")} />
+                    <span className={cn("size-1.5 rounded-full", g.exe ? "bg-success" : "bg-muted")} title={g.exe ?? t("minecraft.noExe")} />
+                    <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{g.name}</span>
+                    <span className="rounded-full bg-elevated px-2 py-0.5 text-[11px] text-fg-2 tabular-nums">{g.profiles.length}</span>
+                  </button>
+                  {open && (
+                    <div className="space-y-0.5 px-1.5 pb-1.5">
+                      {g.sections.map(([section, list]) => (
+                        <div key={section || "-"}>
+                          {section && <p className="px-2 pt-2 pb-1 text-[10px] font-semibold tracking-wider text-muted uppercase">{section}</p>}
+                          {list.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => setSelected(p.id)}
+                              className={cn(
+                                "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left",
+                                selected === p.id ? "bg-accent/12" : "hover:bg-elevated/60",
+                              )}
+                            >
+                              <Box className={cn("mt-0.5 size-4 shrink-0", selected === p.id ? "text-accent" : "text-muted")} />
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-[13px] font-medium">{p.name}</span>
+                                <span className="block truncate text-[11px] text-muted">
+                                  {[p.version, p.loader, p.modsDir || p.managedMods ? t("minecraft.modsN", { n: p.mods + p.managedMods }) : null].filter(Boolean).join(" · ") || "–"}
+                                </span>
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </aside>
           {profile && <ProfileView key={profile.id} p={profile} lang={lang} onChanged={() => void load()} />}
         </div>
@@ -408,6 +438,7 @@ function ProfileView({ p, lang, onChanged }: { p: MinecraftProfile; lang: Langua
                       className="accent-[var(--gv-accent)]"
                       aria-label={m.file}
                       checked={picked.has(m.file)}
+                      disabled={m.managed}
                       onChange={(e) => {
                         const next = new Set(picked);
                         if (e.target.checked) next.add(m.file);
@@ -415,7 +446,7 @@ function ProfileView({ p, lang, onChanged }: { p: MinecraftProfile; lang: Langua
                         setPicked(next);
                       }}
                     />
-                    <Toggle label={m.file} checked={m.enabled} disabled={busy} onChange={(v) => setEnabled([m.file], v)} />
+                    <Toggle label={m.file} checked={m.enabled} disabled={busy || m.managed} onChange={(v) => setEnabled([m.file], v)} />
                     <div className="min-w-0 flex-1">
                       <p className={cn("truncate text-[13px] font-medium", !m.enabled && "text-muted")}>
                         {m.meta?.name ?? m.file.replace(/\.disabled$/i, "")}
@@ -425,6 +456,7 @@ function ProfileView({ p, lang, onChanged }: { p: MinecraftProfile; lang: Langua
                         {m.meta ? `${m.meta.loader}${m.meta.minecraft ? ` · MC ${m.meta.minecraft}` : ""} · ` : `${t("minecraft.noMeta")} · `}
                         {m.file}
                       </p>
+                      {m.managed && <p className="text-[11px] text-fg-2">{t("minecraft.managed", { launcher: p.launcher })}</p>}
                       {m.issues.map((i) => (
                         <p key={i} className="flex items-center gap-1 text-[11px] text-warning">
                           <AlertTriangle className="size-3" /> {t(`minecraft.issue.${i}`, { loader: m.meta?.loader ?? "", profile: p.loader ?? "" })}
@@ -432,7 +464,7 @@ function ProfileView({ p, lang, onChanged }: { p: MinecraftProfile; lang: Langua
                       ))}
                     </div>
                     <span className="w-16 shrink-0 text-right text-[11px] text-muted tabular-nums">{formatBytes(m.sizeBytes, lang)}</span>
-                    <button type="button" title={t("minecraft.remove")} className="rounded p-1.5 text-muted hover:bg-elevated hover:text-danger" onClick={() => setRemove(m)}>
+                    <button type="button" title={t("minecraft.remove")} disabled={m.managed} className="rounded p-1.5 text-muted hover:bg-elevated hover:text-danger disabled:opacity-30" onClick={() => setRemove(m)}>
                       <Trash2 className="size-4" />
                     </button>
                   </li>

@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.9.1 – Verbindung repariert, Kabel, 120 fps, neues Design (2026-12-14)
+
+### Handy-Verbindung
+
+- **Behoben: Handy blieb auf „nicht verbunden“** und die Tabs luden nicht, wenn der PC das Handy nicht mehr kannte
+  (am PC entfernt). Jetzt geht die App sofort zum Koppeln und sagt, warum.
+- **Behoben: Koppeln scheiterte dauerhaft**, wenn am PC nicht rechtzeitig „Erlauben“ geklickt wurde – der Code war
+  danach verbraucht. Jetzt bleibt er gültig, das Handy zeigt „Nochmal versuchen“. Der PC blinkt in der Taskleiste und
+  zeigt eine Windows-Meldung, sobald ein Handy koppeln will.
+- **Schnellere, stabilere Verbindung:** alle Adressen des PCs werden gleichzeitig probiert, die schnellste gewinnt.
+  Solange die App offen ist, wird alle paar Sekunden neu verbunden (statt bis zu 30 s zu warten).
+- **„Verbindung prüfen“** (Mehr → App): Zustand, Verbindungsweg (WLAN, Kabel, Tailscale), bekannte Adressen und die
+  letzten Versuche mit Grund (z. B. „keine Antwort – Firewall?“). Protokoll kopierbar.
+- Tabs zeigen ohne Verbindung eine klare Karte mit „Jetzt verbinden“ statt leer zu bleiben.
+
+### Per USB-Kabel
+
+- Mit **USB-Debugging** am Handy richtet GAMEVAULT die Verbindung über das Kabel selbst ein (`adb reverse`, adb aus
+  Android Studio oder den Platform-Tools). Am schnellsten und stabilsten – ohne WLAN. Anzeige auf der Remote-Seite.
+- Ohne Entwickleroptionen funktioniert auch **USB-Tethering** am Handy.
+
+### 120 fps
+
+- **Handy-Bildschirm am PC:** 30, 60, 90 oder **120 fps** (wenn das Handy so viel liefert).
+- **PC-Bildschirm auf dem Handy:** neue Stufen **60 fps** und **120 fps**. Bei hohen Bildraten sind mehr Bilder
+  gleichzeitig unterwegs. Wie viele wirklich ankommen, hängt von PC, Handy und Verbindung ab – am besten per Kabel.
+
+### Neues Design
+
+- **Handy-App neu gestaltet:** gleitende Navigation, Übergänge, Knöpfe geben beim Tippen nach, neue Leere- und
+  Offline-Zustände, Spiele als **Kacheln oder Liste**.
+- **Design-Seite in der Handy-App** (Mehr → Design): Hell / Dunkel / **AMOLED** / wie das System, 9 Farbthemen und
+  „Wie Android“ (Material You), eigene Akzentfarbe, Abstände, Schriftgröße, Ecken, **eigenes Hintergrundbild**
+  (abdunkeln, weichzeichnen), Glas-Effekt, Animationen an/aus.
+- **Desktop-App:** neues Theme **AMOLED**, Ecken (kantig/rund/sehr rund), **farbige Flächen**, **Glas-Effekt** und
+  **eigenes Hintergrundbild** (abdunkeln, weichzeichnen) unter Einstellungen → Darstellung.
+
+### Minecraft
+
+- **Profile nach Launcher gruppiert** (aufklappbar), innerhalb eines Launchers nach Bereichen (z. B. NoRisk: eigene,
+  Server, Modpacks).
+- **NoRisk Client (V3)** wird jetzt richtig gelesen: alle Profile mit Version, Loader und Spielzeit, Mods aus dem
+  NoRisk-Launcher (nur anzeigen – an/aus im Launcher) und eigene Mods aus `custom_mods`.
+- **LabyMod 4:** Modpacks und LabyMod-Versionen. **Badlion** (installierte Versionen) und **Lunar** (Profile).
+
+### Testen auf dem eigenen Handy
+
+- `android\test-on-phone.ps1` baut die App mit den Werkzeugen von Android Studio, installiert sie per Kabel und
+  schreibt Handy- und PC-Protokoll nach `android\logs`. Gradle-Wrapper liegt jetzt bei.
+
 ## 0.9.0 – Mod-Manager 2.0, Minecraft, Handy als echte Erweiterung (2026-12-13)
 
 ### Mods

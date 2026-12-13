@@ -17,6 +17,16 @@ use gamevault_core::services::screen::{self as sc, Pace};
 use super::server::AuthedDevice;
 
 pub const MAX_UNACKED: u32 = 3;
+
+/// Pictures that may be on the way at once: more at high frame rates, so the
+/// round trip of the acknowledgement does not limit the rate (USB/Wi-Fi ~5–15 ms).
+pub fn max_unacked(fps: u32) -> u32 {
+    match fps {
+        0..=30 => MAX_UNACKED,
+        31..=60 => 4,
+        _ => 6,
+    }
+}
 /// No acknowledgement for this long → the phone is gone.
 const ACK_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -44,7 +54,7 @@ impl Settings {
             fps: p
                 .get("fps")
                 .and_then(Value::as_u64)
-                .map(|v| v.clamp(1, 30) as u32)
+                .map(|v| v.clamp(1, 120) as u32)
                 .unwrap_or(base.fps),
             quality: p
                 .get("quality")
@@ -202,7 +212,7 @@ fn run(
             last_acked = a;
             last_ack_change = Instant::now();
         }
-        if seq.wrapping_sub(a) >= MAX_UNACKED {
+        if seq.wrapping_sub(a) >= max_unacked(s.fps) {
             pace.tick(true);
             if last_ack_change.elapsed() > ACK_TIMEOUT {
                 return "phone_gone";

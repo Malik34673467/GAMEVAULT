@@ -29,13 +29,18 @@ class PairScreen(private val act: MainActivity) {
         fitsSystemWindows = true
         background = android.graphics.drawable.GradientDrawable(
             android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(android.graphics.Color.parseColor("#2B2160"), C.bg, C.bg),
+            intArrayOf(C.glow, C.bg, C.bg),
         )
         addView(body)
     }
     private val status: TextView = act.text("", 14f, C.fg2).apply { gravity = Gravity.CENTER }
     private val manualBox: LinearLayout = act.vbox()
     @Volatile private var busy = false
+    /** Last attempt – "Try again" uses it (the PC keeps the code when "Allow" was missed). */
+    private var last: Pair<PairingInfo, PinnedTrustManager>? = null
+    private val retry = act.button(S.t("Nochmal versuchen", "Try again"), Style.PRIMARY) {
+        last?.let { (info, trust) -> run(info, PinnedTrustManager(info.fp ?: trust.seen)) }
+    }.apply { visibility = android.view.View.GONE }
 
     init {
         with(act) {
@@ -63,6 +68,7 @@ class PairScreen(private val act: MainActivity) {
             body.addView(button(S.t("QR-Code scannen", "Scan QR code"), Style.PRIMARY) { if (!busy) act.scanQr() }.apply { minHeight = dp(52) }, lp(top = dp(20)))
             body.addView(button(S.t("Ohne Kamera verbinden", "Connect without camera"), Style.GHOST) { if (!busy) showManual() }, lp(top = dp(6)))
             body.addView(status, lp(top = dp(12)))
+            body.addView(retry, lp(top = dp(8)))
             body.addView(manualBox, lp(top = dp(8)))
         }
     }
@@ -89,6 +95,8 @@ class PairScreen(private val act: MainActivity) {
     private fun run(info: PairingInfo, trust: PinnedTrustManager) {
         if (busy) return
         busy = true
+        last = info to trust
+        retry.visibility = android.view.View.GONE
         setStatus(S.t("Verbinde mit ${info.pc} …", "Connecting to ${info.pc} …"))
         Thread {
             try {
@@ -103,10 +111,15 @@ class PairScreen(private val act: MainActivity) {
                     act.showMain()
                 }
             } catch (e: PairingFailed) {
-                act.runOnUiThread { busy = false; setStatus(S.error(e.reason), C.danger) }
+                act.runOnUiThread {
+                    busy = false
+                    setStatus(S.error(e.reason), C.danger)
+                    if (e.reason == "not_allowed") retry.visibility = android.view.View.VISIBLE
+                }
             } catch (e: Exception) {
                 act.runOnUiThread {
                     busy = false
+                    retry.visibility = android.view.View.VISIBLE
                     setStatus(S.t(
                         "PC nicht erreichbar. Ist Remote am PC eingeschaltet, sind beide im gleichen WLAN und hat die Windows-Firewall GAMEVAULT erlaubt?",
                         "PC not reachable. Is Remote turned on, are both on the same Wi-Fi and did the Windows firewall allow GAMEVAULT?",

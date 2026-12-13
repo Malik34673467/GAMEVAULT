@@ -25,7 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { useLanguage, useT, type TKey } from "../i18n";
-import { api, hasBackend, pickFolder } from "../lib/api";
+import { api, hasBackend, pickFile, pickFolder } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { cn, formatRelative } from "../lib/format";
 import { DEFAULT_SETTINGS, useSettings } from "../stores/settings";
@@ -321,7 +321,7 @@ function AppearanceCategory() {
             label={t("settings.theme")}
             value={values.theme}
             onChange={(v) => set("theme", v)}
-            options={(["dark", "light", "system"] as Theme[]).map((v) => ({ value: v, label: t(`settings.themes.${v}`) }))}
+            options={(["dark", "light", "amoled", "system"] as Theme[]).map((v) => ({ value: v, label: t(`settings.themes.${v}`) }))}
           />
         </Row>
         <Row label={t("settings.accent")}>
@@ -368,6 +368,72 @@ function AppearanceCategory() {
             ]}
           />
         </Row>
+        <Row label={t("settings.look.corners")}>
+          <Segmented<"sharp" | "round" | "pill">
+            label={t("settings.look.corners")}
+            value={values.uiCorners}
+            onChange={(v) => set("uiCorners", v)}
+            options={(["sharp", "round", "pill"] as const).map((v) => ({ value: v, label: t(`settings.look.cornersOpt.${v}`) }))}
+          />
+        </Row>
+        <Row label={t("settings.look.tint")} hint={t("settings.look.tintHint")}>
+          <Toggle label={t("settings.look.tint")} checked={values.uiTint} onChange={(v) => set("uiTint", v)} />
+        </Row>
+        <Row label={t("settings.look.glass")} hint={t("settings.look.glassHint")}>
+          <Toggle label={t("settings.look.glass")} checked={values.uiGlass} onChange={(v) => set("uiGlass", v)} />
+        </Row>
+        <Row label={t("settings.look.background")} hint={t("settings.look.backgroundHint")}>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              onClick={async () => {
+                const f = await pickFile(t("settings.look.images"), ["png", "jpg", "jpeg", "webp", "gif", "bmp"]);
+                if (!f) return;
+                try {
+                  await api.appearanceSetBackground(f);
+                  await useSettings.getState().load();
+                } catch (e) {
+                  toast.error(e);
+                }
+              }}
+            >
+              {values.uiBackground ? t("settings.look.backgroundChange") : t("settings.look.backgroundPick")}
+            </Button>
+            {values.uiBackground && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  api
+                    .appearanceSetBackground(null)
+                    .then(() => useSettings.getState().load())
+                    .catch(toast.error)
+                }
+              >
+                {t("common.remove")}
+              </Button>
+            )}
+          </div>
+        </Row>
+        {values.uiBackground && (
+          <>
+            <Row label={t("settings.look.dim")}>
+              <input
+                type="range"
+                min={0}
+                max={90}
+                step={5}
+                aria-label={t("settings.look.dim")}
+                value={values.uiBackgroundDim}
+                onChange={(e) => set("uiBackgroundDim", Number(e.target.value))}
+                className="w-48 accent-[var(--gv-accent)]"
+              />
+            </Row>
+            <Row label={t("settings.look.blur")}>
+              <Toggle label={t("settings.look.blur")} checked={values.uiBackgroundBlur} onChange={(v) => set("uiBackgroundBlur", v)} />
+            </Row>
+          </>
+        )}
         <Row label={t("settings.reducedMotion")} hint={t("settings.reducedMotionHint")}>
           <Toggle label={t("settings.reducedMotion")} checked={values.reducedMotion} onChange={(v) => set("reducedMotion", v)} />
         </Row>

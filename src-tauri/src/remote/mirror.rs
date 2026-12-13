@@ -138,13 +138,13 @@ pub fn start(
         num(p, "height", 160, 3840, 720),
     );
     let (width, height) = limit_size(w0, h0, limits.max_height);
-    let mut fps = num(p, "fps", 5, 60, 30);
+    let mut fps = num(p, "fps", 5, 120, 30);
     if limits.max_fps > 0 {
         fps = fps.min(limits.max_fps);
     }
     // Fewer pixels/frames need fewer bits.
     let area = (width * height) as f64 / (w0 * h0) as f64;
-    let rate = fps as f64 / num(p, "fps", 5, 60, 30) as f64;
+    let rate = fps as f64 / num(p, "fps", 5, 120, 30) as f64;
     let bitrate_kbps =
         ((num(p, "bitrateKbps", 500, 40_000, 6_000) as f64 * area * rate.max(0.5)) as u32).max(500);
     let audio = p.get("audio").filter(|_| limits.audio).and_then(|a| {

@@ -495,8 +495,30 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
   mods_inbox_remove: () => null,
   mods_conflicts: () => [],
   game_badges: () => ({ isSteam: false, appId: null, synced: false, syncedAt: null, badges: [] }),
-  minecraft_overview: () => ({ clients: [], profiles: [] }),
+  minecraft_overview: () => {
+    const prof = (id: string, client: string, launcher: string, name: string, version: string, loader: string | null, mods: number, group: string | null = null, managedMods = 0) => ({
+      id, client, launcher, name, gameDir: `C:\\Users\\Demo\\${client}\\${name}`, modsDir: mods ? `C:\\Users\\Demo\\${client}\\${name}\\mods` : null,
+      version, loader, loaderVersion: null, lastPlayed: null, mods, modsEnabled: mods, launchDirect: false, launchable: true, sharedWith: [], group, managedMods,
+    });
+    return {
+      clients: [
+        { key: "norisk", name: "NoRisk Client", exe: "C:\\NoRisk\\launcher.exe", dataDir: null, profiles: 3 },
+        { key: "curseforge", name: "CurseForge", exe: "C:\\CurseForge\\CurseForge.exe", dataDir: null, profiles: 2 },
+        { key: "labymod", name: "LabyMod", exe: null, dataDir: null, profiles: 1 },
+      ],
+      profiles: [
+        prof("nr1", "norisk", "NoRisk Client", "26,3", "26.3", "Fabric", 1, null, 33),
+        prof("nr2", "norisk", "NoRisk Client", "Hide And Seek", "1.21.8", "Fabric", 0, "SERVER"),
+        prof("nr3", "norisk", "NoRisk Client", "Craft Attack 13", "1.21.10", "Fabric", 0, "MODPACKS"),
+        prof("cf1", "curseforge", "CurseForge", "Cursed Fate", "1.20.1", "Forge", 142),
+        prof("cf2", "curseforge", "CurseForge", "jujutsucraft", "1.20.1", "Forge", 38),
+        prof("lm1", "labymod", "LabyMod", "Shaders - Working", "1.21.8", "Fabric", 6, "MODPACKS"),
+      ],
+    };
+  },
   remote_screen_status: () => null,
+  appearance_set_background: (a) => { settings.uiBackground = (a.path as string | null) ?? null; return settings.uiBackground; },
+  remote_usb_status: () => ({ adb: "C:\\Users\\Demo\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe", devices: [{ serial: "R5CT1234ABC", model: "SM S918B", state: "device", reversed: true }], problem: null }),
   remote_screen_stop: () => null,
   remote_transfers: () => [],
   remote_transfer_cancel: () => null,
