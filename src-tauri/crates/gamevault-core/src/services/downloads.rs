@@ -553,14 +553,17 @@ fn run_inner(
     let total = opened.total;
     let mut done = offset;
     if !already_complete {
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
+        // Fresh start: write + truncate. Resume: append only. (On Windows a file opened
+        // for appending cannot be truncated – "Access is denied".)
+        let mut opts = OpenOptions::new();
+        if offset == 0 {
+            opts.write(true).create(true).truncate(true);
+        } else {
+            opts.append(true);
+        }
+        let mut file = opts
             .open(d.part_path())
             .map_err(|_| "target_not_writable".to_string())?;
-        if offset == 0 {
-            file.set_len(0).map_err(|e| e.to_string())?;
-        }
         let mut reader = opened.reader;
         let mut buf = vec![0u8; 64 * 1024];
         let mut last = Instant::now();
