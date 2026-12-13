@@ -74,6 +74,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tempAlert: true,
   tempLimitC: 85,
   notifyCrash: true,
+  mirrorAutoOpen: true,
 };
 
 /** Settings that the desktop shell (tray, autostart, shortcut) must re-read. */

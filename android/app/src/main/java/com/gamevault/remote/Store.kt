@@ -78,6 +78,9 @@ class Store(context: Context) {
     var mirrorFps: Int
         get() = prefs.getInt("mirror.fps", 30)
         set(v) = prefs.edit().putInt("mirror.fps", v).apply()
+    var mirrorAudio: Boolean
+        get() = prefs.getBoolean("mirror.audio", true)
+        set(v) = prefs.edit().putBoolean("mirror.audio", v).apply()
     var mirrorBitrate: Int
         get() = prefs.getInt("mirror.kbps", 6000)
         set(v) = prefs.edit().putInt("mirror.kbps", v).apply()

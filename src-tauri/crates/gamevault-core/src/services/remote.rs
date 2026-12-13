@@ -38,6 +38,53 @@ pub struct Device {
     pub created_at: String,
     pub last_seen: Option<String>,
     pub last_ip: Option<String>,
+    pub settings: DeviceSettings,
+    pub info: DeviceInfo,
+}
+
+/// What the user set for this phone on the PC.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DeviceSettings {
+    /// Send PC notifications to this phone.
+    pub notify: bool,
+    /// Allow sound when this phone shares its screen.
+    pub audio: bool,
+    /// Highest picture size (short side, e.g. 720) for screen sharing; 0 = any.
+    pub max_height: u32,
+    /// Highest frame rate for screen sharing; 0 = any.
+    pub max_fps: u32,
+}
+
+impl Default for DeviceSettings {
+    fn default() -> Self {
+        Self {
+            notify: true,
+            audio: true,
+            max_height: 0,
+            max_fps: 0,
+        }
+    }
+}
+
+impl DeviceSettings {
+    pub fn validate(&self) -> CoreResult<()> {
+        if ![0, 480, 720, 1080].contains(&self.max_height) || ![0, 30, 60].contains(&self.max_fps) {
+            return Err(CoreError::validation("settings", "invalid"));
+        }
+        Ok(())
+    }
+}
+
+/// What the phone reports about itself (shown on the PC).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DeviceInfo {
+    pub battery: Option<u8>,
+    pub charging: Option<bool>,
+    pub android: Option<String>,
+    pub app: Option<String>,
+    pub updated_at: Option<String>,
 }
 
 impl Device {
@@ -78,6 +125,8 @@ fn parse_perms(json: &str) -> Vec<String> {
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Device> {
     let perms: String = r.get(3)?;
+    let settings: String = r.get(7)?;
+    let info: String = r.get(8)?;
     Ok(Device {
         id: r.get(0)?,
         name: r.get(1)?,
@@ -86,10 +135,12 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Device> {
         created_at: r.get(4)?,
         last_seen: r.get(5)?,
         last_ip: r.get(6)?,
+        settings: serde_json::from_str(&settings).unwrap_or_default(),
+        info: serde_json::from_str(&info).unwrap_or_default(),
     })
 }
 
-const COLS: &str = "id, name, model, permissions, created_at, last_seen, last_ip";
+const COLS: &str = "id, name, model, permissions, created_at, last_seen, last_ip, settings, info";
 
 pub fn devices(db: &Database) -> CoreResult<Vec<Device>> {
     let conn = db.conn()?;
@@ -195,6 +246,80 @@ pub fn rename_device(db: &Database, device_id: &str, name: &str) -> CoreResult<(
         return Err(CoreError::validation("device", "unknown"));
     }
     Ok(())
+}
+
+pub fn set_settings(db: &Database, device_id: &str, settings: &DeviceSettings) -> CoreResult<()> {
+    settings.validate()?;
+    let n = db.conn()?.execute(
+        "UPDATE remote_devices SET settings = ?2 WHERE id = ?1",
+        params![device_id, serde_json::to_string(settings)?],
+    )?;
+    if n == 0 {
+        return Err(CoreError::validation("device", "unknown"));
+    }
+    Ok(())
+}
+
+/// Stores what the phone reported. Returns true when something visible changed.
+pub fn set_info(db: &Database, device_id: &str, info: &DeviceInfo) -> CoreResult<bool> {
+    let clean = DeviceInfo {
+        battery: info.battery.map(|b| b.min(100)),
+        charging: info.charging,
+        android: info.android.as_deref().map(|s| clean_name(s, 40)),
+        app: info.app.as_deref().map(|s| clean_name(s, 20)),
+        updated_at: Some(chrono_now()),
+    };
+    let conn = db.conn()?;
+    let old: Option<String> = conn
+        .query_row(
+            "SELECT info FROM remote_devices WHERE id = ?1",
+            [device_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(old) = old else {
+        return Err(CoreError::validation("device", "unknown"));
+    };
+    let old: DeviceInfo = serde_json::from_str(&old).unwrap_or_default();
+    conn.execute(
+        "UPDATE remote_devices SET info = ?2 WHERE id = ?1",
+        params![device_id, serde_json::to_string(&clean)?],
+    )?;
+    Ok(old.battery != clean.battery
+        || old.charging != clean.charging
+        || old.android != clean.android
+        || old.app != clean.app)
+}
+
+fn chrono_now() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    // ISO-8601 in UTC without extra crates.
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
+}
+
+/// Days since 1970-01-01 → (year, month, day) (H. Hinnant's algorithm).
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
 pub fn remove_device(db: &Database, device_id: &str) -> CoreResult<()> {
@@ -387,6 +512,57 @@ mod tests {
             )
             .unwrap();
         assert_eq!(raw, 0);
+    }
+
+    #[test]
+    fn device_settings_and_info() {
+        let db = Database::open_in_memory().unwrap();
+        let (id, _) = add_device(&db, "Pixel", None).unwrap();
+        let d = device(&db, &id).unwrap();
+        assert_eq!(d.settings, DeviceSettings::default());
+        assert!(d.settings.notify && d.settings.audio);
+        let s = DeviceSettings {
+            notify: false,
+            audio: false,
+            max_height: 720,
+            max_fps: 30,
+        };
+        set_settings(&db, &id, &s).unwrap();
+        assert_eq!(device(&db, &id).unwrap().settings, s);
+        assert!(set_settings(
+            &db,
+            &id,
+            &DeviceSettings {
+                max_height: 999,
+                ..s.clone()
+            }
+        )
+        .is_err());
+        assert!(set_settings(&db, "nope", &s).is_err());
+        // Partial JSON from an older app keeps the other defaults.
+        let p: DeviceSettings = serde_json::from_str(r#"{"maxFps":60}"#).unwrap();
+        assert!(p.notify && p.max_fps == 60);
+
+        let info = DeviceInfo {
+            battery: Some(140),
+            charging: Some(true),
+            android: Some("15".into()),
+            app: Some("0.8.1".into()),
+            updated_at: None,
+        };
+        assert!(
+            set_info(&db, &id, &info).unwrap(),
+            "first report changes something"
+        );
+        assert!(
+            !set_info(&db, &id, &info).unwrap(),
+            "same report again: nothing new"
+        );
+        let d = device(&db, &id).unwrap();
+        assert_eq!(d.info.battery, Some(100));
+        assert!(d.info.updated_at.unwrap().ends_with('Z'));
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(20_435), (2025, 12, 13));
     }
 
     #[test]

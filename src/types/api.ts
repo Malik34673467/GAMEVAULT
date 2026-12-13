@@ -300,6 +300,7 @@ export interface Settings {
   tempAlert: boolean;
   tempLimitC: number;
   notifyCrash: boolean;
+  mirrorAutoOpen: boolean;
 }
 
 export type HwWidget = "cpu" | "gpu" | "ram" | "temps" | "cores" | "fps" | "system";
@@ -1169,6 +1170,23 @@ export interface RemoteStatus {
   connected: string[];
 }
 
+export interface RemoteDeviceSettings {
+  notify: boolean;
+  audio: boolean;
+  /** Short side in pixels (480/720/1080); 0 = any. */
+  maxHeight: number;
+  /** 30/60; 0 = any. */
+  maxFps: number;
+}
+
+export interface RemoteDeviceInfo {
+  battery: number | null;
+  charging: boolean | null;
+  android: string | null;
+  app: string | null;
+  updatedAt: string | null;
+}
+
 export interface RemoteDevice {
   id: string;
   name: string;
@@ -1178,6 +1196,8 @@ export interface RemoteDevice {
   lastSeen: string | null;
   lastIp: string | null;
   online: boolean;
+  settings: RemoteDeviceSettings;
+  info: RemoteDeviceInfo;
 }
 
 export interface PairingView {
@@ -1213,4 +1233,7 @@ export interface MirrorSession {
   seconds: number;
   bytes: number;
   frames: number;
+  audioCodec: "opus" | "aac" | null;
+  sampleRate: number;
+  channels: number;
 }

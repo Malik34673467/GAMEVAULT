@@ -126,7 +126,8 @@ fn validate(key: &str, value: &Value) -> CoreResult<()> {
         | "notifyDownloads"
         | "remoteEnabled"
         | "tempAlert"
-        | "notifyCrash" => value.is_boolean(),
+        | "notifyCrash"
+        | "mirrorAutoOpen" => value.is_boolean(),
         "downloadDir" => {
             value.is_null()
                 || value
@@ -332,7 +333,8 @@ pub fn defaults() -> Map<String, Value> {
         "remotePort": 47820,
         "tempAlert": true,
         "tempLimitC": 85,
-        "notifyCrash": true
+        "notifyCrash": true,
+        "mirrorAutoOpen": true
     });
     match (v, more) {
         (Value::Object(mut m), Value::Object(extra)) => {

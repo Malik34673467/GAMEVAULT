@@ -111,6 +111,16 @@ impl Hub {
         }
     }
 
+    /// Like [`Hub::broadcast`], but leaves out the devices in `skip`.
+    pub fn broadcast_except(&self, topic: &str, perm: &str, d: &Value, skip: &HashSet<String>) {
+        let conns = self.conns.lock().unwrap_or_else(|p| p.into_inner());
+        for c in conns.values().filter(|c| {
+            c.topics.contains(topic) && c.device.can(perm) && !skip.contains(&c.device.id)
+        }) {
+            let _ = c.tx.try_send(evt(topic, d.clone()));
+        }
+    }
+
     /// Sends an event to one phone (all its connections).
     pub fn send_to(&self, device: &str, e: &str, d: &Value) -> bool {
         let conns = self.conns.lock().unwrap_or_else(|p| p.into_inner());

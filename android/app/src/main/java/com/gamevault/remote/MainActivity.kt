@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.gamevault.remote.net.RemoteClient
@@ -17,6 +18,8 @@ import com.gamevault.remote.ui.C
 import com.gamevault.remote.ui.ControlScreen
 import com.gamevault.remote.ui.DashboardScreen
 import com.gamevault.remote.ui.DownloadsScreen
+import com.gamevault.remote.ui.Ic
+import com.gamevault.remote.ui.IconDrawable
 import com.gamevault.remote.ui.MATCH
 import com.gamevault.remote.ui.MirrorScreen
 import com.gamevault.remote.ui.MoreScreen
@@ -27,6 +30,7 @@ import com.gamevault.remote.ui.WRAP
 import com.gamevault.remote.ui.button
 import com.gamevault.remote.ui.dp
 import com.gamevault.remote.ui.hbox
+import com.gamevault.remote.ui.rounded
 import com.gamevault.remote.ui.lp
 import com.gamevault.remote.ui.text
 import com.gamevault.remote.ui.vbox
@@ -40,7 +44,7 @@ class MainActivity : Activity() {
     private lateinit var bannerText: TextView
     private lateinit var nav: LinearLayout
     private var pairScreen: PairScreen? = null
-    private var screens: List<Pair<String, Screen>> = emptyList()
+    private var screens: List<Triple<String, Ic, Screen>> = emptyList()
     private var current: Screen? = null
     private var tab = 0
 
@@ -104,13 +108,18 @@ class MainActivity : Activity() {
     fun showMain() {
         pairScreen = null
         val root = vbox {
-            setBackgroundColor(C.bg)
+            // Soft purple glow at the top, like the desktop app.
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(android.graphics.Color.parseColor("#1D1838"), C.bg, C.bg),
+            )
             fitsSystemWindows = true
         }
         banner = hbox {
-            setBackgroundColor(C.elevated)
-            setPadding(dp(16), dp(8), dp(10), dp(8))
+            background = rounded(C.elevated, dp(16).toFloat(), C.line, dp(1))
+            setPadding(dp(16), dp(6), dp(6), dp(6))
             visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(14), dp(8), dp(14), 0) }
         }
         bannerText = text("", 13f, C.fg2)
         banner.addView(bannerText, lp(0, WRAP, weight = 1f))
@@ -118,53 +127,65 @@ class MainActivity : Activity() {
             if (App.instance.client.state == RemoteClient.State.DENIED) {
                 App.instance.unpair()
                 showPairing()
+            } else if (App.instance.pausedByPc) {
+                App.instance.resume()
             } else {
                 App.instance.connectIfPaired()
                 App.instance.client.kick()
             }
         }.apply { minHeight = dp(34) })
-        root.addView(banner)
+        root.addView(banner, banner.layoutParams)
         content = FrameLayout(this)
-        root.addView(content, lp(MATCH, 0, weight = 1f))
+        // Floating navigation bar with icons.
         nav = hbox {
-            setBackgroundColor(C.bg2)
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = rounded(C.card, dp(26).toFloat(), C.line, dp(1))
+            elevation = dp(10).toFloat()
         }
-        root.addView(nav)
         screens = listOf(
-            S.t("Übersicht", "Overview") to DashboardScreen(this),
-            S.t("Steuerung", "Control") to ControlScreen(this),
-            "Downloads" to DownloadsScreen(this),
-            S.t("Bildschirm", "Screen") to MirrorScreen(this),
-            S.t("Mehr", "More") to MoreScreen(this),
+            Triple(S.t("Start", "Home"), Ic.HOME, DashboardScreen(this) as Screen),
+            Triple(S.t("Spiele", "Games"), Ic.GAMEPAD, ControlScreen(this)),
+            Triple("Downloads", Ic.DOWNLOAD, DownloadsScreen(this)),
+            Triple(S.t("Bildschirm", "Screen"), Ic.SCREEN, MirrorScreen(this)),
+            Triple(S.t("Mehr", "More"), Ic.MORE, MoreScreen(this)),
         )
         for ((i, s) in screens.withIndex()) {
-            nav.addView(text(s.first, 12.5f, C.muted, true).apply {
+            nav.addView(vbox {
                 gravity = Gravity.CENTER
-                setPadding(0, dp(12), 0, dp(12))
-                setOnClickListener { select(i) }
+                setPadding(0, dp(8), 0, dp(6))
+                addView(ImageView(context).apply { setImageDrawable(IconDrawable(s.second, C.muted, dp(22))) }, LinearLayout.LayoutParams(dp(22), dp(22)))
+                addView(text(s.first, 10.5f, C.muted, true).apply { gravity = Gravity.CENTER; maxLines = 1 }, lp(top = dp(3)))
+                setOnClickListener { selectTab(i) }
+                contentDescription = s.first
             }, lp(0, WRAP, weight = 1f))
         }
+        val stack = FrameLayout(this)
+        stack.addView(content, FrameLayout.LayoutParams(MATCH, MATCH))
+        stack.addView(nav, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).apply { setMargins(dp(14), 0, dp(14), dp(14)) })
+        root.addView(stack, lp(MATCH, 0, weight = 1f))
         contentRoot = root
         setContentView(root)
         App.instance.client.addListener(stateListener)
         App.instance.connectIfPaired()
         showBanner(App.instance.client.state)
-        select(tab.coerceIn(0, screens.size - 1))
+        selectTab(tab.coerceIn(0, screens.size - 1))
     }
 
-    private fun select(i: Int) {
+    fun selectTab(i: Int) {
+        if (screens.isEmpty()) return
         tab = i
         current?.hide()
-        val s = screens[i].second
+        val s = screens[i].third
         current = s
         content.removeAllViews()
         content.addView(s.root, FrameLayout.LayoutParams(MATCH, MATCH))
         s.show()
         for (k in 0 until nav.childCount) {
-            val v = nav.getChildAt(k) as TextView
-            v.setTextColor(if (k == i) C.fg else C.muted)
-            v.background = if (k == i) com.gamevault.remote.ui.rounded(C.elevated, dp(12).toFloat()) else null
+            val item = nav.getChildAt(k) as LinearLayout
+            val on = k == i
+            ((item.getChildAt(0) as ImageView).drawable as IconDrawable).setColor(if (on) C.accent2 else C.muted)
+            (item.getChildAt(1) as TextView).setTextColor(if (on) C.fg else C.muted)
+            item.background = if (on) com.gamevault.remote.ui.rounded(android.graphics.Color.argb(40, 139, 108, 255), dp(20).toFloat()) else null
         }
     }
 
@@ -174,7 +195,7 @@ class MainActivity : Activity() {
         banner.visibility = if (state == RemoteClient.State.ONLINE) View.GONE else View.VISIBLE
         bannerText.text = when (state) {
             RemoteClient.State.CONNECTING -> S.t("Verbinde mit $pc …", "Connecting to $pc …")
-            RemoteClient.State.OFFLINE -> S.t("$pc nicht erreichbar – PC an und im gleichen WLAN?", "$pc not reachable – PC on and on the same Wi-Fi?")
+            RemoteClient.State.OFFLINE -> if (App.instance.pausedByPc) S.t("Vom PC getrennt.", "Disconnected by the PC.") else S.t("$pc nicht erreichbar – PC an und im gleichen WLAN?", "$pc not reachable – PC on and on the same Wi-Fi?")
             RemoteClient.State.DENIED -> S.t("Der PC kennt dieses Handy nicht mehr. Bitte neu koppeln.", "The PC no longer knows this phone. Please pair again.")
             RemoteClient.State.ONLINE -> ""
         }
@@ -193,10 +214,37 @@ class MainActivity : Activity() {
     }
 
     fun requestScreenCapture() {
+        // Sound needs the "record audio" permission first (only other apps' playback is captured).
+        if (App.instance.store.mirrorAudio && Build.VERSION.SDK_INT >= 29 &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+        ) {
+            captureAfterPermission = true
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_AUDIO)
+            return
+        }
         val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         askNotificationPermission()
         @Suppress("DEPRECATION")
         startActivityForResult(mpm.createScreenCaptureIntent(), REQ_CAPTURE)
+    }
+
+    private var captureAfterPermission = false
+
+    fun askAudioPermission() {
+        if (Build.VERSION.SDK_INT >= 29 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_AUDIO)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_AUDIO && captureAfterPermission) {
+            captureAfterPermission = false
+            // Without the permission sharing still works – just without sound.
+            val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            @Suppress("DEPRECATION")
+            startActivityForResult(mpm.createScreenCaptureIntent(), REQ_CAPTURE)
+        }
     }
 
     fun askNotificationPermission() {
@@ -226,5 +274,6 @@ class MainActivity : Activity() {
     companion object {
         private const val REQ_CAPTURE = 41
         private const val REQ_NOTIFY = 42
+        private const val REQ_AUDIO = 43
     }
 }

@@ -36,6 +36,18 @@ struct Running {
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
 static PAIRING: Mutex<Option<PairingCode>> = Mutex::new(None);
 static APP: OnceLock<AppHandle> = OnceLock::new();
+/// Phones that should not get PC notifications (set per device on the PC).
+static MUTED: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+
+fn refresh_muted(db: &gamevault_core::Database) {
+    let set = core_remote::devices(db)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| !d.settings.notify)
+        .map(|d| d.id)
+        .collect();
+    *MUTED.lock().unwrap_or_else(|p| p.into_inner()) = Some(set);
+}
 
 pub const DEFAULT_PORT: u16 = 47820;
 
@@ -63,10 +75,17 @@ pub fn broadcast_to(device: &str, e: &str, d: &Value) {
 
 /// A notification for the phones (they filter by `kind` themselves).
 pub fn notify(kind: &str, title: &str, body: &str) {
-    broadcast(
+    let Some(h) = hub() else { return };
+    let muted = MUTED
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
+        .unwrap_or_default();
+    h.broadcast_except(
         "notify",
         "view",
         &json!({ "kind": kind, "title": title, "body": body, "at": unix_now() }),
+        &muted,
     );
 }
 
@@ -123,6 +142,7 @@ pub async fn start(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     let db = state.db().map_err(|e| e.code)?;
     let port = int(&settings_map(&db), "remotePort", DEFAULT_PORT as i64).clamp(1024, 65534) as u16;
+    refresh_muted(&db);
     let identity = tls::load_or_create(&state.paths.data_dir.join("remote"))?;
     let fingerprint = identity.fingerprint();
     let cfg = identity.server_config()?;
@@ -545,7 +565,19 @@ fn handle(
         }
         "mirrorStart" => {
             need(dev, "mirror")?;
-            mirror::start(app, dev, &p)
+            let limits = core_remote::device(&*db()?, &dev.id)
+                .map(|d| d.settings)
+                .unwrap_or_default();
+            mirror::start(app, dev, &p, &limits)
+        }
+        "deviceInfo" => {
+            need(dev, "view")?;
+            let info: core_remote::DeviceInfo =
+                serde_json::from_value(p).map_err(|_| "invalid_info".to_string())?;
+            if core_remote::set_info(&*db()?, &dev.id, &info).map_err(|e| e.to_string())? {
+                let _ = app.emit("gv://remote-devices-changed", ());
+            }
+            Ok(json!(true))
         }
         "mirrorStop" => {
             if mirror::device() == Some(dev.id.clone()) {
@@ -834,12 +866,74 @@ pub async fn remote_device_remove(
         .with_db(move |db| core_remote::remove_device(db, &i))
         .await?;
     if let Some(h) = hub() {
+        h.send_to(&id, "goodbye", &json!({ "reason": "removed" }));
         h.disconnect(&id);
     }
     if mirror::device() == Some(id) {
         mirror::end(&app, "removed");
     }
     let _ = app.emit("gv://remote-devices-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn remote_device_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    settings: core_remote::DeviceSettings,
+) -> ApiResult<()> {
+    state
+        .with_db(move |db| {
+            core_remote::set_settings(db, &id, &settings)?;
+            refresh_muted(db);
+            Ok(())
+        })
+        .await?;
+    let _ = app.emit("gv://remote-devices-changed", ());
+    Ok(())
+}
+
+fn online_or_err(id: &str) -> ApiResult<Arc<Hub>> {
+    let h = hub().ok_or_else(|| payload("validation", Some("remote_off"), "remote off"))?;
+    if !h.connected().iter().any(|d| d == id) {
+        return Err(payload(
+            "validation",
+            Some("device_offline"),
+            "device offline",
+        ));
+    }
+    Ok(h)
+}
+
+/// "Find my phone": the phone rings at full volume until it is touched (max 30 s).
+#[tauri::command]
+pub fn remote_device_ring(id: String) -> ApiResult<()> {
+    online_or_err(&id)?.send_to(&id, "ring", &json!({ "seconds": 30 }));
+    Ok(())
+}
+
+/// Ends the connection; the phone stays away until its app is opened again.
+#[tauri::command]
+pub fn remote_device_disconnect(app: AppHandle, id: String) -> ApiResult<()> {
+    let h = online_or_err(&id)?;
+    h.send_to(&id, "goodbye", &json!({ "reason": "pc" }));
+    h.disconnect(&id);
+    if mirror::device() == Some(id) {
+        mirror::end(&app, "disconnected");
+    }
+    let _ = app.emit("gv://remote-devices-changed", ());
+    Ok(())
+}
+
+/// Sends a text or link to the phone (it lands in the phone's clipboard; links can be opened).
+#[tauri::command]
+pub fn remote_device_send_text(id: String, text: String) -> ApiResult<()> {
+    let text: String = text.chars().take(100_000).collect();
+    if text.trim().is_empty() {
+        return Err(payload("validation", Some("empty"), "empty text"));
+    }
+    online_or_err(&id)?.send_to(&id, "text", &json!({ "text": text, "from": pc_name() }));
     Ok(())
 }
 

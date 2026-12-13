@@ -220,3 +220,142 @@ fun formatDuration(secs: Long): String {
         else -> "${m}min"
     }
 }
+
+// ----- Gaming look: icons, rings, hero cards, tiles ---------------------------------
+
+fun Context.icon(ic: Ic, color: Int = C.fg, size: Int = 22) = android.widget.ImageView(this).apply {
+    setImageDrawable(IconDrawable(ic, color, dp(size)))
+    layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
+}
+
+/** Icon inside a soft coloured circle. */
+fun Context.iconBubble(ic: Ic, color: Int, size: Int = 44) = FrameLayout(this).apply {
+    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.argb(46, Color.red(color), Color.green(color), Color.blue(color))) }
+    addView(icon(ic, color, size / 2), FrameLayout.LayoutParams(dp(size / 2), dp(size / 2), Gravity.CENTER))
+    layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
+}
+
+fun gradient(vararg colors: Int, radius: Float, orientation: GradientDrawable.Orientation = GradientDrawable.Orientation.TL_BR) =
+    GradientDrawable(orientation, colors).apply { cornerRadius = radius }
+
+/** Circular gauge (0..100) with value and label – used for CPU/GPU/RAM. */
+class RingView(ctx: Context, private val label: String) : View(ctx) {
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = Color.argb(40, 255, 255, 255) }
+    private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val big = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+    private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(190, 255, 255, 255); textAlign = Paint.Align.CENTER }
+    private val oval = RectF()
+    private var shown = 0f
+    private var target: Float? = null
+    var text: String? = null
+
+    fun set(value: Double?, overrideText: String? = null) {
+        target = value?.toFloat()?.coerceIn(0f, 100f)
+        text = overrideText
+        arc.color = when {
+            value == null -> C.muted
+            value >= 90 -> C.danger
+            value >= 75 -> C.warning
+            else -> C.accent2
+        }
+        invalidate()
+    }
+
+    override fun onMeasure(w: Int, h: Int) {
+        val size = MeasureSpec.getSize(w).coerceAtMost(context.dp(96))
+        setMeasuredDimension(size, size)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val sw = width * 0.09f
+        track.strokeWidth = sw
+        arc.strokeWidth = sw
+        oval.set(sw, sw, width - sw, height - sw)
+        canvas.drawArc(oval, 135f, 270f, false, track)
+        val t = target
+        if (t != null) {
+            // Smooth movement towards the new value.
+            shown += (t - shown) * 0.25f
+            if (kotlin.math.abs(t - shown) > 0.3f) postInvalidateOnAnimation() else shown = t
+            canvas.drawArc(oval, 135f, 270f * shown / 100f, false, arc)
+        }
+        big.textSize = width * 0.22f
+        small.textSize = width * 0.12f
+        val value = text ?: t?.let { "${it.toInt()}%" } ?: "–"
+        canvas.drawText(value, width / 2f, height / 2f + big.textSize * 0.32f, big)
+        canvas.drawText(label, width / 2f, height * 0.86f, small)
+    }
+}
+
+/** Image with a fixed 2:3 (cover) shape and rounded corners. */
+class CoverView(ctx: Context) : android.widget.ImageView(ctx) {
+    init {
+        scaleType = ScaleType.CENTER_CROP
+        clipToOutline = true
+        background = rounded(C.elevated, ctx.dp(14).toFloat())
+    }
+
+    override fun onMeasure(w: Int, h: Int) {
+        val width = MeasureSpec.getSize(w)
+        setMeasuredDimension(width, width * 3 / 2)
+    }
+}
+
+/** Placeholder cover: gradient with the game's initials. */
+fun placeholderCover(title: String, radius: Float): android.graphics.drawable.Drawable {
+    val hue = (title.hashCode() and 0x7fffffff) % 360
+    val a = Color.HSVToColor(floatArrayOf(hue.toFloat(), 0.55f, 0.55f))
+    val b = Color.HSVToColor(floatArrayOf(((hue + 40) % 360).toFloat(), 0.6f, 0.25f))
+    val bg = gradient(a, b, radius = radius)
+    val initials = title.split(' ', ':', '-').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1).uppercase() }
+    return object : android.graphics.drawable.LayerDrawable(arrayOf(bg)) {
+        private val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 255, 255, 255); textAlign = Paint.Align.CENTER; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+        override fun draw(canvas: Canvas) {
+            super.draw(canvas)
+            tp.textSize = bounds.width() * 0.3f
+            canvas.drawText(initials, bounds.exactCenterX(), bounds.exactCenterY() + tp.textSize * 0.35f, tp)
+        }
+    }
+}
+
+/** Round, pressable action tile with icon and label (Home screen). */
+fun Context.tile(ic: Ic, label: String, color: Int, onClick: () -> Unit) = vbox {
+    gravity = Gravity.CENTER_HORIZONTAL
+    setPadding(dp(6), dp(14), dp(6), dp(12))
+    background = RippleDrawable(ColorStateList.valueOf(Color.argb(50, 255, 255, 255)), rounded(C.card, dp(20).toFloat(), C.line, dp(1)), null)
+    isClickable = true
+    setOnClickListener { onClick() }
+    addView(iconBubble(ic, color, 44))
+    addView(text(label, 12f, C.fg2, true).apply { gravity = Gravity.CENTER; maxLines = 2 }, lp(top = dp(8)))
+}
+
+/** Small rounded label with a dot (status). */
+fun Context.statusPill(textValue: String, color: Int) = hbox {
+    setPadding(dp(10), dp(5), dp(12), dp(5))
+    background = rounded(Color.argb(38, Color.red(color), Color.green(color), Color.blue(color)), dp(20).toFloat())
+    addView(dot(color, 8))
+    addView(text(textValue, 12f, color, true).apply { setPadding(dp(6), 0, 0, 0) })
+}
+
+/** A plain settings row with an icon on the left (More screen). */
+fun Context.iconRow(ic: Ic, title: String, sub: String?, color: Int = C.accent2, trailing: View? = null, onClick: (() -> Unit)? = null) = hbox {
+    setPadding(dp(4), dp(10), dp(4), dp(10))
+    if (onClick != null) {
+        background = RippleDrawable(ColorStateList.valueOf(Color.argb(40, 255, 255, 255)), null, rounded(Color.WHITE, dp(12).toFloat()))
+        isClickable = true
+        setOnClickListener { onClick() }
+    }
+    addView(iconBubble(ic, color, 38))
+    addView(vbox {
+        setPadding(dp(12), 0, dp(8), 0)
+        addView(text(title, 14.5f, C.fg, true))
+        if (sub != null) addView(hint(sub))
+    }, lp(0, WRAP, weight = 1f))
+    if (trailing != null) addView(trailing)
+}
+
+fun View.fadeIn() {
+    alpha = 0f
+    translationY = dp(10).toFloat()
+    animate().alpha(1f).translationY(0f).setDuration(180).start()
+}

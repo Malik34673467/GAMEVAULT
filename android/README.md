@@ -6,8 +6,10 @@ eigenen WLAN. Es gibt keinen Cloud-Dienst und kein Konto.
 - **Übersicht:** CPU, GPU, RAM, VRAM, GPU-Temperatur, Laufwerke, Laufzeit, laufende Spiele und Programme
 - **Steuerung:** Spiele starten, freigegebene Programme starten, Herunterfahren/Neustart (mit 30 s zum Abbrechen)
 - **Downloads:** Downloads des GAMEVAULT-Download-Managers ansehen, hinzufügen, pausieren, fortsetzen und abbrechen
-- **Bildschirm:** den Handybildschirm live an den PC senden (H.264, 480p–1080p, 30/60 fps)
+- **Bildschirm:** den Handybildschirm live an den PC senden (H.264, 480p–1080p, 30/60 fps) – mit Ton ab Android 10;
+  die Qualität passt sich automatisch ans WLAN an
 - **Mehr:** Zwischenablage Handy ↔ PC, Benachrichtigungen pro Art ein/aus, Hintergrundverbindung, Entkoppeln
+- **Vom PC aus:** Handy klingeln lassen, Text/Link aufs Handy schicken, trennen; der PC sieht Akku und Versionen
 
 ## Installieren
 

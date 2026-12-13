@@ -1,15 +1,22 @@
 package com.gamevault.remote
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -18,17 +25,27 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Surface
 import android.view.WindowManager
 import android.widget.Toast
 import com.gamevault.remote.net.RemoteClient
+import com.gamevault.remote.net.asMap
+import com.gamevault.remote.net.bool
+import com.gamevault.remote.net.long
 import java.nio.ByteBuffer
 
 /**
- * Sends the phone's screen to the PC: MediaProjection → hardware H.264 encoder →
- * the encrypted connection. Runs only after the user agreed to Android's prompt,
- * always with a visible notification and a stop button.
+ * Sends the phone's screen (and, if allowed, its sound) to the PC:
+ * MediaProjection → hardware H.264 encoder (+ Opus/AAC for sound) → the encrypted
+ * connection. Runs only after the user agreed to Android's prompt, always with a
+ * visible notification and a stop button.
+ *
+ * Smoothness: the video bitrate adapts to the Wi-Fi – when frames pile up on the
+ * way to the PC the encoder gets a lower bitrate at once and slowly more again
+ * afterwards, instead of stuttering. Only when the queue is really full are frames
+ * skipped until the next key frame.
  */
 class MirrorService : Service() {
     private var projection: MediaProjection? = null
@@ -36,9 +53,15 @@ class MirrorService : Service() {
     private var codec: MediaCodec? = null
     private var surface: Surface? = null
     private var drain: Thread? = null
+    private var audioThread: Thread? = null
+    private var audioRecord: AudioRecord? = null
+    private var audioCodec: MediaCodec? = null
     @Volatile private var active = false
     @Volatile private var keyRequested = false
-    private var stoppedByPc = false
+    @Volatile private var stoppedByPc = false
+    @Volatile private var targetKbps = 6000
+    @Volatile var withAudio = false
+        private set
     private val stateListener = object : RemoteClient.Listener {
         override fun onState(state: RemoteClient.State) {
             if (state != RemoteClient.State.ONLINE) { stoppedByPc = true; finish() }
@@ -64,6 +87,7 @@ class MirrorService : Service() {
         }
         instance = this
         active = true
+        stoppedByPc = false
         val store = App.instance.store
         val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val p = try { mpm.getMediaProjection(code, data) } catch (_: Exception) { null }
@@ -74,20 +98,30 @@ class MirrorService : Service() {
         }, App.instance.main)
 
         val (w, h, dpi) = size(store.mirrorHeight)
-        val fps = store.mirrorFps
-        val kbps = store.mirrorBitrate
+        val audio = audioFormat(store.mirrorAudio)
+        val ask = mutableMapOf<String, Any?>("width" to w, "height" to h, "fps" to store.mirrorFps, "bitrateKbps" to store.mirrorBitrate)
+        if (audio != null) ask["audio"] = mapOf("codec" to audio.first, "sampleRate" to SAMPLE_RATE, "channels" to 2)
         App.instance.client.addListener(stateListener)
-        App.instance.client.request("mirrorStart", mapOf("width" to w, "height" to h, "fps" to fps, "bitrateKbps" to kbps)) { r ->
+        App.instance.client.request("mirrorStart", ask) { r ->
             if (!r.ok) {
                 Toast.makeText(this, S.error(r.error), Toast.LENGTH_LONG).show()
                 stoppedByPc = true
                 finish()
                 return@request
             }
-            if (!startEncoder(w, h, dpi, fps, kbps)) {
+            // The PC may lower size and frame rate (its limits for this phone) or refuse sound.
+            val m = r.data.asMap()
+            val fw = m.long("width")?.toInt() ?: w
+            val fh = m.long("height")?.toInt() ?: h
+            val fps = m.long("fps")?.toInt() ?: store.mirrorFps
+            targetKbps = m.long("bitrateKbps")?.toInt() ?: store.mirrorBitrate
+            if (!startEncoder(fw, fh, dpi, fps, targetKbps)) {
                 Toast.makeText(this, S.t("Der Video-Encoder dieses Handys konnte nicht starten.", "This phone's video encoder could not start."), Toast.LENGTH_LONG).show()
                 finish()
+                return@request
             }
+            if (audio != null && m.bool("audio")) startAudio(audio.first, audio.second)
+            listeners.forEach { it() }
         }
         return START_NOT_STICKY
     }
@@ -108,6 +142,8 @@ class MirrorService : Service() {
         return Triple(even16(rw * scale), even16(rh * scale), resources.displayMetrics.densityDpi)
     }
 
+    // ----- Video -------------------------------------------------------------------
+
     private fun startEncoder(w: Int, h: Int, dpi: Int, fps: Int, kbps: Int): Boolean {
         if (!active) return true
         // Large sizes some encoders refuse → try smaller ones.
@@ -122,7 +158,11 @@ class MirrorService : Service() {
                     // A still screen still sends an image now and then (new viewers, lost frames).
                     setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 1_000_000L / fps * 3)
                     setInteger(MediaFormat.KEY_PRIORITY, 0)
-                    if (Build.VERSION.SDK_INT >= 29) setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                    setInteger(MediaFormat.KEY_OPERATING_RATE, fps)
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                        setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps.toFloat())
+                    }
                 }
                 val c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
                 try {
@@ -138,7 +178,7 @@ class MirrorService : Service() {
                 display = projection?.createVirtualDisplay(
                     "GAMEVAULT", tw, th, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, s, null, null,
                 )
-                drain = Thread({ drainLoop(c) }, "gv-mirror").apply { start() }
+                drain = Thread({ drainLoop(c) }, "gv-mirror").apply { priority = Thread.MAX_PRIORITY; start() }
                 return true
             } catch (_: Exception) {
             }
@@ -150,38 +190,159 @@ class MirrorService : Service() {
         val client = App.instance.client
         val info = MediaCodec.BufferInfo()
         var waitForKey = false
+        var kbps = targetKbps
+        var lastCheck = SystemClock.elapsedRealtime()
+        var calmSince = lastCheck
         while (active) {
-            val idx = try { c.dequeueOutputBuffer(info, 100_000) } catch (_: Exception) { break }
-            if (idx < 0) continue
-            try {
-                val buf: ByteBuffer = c.getOutputBuffer(idx) ?: continue
-                if (info.size > 0) {
-                    val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
-                    val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
-                    // Behind (slow Wi-Fi)? Skip frames until the next key frame instead of lagging.
-                    if (!config && !key && (waitForKey || client.binaryBacklog() > BACKLOG_LIMIT)) {
-                        if (!waitForKey) { waitForKey = true; keyRequested = true }
-                    } else {
-                        if (key) waitForKey = false
-                        val packet = ByteArray(9 + info.size)
-                        packet[0] = ((if (config) 1 else 0) or (if (key) 2 else 0)).toByte()
-                        val ts = info.presentationTimeUs
-                        for (i in 0 until 8) packet[1 + i] = (ts shr (56 - 8 * i)).toByte()
-                        buf.position(info.offset)
-                        buf.limit(info.offset + info.size)
-                        buf.get(packet, 9, info.size)
-                        client.sendBinary(packet)
+            val idx = try { c.dequeueOutputBuffer(info, 50_000) } catch (_: Exception) { break }
+            if (idx >= 0) {
+                try {
+                    val buf: ByteBuffer = c.getOutputBuffer(idx) ?: continue
+                    if (info.size > 0) {
+                        val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+                        val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+                        if (!config && !key && (waitForKey || client.binaryBacklog() > HARD_LIMIT)) {
+                            // Really congested: skip until the next key frame instead of lagging.
+                            if (!waitForKey) { waitForKey = true; keyRequested = true }
+                        } else {
+                            if (key) waitForKey = false
+                            client.sendBinary(packet(if (config) 1 else if (key) 2 else 0, info.presentationTimeUs, buf, info))
+                        }
                     }
+                } finally {
+                    try { c.releaseOutputBuffer(idx, false) } catch (_: Exception) {}
                 }
-            } finally {
-                try { c.releaseOutputBuffer(idx, false) } catch (_: Exception) {}
             }
-            if (keyRequested && client.binaryBacklog() < BACKLOG_LIMIT / 2) {
+            // Adapt the bitrate to the network a few times per second.
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastCheck >= 250) {
+                lastCheck = now
+                val backlog = client.binaryBacklog()
+                val next = when {
+                    backlog > SOFT_LIMIT -> { calmSince = now; maxOf(targetKbps / 4, (kbps * 0.7).toInt()) }
+                    backlog < SOFT_LIMIT / 4 && now - calmSince > 2000 -> { calmSince = now; minOf(targetKbps, (kbps * 1.15).toInt() + 100) }
+                    else -> kbps
+                }
+                if (next != kbps) {
+                    kbps = next
+                    try { c.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, kbps * 1000) }) } catch (_: Exception) {}
+                }
+            }
+            if (keyRequested && client.binaryBacklog() < SOFT_LIMIT) {
                 keyRequested = false
                 try { c.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) } catch (_: Exception) {}
             }
         }
     }
+
+    // ----- Sound -------------------------------------------------------------------
+
+    /** Opus where the phone has an encoder (Android 10+), else AAC; null = no sound. */
+    private fun audioFormat(wanted: Boolean): Pair<String, String>? {
+        if (!wanted || Build.VERSION.SDK_INT < 29) return null
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return null
+        val list = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
+        fun has(mime: String) = list.codecInfos.any { ci -> ci.isEncoder && ci.supportedTypes.any { it.equals(mime, true) } }
+        return when {
+            has(MediaFormat.MIMETYPE_AUDIO_OPUS) -> "opus" to MediaFormat.MIMETYPE_AUDIO_OPUS
+            has(MediaFormat.MIMETYPE_AUDIO_AAC) -> "aac" to MediaFormat.MIMETYPE_AUDIO_AAC
+            else -> null
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startAudio(name: String, mime: String) {
+        if (Build.VERSION.SDK_INT < 29) return
+        val proj = projection ?: return
+        try {
+            val capture = AudioPlaybackCaptureConfiguration.Builder(proj)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                .build()
+            val fmt = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(SAMPLE_RATE)
+                .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+                .build()
+            val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT)
+            val rec = AudioRecord.Builder()
+                .setAudioFormat(fmt)
+                .setBufferSizeInBytes(maxOf(minBuf, FRAME_BYTES * 4))
+                .setAudioPlaybackCaptureConfig(capture)
+                .build()
+            val enc = MediaCodec.createEncoderByType(mime)
+            val af = MediaFormat.createAudioFormat(mime, SAMPLE_RATE, 2).apply {
+                setInteger(MediaFormat.KEY_BIT_RATE, if (name == "opus") 96_000 else 128_000)
+                if (name == "aac") setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, FRAME_BYTES * 2)
+            }
+            enc.configure(af, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            enc.start()
+            rec.startRecording()
+            audioRecord = rec
+            audioCodec = enc
+            withAudio = true
+            audioThread = Thread({ audioLoop(rec, enc, name) }, "gv-audio").apply { start() }
+        } catch (_: Exception) {
+            withAudio = false
+            try { audioRecord?.release() } catch (_: Exception) {}
+            try { audioCodec?.release() } catch (_: Exception) {}
+            audioRecord = null
+            audioCodec = null
+        }
+    }
+
+    private fun audioLoop(rec: AudioRecord, enc: MediaCodec, name: String) {
+        val client = App.instance.client
+        val pcm = ByteArray(FRAME_BYTES)
+        val info = MediaCodec.BufferInfo()
+        var samples = 0L
+        while (active) {
+            val n = try { rec.read(pcm, 0, pcm.size) } catch (_: Exception) { break }
+            if (n <= 0) continue
+            try {
+                val inIdx = enc.dequeueInputBuffer(10_000)
+                if (inIdx >= 0) {
+                    val ib = enc.getInputBuffer(inIdx) ?: continue
+                    ib.clear()
+                    val len = minOf(n, ib.remaining())
+                    ib.put(pcm, 0, len)
+                    enc.queueInputBuffer(inIdx, 0, len, samples * 1_000_000L / SAMPLE_RATE, 0)
+                    samples += len / 4
+                }
+                while (true) {
+                    val outIdx = enc.dequeueOutputBuffer(info, 0)
+                    if (outIdx < 0) break
+                    val ob = enc.getOutputBuffer(outIdx)
+                    if (ob != null && info.size > 0) {
+                        val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+                        // Opus needs no configuration on the PC; AAC sends its AudioSpecificConfig.
+                        val skip = config && name == "opus"
+                        // Sound is small – it is only dropped when the line is badly congested.
+                        if (!skip && client.binaryBacklog() < HARD_LIMIT) {
+                            client.sendBinary(packet(4 or (if (config) 1 else 0), info.presentationTimeUs, ob, info))
+                        }
+                    }
+                    enc.releaseOutputBuffer(outIdx, false)
+                }
+            } catch (_: Exception) {
+                break
+            }
+        }
+    }
+
+    private fun packet(flags: Int, ts: Long, buf: ByteBuffer, info: MediaCodec.BufferInfo): ByteArray {
+        val p = ByteArray(9 + info.size)
+        p[0] = flags.toByte()
+        for (i in 0 until 8) p[1 + i] = (ts shr (56 - 8 * i)).toByte()
+        buf.position(info.offset)
+        buf.limit(info.offset + info.size)
+        buf.get(p, 9, info.size)
+        return p
+    }
+
+    // ----- Stop ----------------------------------------------------------------------
 
     private fun finish() {
         if (!active && projection == null) { stopSelf(); return }
@@ -189,13 +350,28 @@ class MirrorService : Service() {
         active = false
         App.instance.client.removeListener(stateListener)
         if (wasActive && !stoppedByPc) App.instance.client.request("mirrorStop") {}
-        try { drain?.join(500) } catch (_: Exception) {}
-        try { display?.release() } catch (_: Exception) {}
-        try { codec?.stop() } catch (_: Exception) {}
-        try { codec?.release() } catch (_: Exception) {}
-        try { surface?.release() } catch (_: Exception) {}
-        try { projection?.stop() } catch (_: Exception) {}
-        display = null; codec = null; surface = null; projection = null
+        // The worker threads notice `active == false` within ~50 ms; release in the background.
+        val d = drain
+        val a = audioThread
+        val toRelease = listOf(display, codec, surface, projection, audioRecord, audioCodec)
+        display = null; codec = null; surface = null; projection = null; audioRecord = null; audioCodec = null
+        withAudio = false
+        Thread {
+            try { d?.join(500) } catch (_: Exception) {}
+            try { a?.join(500) } catch (_: Exception) {}
+            for (x in toRelease) {
+                try {
+                    when (x) {
+                        is VirtualDisplay -> x.release()
+                        is MediaCodec -> { try { x.stop() } catch (_: Exception) {}; x.release() }
+                        is Surface -> x.release()
+                        is AudioRecord -> { try { x.stop() } catch (_: Exception) {}; x.release() }
+                        is MediaProjection -> x.stop()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }.start()
         if (instance === this) instance = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -213,7 +389,7 @@ class MirrorService : Service() {
             .setSmallIcon(R.drawable.ic_stat_gv)
             .setColor(Color.parseColor("#F2555A"))
             .setContentTitle(S.t("Bildschirm wird geteilt", "Sharing your screen"))
-            .setContentText(S.t("Dein PC sieht gerade deinen Handybildschirm.", "Your PC currently sees your phone screen."))
+            .setContentText(S.t("Dein PC sieht und hört gerade dein Handy.", "Your PC currently sees and hears your phone."))
             .setOngoing(true)
             .setContentIntent(Notifier.openApp(this))
             .addAction(Notification.Action.Builder(null, S.t("Beenden", "Stop"), stop).build())
@@ -224,11 +400,18 @@ class MirrorService : Service() {
         private const val EXTRA_CODE = "code"
         private const val EXTRA_DATA = "data"
         private const val ACTION_STOP = "stop"
-        private const val BACKLOG_LIMIT = 1_500_000L
+        /** Over this, the encoder gets a lower bitrate. */
+        private const val SOFT_LIMIT = 400_000L
+        /** Over this, frames are skipped until the next key frame. */
+        private const val HARD_LIMIT = 2_000_000L
+        private const val SAMPLE_RATE = 48_000
+        /** 20 ms of 16-bit stereo – one Opus frame. */
+        private const val FRAME_BYTES = SAMPLE_RATE / 50 * 4
         @Volatile private var instance: MirrorService? = null
         val listeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
 
         val running: Boolean get() = instance?.active == true
+        val audioOn: Boolean get() = instance?.withAudio == true
 
         fun start(ctx: Context, resultCode: Int, data: Intent) {
             ctx.startForegroundService(

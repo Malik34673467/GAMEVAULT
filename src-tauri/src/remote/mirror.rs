@@ -1,8 +1,9 @@
 //! Screen from the phone: the phone encodes its screen as H.264 (hardware) and
 //! sends each encoded frame as a binary message:
 //!
-//! `[1 byte flags][8 bytes timestamp µs, big endian][H.264 Annex-B data]`
-//! flags: 1 = codec configuration (SPS/PPS), 2 = key frame.
+//! `[1 byte flags][8 bytes timestamp µs, big endian][data]`
+//! flags: 1 = codec configuration, 2 = key frame, 4 = audio (Opus or AAC packet;
+//! without 4 the data is H.264 Annex-B video).
 //!
 //! The PC does not decode anything here: frames go unchanged to the Mirror page,
 //! which decodes them with the hardware decoder of the web view (WebCodecs).
@@ -16,6 +17,8 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter};
+
+use gamevault_core::services::remote::DeviceSettings;
 
 use super::server::AuthedDevice;
 
@@ -31,6 +34,17 @@ pub struct SessionView {
     pub seconds: u64,
     pub bytes: u64,
     pub frames: u64,
+    /// "opus" or "aac" when the phone sends sound.
+    pub audio_codec: Option<String>,
+    pub sample_rate: u32,
+    pub channels: u32,
+}
+
+#[derive(Clone)]
+struct Audio {
+    codec: String,
+    sample_rate: u32,
+    channels: u32,
 }
 
 struct Session {
@@ -45,6 +59,8 @@ struct Session {
     frames: u64,
     /// The last codec configuration, so a viewer that opens later can start.
     config: Option<Vec<u8>>,
+    audio: Option<Audio>,
+    audio_config: Option<Vec<u8>>,
 }
 
 struct State {
@@ -70,6 +86,9 @@ fn view(s: &Session) -> SessionView {
         seconds: s.started.elapsed().as_secs(),
         bytes: s.bytes,
         frames: s.frames,
+        audio_codec: s.audio.as_ref().map(|a| a.codec.clone()),
+        sample_rate: s.audio.as_ref().map(|a| a.sample_rate).unwrap_or(0),
+        channels: s.audio.as_ref().map(|a| a.channels).unwrap_or(0),
     }
 }
 
@@ -89,31 +108,78 @@ fn num(p: &Value, k: &str, min: u32, max: u32, default: u32) -> u32 {
         .unwrap_or(default)
 }
 
-/// The phone asks to start sending its screen.
-pub fn start(app: &AppHandle, dev: &AuthedDevice, p: &Value) -> Result<Value, String> {
+/// Picture size after the PC's limit for this phone (short side ≤ `max_short`).
+pub fn limit_size(w: u32, h: u32, max_short: u32) -> (u32, u32) {
+    let short = w.min(h);
+    if max_short == 0 || short <= max_short {
+        return (w, h);
+    }
+    let scale = max_short as f64 / short as f64;
+    let r16 = |v: u32| (((v as f64 * scale) / 16.0).round() as u32 * 16).max(160);
+    (r16(w), r16(h))
+}
+
+/// The phone asks to start sending its screen. Answers with the values the phone
+/// must use (the PC may lower size, frame rate and switch sound off).
+pub fn start(
+    app: &AppHandle,
+    dev: &AuthedDevice,
+    p: &Value,
+    limits: &DeviceSettings,
+) -> Result<Value, String> {
     let mut st = STATE.lock().unwrap_or_else(|x| x.into_inner());
     if let Some(s) = &st.session {
         if s.device_id != dev.id {
             return Err("busy".into());
         }
     }
+    let (w0, h0) = (
+        num(p, "width", 160, 3840, 1280),
+        num(p, "height", 160, 3840, 720),
+    );
+    let (width, height) = limit_size(w0, h0, limits.max_height);
+    let mut fps = num(p, "fps", 5, 60, 30);
+    if limits.max_fps > 0 {
+        fps = fps.min(limits.max_fps);
+    }
+    // Fewer pixels/frames need fewer bits.
+    let area = (width * height) as f64 / (w0 * h0) as f64;
+    let rate = fps as f64 / num(p, "fps", 5, 60, 30) as f64;
+    let bitrate_kbps =
+        ((num(p, "bitrateKbps", 500, 40_000, 6_000) as f64 * area * rate.max(0.5)) as u32).max(500);
+    let audio = p.get("audio").filter(|_| limits.audio).and_then(|a| {
+        let codec = a.get("codec")?.as_str()?;
+        if codec != "opus" && codec != "aac" {
+            return None;
+        }
+        Some(Audio {
+            codec: codec.into(),
+            sample_rate: num(a, "sampleRate", 8_000, 48_000, 48_000),
+            channels: num(a, "channels", 1, 2, 2),
+        })
+    });
     let s = Session {
         device_id: dev.id.clone(),
         device_name: dev.name.clone(),
-        width: num(p, "width", 160, 3840, 1280),
-        height: num(p, "height", 160, 3840, 720),
-        fps: num(p, "fps", 5, 60, 30),
-        bitrate_kbps: num(p, "bitrateKbps", 500, 40_000, 6_000),
+        width,
+        height,
+        fps,
+        bitrate_kbps,
         started: Instant::now(),
         bytes: 0,
         frames: 0,
         config: None,
+        audio: audio.clone(),
+        audio_config: None,
     };
     let v = view(&s);
     st.session = Some(s);
     drop(st);
     let _ = app.emit("gv://mirror", json!({ "state": "live", "session": v }));
-    Ok(json!({ "accepted": true }))
+    Ok(json!({
+        "accepted": true, "width": width, "height": height, "fps": fps,
+        "bitrateKbps": bitrate_kbps, "audio": audio.is_some(),
+    }))
 }
 
 /// A frame from the phone.
@@ -126,10 +192,20 @@ pub fn frame(device_id: &str, data: &[u8]) {
     if s.device_id != device_id {
         return;
     }
+    let audio = data[0] & 4 != 0;
+    if audio && s.audio.is_none() {
+        return;
+    }
     s.bytes += data.len() as u64;
-    s.frames += 1;
+    if !audio {
+        s.frames += 1;
+    }
     if data[0] & 1 == 1 {
-        s.config = Some(data.to_vec());
+        if audio {
+            s.audio_config = Some(data.to_vec());
+        } else {
+            s.config = Some(data.to_vec());
+        }
     }
     if let Some(ch) = &st.channel {
         if ch.send(InvokeResponseBody::Raw(data.to_vec())).is_err() {
@@ -160,8 +236,13 @@ pub fn end(app: &AppHandle, reason: &str) {
 pub fn mirror_attach(channel: Channel<InvokeResponseBody>) -> Option<SessionView> {
     let mut st = STATE.lock().unwrap_or_else(|p| p.into_inner());
     // Send the last codec configuration first, then ask the phone for a key frame.
-    if let Some(cfg) = st.session.as_ref().and_then(|s| s.config.clone()) {
-        let _ = channel.send(InvokeResponseBody::Raw(cfg));
+    if let Some(s) = st.session.as_ref() {
+        for cfg in [s.config.clone(), s.audio_config.clone()]
+            .into_iter()
+            .flatten()
+        {
+            let _ = channel.send(InvokeResponseBody::Raw(cfg));
+        }
     }
     st.channel = Some(channel);
     let v = st.session.as_ref().map(view);
@@ -197,4 +278,17 @@ pub fn mirror_keyframe() {
 #[tauri::command]
 pub fn mirror_stop(app: AppHandle) {
     end(&app, "pc");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::limit_size;
+
+    #[test]
+    fn size_limit_keeps_shape() {
+        assert_eq!(limit_size(1080, 2400, 0), (1080, 2400));
+        assert_eq!(limit_size(1080, 2400, 1080), (1080, 2400));
+        assert_eq!(limit_size(1080, 2400, 720), (720, 1600));
+        assert_eq!(limit_size(2400, 1080, 480), (1072, 480));
+    }
 }

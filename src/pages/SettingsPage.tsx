@@ -635,6 +635,9 @@ function PcCategory() {
             ))}
           </Select>
         </Row>
+        <Row label={t("settings.mirrorAutoOpen")} hint={t("settings.mirrorAutoOpenHint")}>
+          <Toggle label={t("settings.mirrorAutoOpen")} checked={values.mirrorAutoOpen} onChange={(v) => set("mirrorAutoOpen", v)} />
+        </Row>
         <Row label={t("settings.remotePage")}>{open("remote")}</Row>
       </Section>
     </>

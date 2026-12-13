@@ -64,6 +64,36 @@ class Notifier(private val ctx: Context) {
 
     fun connectionBack() = nm.cancel(ID_LOST)
 
+    fun disconnectedByPc() = show(
+        S.t("Vom PC getrennt", "Disconnected by the PC"),
+        S.t("Öffne die App, um wieder zu verbinden.", "Open the app to connect again."),
+        ID_LOST,
+    )
+
+    /** Text or link from the PC: already in the clipboard; links open on tap. */
+    fun textFromPc(pc: String, text: String) {
+        val link = text.trim().takeIf { (it.startsWith("https://") || it.startsWith("http://")) && !it.contains(' ') }
+        val tap = if (link != null) {
+            PendingIntent.getActivity(
+                ctx, 7, Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        } else {
+            openApp(ctx)
+        }
+        val title = if (link != null) S.t("Link von $pc – tippen zum Öffnen", "Link from $pc – tap to open") else S.t("Von $pc – in der Zwischenablage", "From $pc – copied to clipboard")
+        val n = Notification.Builder(ctx, CH_ALERTS)
+            .setSmallIcon(R.drawable.ic_stat_gv)
+            .setColor(Color.parseColor("#8B6CFF"))
+            .setContentTitle(title)
+            .setContentText(text.take(200))
+            .setStyle(Notification.BigTextStyle().bigText(text.take(1000)))
+            .setContentIntent(tap)
+            .setAutoCancel(true)
+            .build()
+        try { nm.notify(nextId++, n) } catch (_: SecurityException) {}
+    }
+
     fun unpaired() = show(
         S.t("Nicht mehr gekoppelt", "No longer paired"),
         S.t("Der PC kennt dieses Handy nicht mehr. Bitte neu koppeln.", "The PC no longer knows this phone. Please pair again."),

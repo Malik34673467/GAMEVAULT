@@ -2,8 +2,16 @@ package com.gamevault.remote
 
 import android.app.Activity
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -21,7 +29,11 @@ class App : Application() {
         private set
 
     val main = Handler(Looper.getMainLooper())
+    /** The PC ended the connection on purpose; wait until the app is opened again. */
+    var pausedByPc = false
+        private set
     private var visible = 0
+    private var lastReported: Triple<Int, Boolean, String>? = null
     private var wasOnline = false
     private val lostCheck = Runnable {
         if (wasOnline && client.state != RemoteClient.State.ONLINE && store.credentials != null) notifier.connectionLost()
@@ -48,6 +60,8 @@ class App : Application() {
                         if (wasOnline) notifier.connectionBack()
                         wasOnline = true
                         client.connectedHost?.let { store.rememberHost(it) }
+                        lastReported = null
+                        reportDeviceInfo()
                     }
                     // Short drops (Wi-Fi roaming) are not worth a message.
                     RemoteClient.State.OFFLINE, RemoteClient.State.CONNECTING ->
@@ -62,6 +76,9 @@ class App : Application() {
                     "mirrorStop" -> MirrorService.stop(this@App)
                     "keyframe" -> MirrorService.requestKeyframe()
                     "perms" -> if (!client.can("mirror")) MirrorService.stop(this@App)
+                    "ring" -> Ringer.start(this@App, (data.asMap()["seconds"] as? Number)?.toInt() ?: 30)
+                    "text" -> fromPcText(data.asMap())
+                    "goodbye" -> goodbye(data.asMap().str("reason"))
                 }
             }
         })
@@ -73,10 +90,17 @@ class App : Application() {
             },
         )
 
+        // Battery level/charging for the device card on the PC.
+        registerReceiver(object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, i: Intent?) = reportDeviceInfo(i)
+        }, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(a: Activity) {
                 visible++
                 main.removeCallbacks(idleStop)
+                Ringer.stop()
+                pausedByPc = false
                 connectIfPaired()
             }
             override fun onActivityStopped(a: Activity) {
@@ -92,6 +116,7 @@ class App : Application() {
     }
 
     fun connectIfPaired() {
+        if (pausedByPc) return
         val c = store.credentials ?: return
         if (client.state == RemoteClient.State.DENIED) return
         client.start(c)
@@ -125,6 +150,60 @@ class App : Application() {
         store.credentials = null
         wasOnline = false
         RemoteService.stop(this)
+    }
+
+    /** Sends battery, Android and app version to the PC – only when something changed. */
+    fun reportDeviceInfo(batteryIntent: Intent? = null) {
+        if (client.state != RemoteClient.State.ONLINE) return
+        val i = batteryIntent ?: registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = i?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = i?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val status = i?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val pct = if (level >= 0 && scale > 0) level * 100 / scale else -1
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+        val version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
+        val now = Triple(pct, charging, version)
+        val last = lastReported
+        // Every 5 % or when charging changes – enough for the PC, easy on the battery.
+        if (last != null && last.second == charging && kotlin.math.abs(last.first - pct) < 5 && last.third == version) return
+        lastReported = now
+        client.request(
+            "deviceInfo",
+            mapOf(
+                "battery" to pct.takeIf { it >= 0 },
+                "charging" to charging,
+                "android" to Build.VERSION.RELEASE,
+                "app" to version,
+            ),
+        ) {}
+    }
+
+    private fun fromPcText(m: Map<String, Any?>) {
+        val text = m.str("text") ?: return
+        try {
+            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("GAMEVAULT", text))
+        } catch (_: Exception) {
+        }
+        notifier.textFromPc(m.str("from") ?: pcName(), text)
+    }
+
+    private fun goodbye(reason: String?) {
+        MirrorService.stop(this)
+        wasOnline = false
+        client.stop()
+        RemoteService.stop(this)
+        if (reason == "removed") {
+            notifier.unpaired()
+        } else {
+            pausedByPc = true
+            notifier.disconnectedByPc()
+        }
+    }
+
+    /** "Connect again" after the PC disconnected this phone. */
+    fun resume() {
+        pausedByPc = false
+        connectIfPaired()
     }
 
     fun pcName(): String = client.welcome.asMap()["pc"].asMap().str("name") ?: store.credentials?.pcName ?: "PC"

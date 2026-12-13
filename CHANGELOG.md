@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.8.1 – Ton beim Bildschirm teilen, neue Handy-App-Oberfläche, mehr Handy-Einstellungen (2026-12-13)
+
+### Handy-App (GAMEVAULT Remote)
+
+- **Neues Design** im GAMEVAULT-Gaming-Look statt Kontrollpanel:
+  - schwebende Navigation mit Icons
+  - Startseite mit großer PC-Karte und Live-Ringen für CPU, GPU und RAM
+  - Schnellaktionen: Bildschirm, Zwischenablage, Downloads, Ein/Aus
+  - „Läuft gerade“ mit Spiel-Cover
+  - **Spiele als Cover-Raster** mit Suche und Filtern (Alle, Favoriten, Zuletzt gespielt), Detailansicht mit „Auf dem PC spielen“
+  - neue Bildschirm-Seite mit großem Start-Knopf
+  - neue Koppel-Seite
+- **Ton beim Bildschirm teilen** (Android 10+): Ton von Spielen und Videos wird mitgeschickt (Opus, sonst AAC). Abschaltbar in der App und am PC pro Gerät
+- **Flüssigere Übertragung**:
+  - Die Datenrate passt sich laufend an das WLAN an, statt zu ruckeln. Bilder werden nur noch bei echtem Stau übersprungen
+  - Höchste Encoder-Priorität, feste Bildrate
+  - Der PC zeigt immer nur das neueste Bild pro Bildschirm-Aktualisierung
+- **Neu vom PC aus:** Handy klingeln lassen („Handy finden“), Text oder Link aufs Handy schicken (landet in der Zwischenablage; Links öffnen sich per Tipp), Verbindung trennen
+- Die App meldet Akkustand, Ladezustand, Android- und App-Version an den PC
+
+### Am PC
+
+- **Geräte-Einstellungen pro Handy** (Remote → Gerät → Einstellungen):
+  - PC-Benachrichtigungen an/aus
+  - Ton beim Bildschirm teilen an/aus
+  - maximale Bildqualität (1080p/720p/480p) und maximale Bilder pro Sekunde (der PC senkt die Werte des Handys)
+  - Akku, Android- und App-Version, Zeitpunkt der Kopplung
+  - Knöpfe: Klingeln lassen, Text/Link senden, Trennen, Umbenennen, Entfernen
+- **Bildschirm-Seite:** Ton mit Lautstärkeregler und Stummschalten (wird gemerkt)
+- Neue Einstellung: **Bildschirm-Seite automatisch öffnen** (abschaltbar)
+
+### Fehler behoben
+
+- **Kopplung:** Der QR-Code wurde bei jeder Änderung auf der Remote-Seite neu erzeugt (z. B. wenn sich ein Handy verband). Der alte Code war dann ungültig, und das Koppeln schlug mit „falscher Code“ fehl
+- **Downloads unter Windows:** Neue Downloads scheiterten mit „Zugriff verweigert“, weil die Teildatei im Anhänge-Modus geleert wurde
+- **Android-Build:** Den GitHub-Ablauf repariert (veralteter Baustein für das Android-SDK); die APK hängt jetzt nach jedem Release automatisch am Release
+- **Remote:** Ein Gerät, das am PC entfernt wird, erfährt das jetzt sofort. Umbenennen eines unbekannten Geräts meldet einen Fehler. „Ansehen“ bleibt immer erhalten
+- **Handy-App:**
+  - Spiel-Cover wurden bei Updates der Liste nicht mehr angezeigt
+  - Beenden des Bildschirm-Teilens blockierte kurz die Oberfläche
+  - die App versuchte nach einem Trennen durch den PC endlos, sich neu zu verbinden
+
+### Bericht
+
+- **Datenbank (Version 10):** `remote_devices.settings`, `remote_devices.info`
+- **Neue Dateien:** `migrations/0010_remote_device_settings.sql`, Android: `Ringer.kt`, `ui/Icons.kt`, `ui/Sheets.kt`
+- **Geändert:**
+  - PC: `remote.rs` (core), `remote/{mod,server,mirror}.rs`, `settings.rs`, `ipc_tests.rs`, `RemotePage.tsx`, `MirrorPage.tsx`, `mirrorDecoder.ts`, `RemoteHost.tsx`, `SettingsPage.tsx`, i18n
+  - Android: alle Bildschirme, `App.kt`, `MirrorService.kt`, `Notifier.kt`, `Store.kt`, Manifest (Ton aufnehmen, Vibration)
+- **Tests:**
+  - Rust 151 + 13, darunter neu: Geräte-Einstellungen und -Infos, Datum ohne Zusatz-Crate, Größenbegrenzung fürs Bildschirm-Teilen, IPC
+  - Oberfläche 26
+  - Netzwerktest der App gegen den echten Server: 19/19
+  - Kotlin-Code gegen Android 35 typgeprüft
+  - alle Seiten der Desktop-App ohne Fehler im Browser durchgeklickt
+
 ## 0.8.0 – GAMEVAULT Remote, Download-Manager und Handy-App (Erweiterung Phase 3) (2026-12-13)
 
 ### Neu: Handy-App „GAMEVAULT Remote“ (Android)

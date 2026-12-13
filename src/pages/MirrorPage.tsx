@@ -2,15 +2,35 @@
 // after the user agreed to Android's screen-recording prompt; the PC can stop it anytime.
 
 import { useEffect, useRef, useState } from "react";
-import { Cast, Maximize2, Minimize2, RefreshCw, Smartphone, Square } from "lucide-react";
+import { Cast, Maximize2, Minimize2, RefreshCw, Smartphone, Square, Volume2, VolumeX } from "lucide-react";
 import { useLanguage, useT } from "../i18n";
 import { api, mirrorAttach, onEvent } from "../lib/api";
 import { formatBytes } from "../lib/format";
-import { MirrorDecoder, webCodecsAvailable, type MirrorStats } from "../lib/mirrorDecoder";
+import { audioDecodingAvailable, MirrorAudio, MirrorDecoder, webCodecsAvailable, type MirrorStats } from "../lib/mirrorDecoder";
 import { useNav } from "../stores/nav";
 import { toast } from "../stores/toast";
 import type { MirrorSession } from "../types/api";
 import { Button, IconButton } from "../components/ui/Button";
+
+const VOLUME_KEY = "gv.mirror.volume";
+const MUTE_KEY = "gv.mirror.muted";
+
+function loadNumber(key: string, d: number): number {
+  try {
+    const v = localStorage.getItem(key);
+    return v == null ? d : Number(v);
+  } catch {
+    return d;
+  }
+}
+
+function save(key: string, v: string) {
+  try {
+    localStorage.setItem(key, v);
+  } catch {
+    /* not available */
+  }
+}
 
 function duration(s: number): string {
   const h = Math.floor(s / 3600);
@@ -33,6 +53,10 @@ export function MirrorPage() {
   const [ended, setEnded] = useState<string | null>(null);
   const [full, setFull] = useState(false);
   const [gen, setGen] = useState(0);
+  const [volume, setVolume] = useState(() => loadNumber(VOLUME_KEY, 0.8));
+  const [muted, setMuted] = useState(() => loadNumber(MUTE_KEY, 0) === 1);
+  const [audioState, setAudioState] = useState<"none" | "on" | "unsupported" | "broken">("none");
+  const decoderRef = useRef<MirrorDecoder | null>(null);
   const supported = webCodecsAvailable();
 
   // Attach to the stream; re-attach when a new session starts.
@@ -40,17 +64,30 @@ export function MirrorPage() {
     if (!supported || !canvas.current) return;
     let alive = true;
     const decoder = new MirrorDecoder(canvas.current, setStats, () => void api.mirrorKeyframe().catch(() => undefined));
+    decoderRef.current = decoder;
     void mirrorAttach((buf) => alive && decoder.push(buf))
       .then((s) => {
         if (!alive) return;
         setSession(s);
         setSeconds(s?.seconds ?? 0);
         if (s) setEnded(null);
+        if (s?.audioCodec) {
+          if (audioDecodingAvailable()) {
+            const vol = loadNumber(MUTE_KEY, 0) === 1 ? 0 : loadNumber(VOLUME_KEY, 0.8);
+            decoder.audio = new MirrorAudio(s.audioCodec, s.sampleRate || 48000, s.channels || 2, vol);
+            setAudioState("on");
+          } else {
+            setAudioState("unsupported");
+          }
+        } else {
+          setAudioState("none");
+        }
       })
       .catch(toast.error);
     return () => {
       alive = false;
       decoder.close();
+      decoderRef.current = null;
       void api.mirrorDetach().catch(() => undefined);
     };
   }, [supported, gen]);
@@ -72,9 +109,22 @@ export function MirrorPage() {
 
   useEffect(() => {
     if (!session) return;
-    const id = setInterval(() => setSeconds((s) => s + 1), 1000);
+    const id = setInterval(() => {
+      setSeconds((s) => s + 1);
+      if (decoderRef.current?.audio?.broken) setAudioState("broken");
+    }, 1000);
     return () => clearInterval(id);
   }, [session]);
+
+  useEffect(() => {
+    const a = decoderRef.current?.audio;
+    a?.setVolume(muted ? 0 : volume);
+    save(VOLUME_KEY, String(volume));
+    save(MUTE_KEY, muted ? "1" : "0");
+  }, [volume, muted]);
+
+  // Browsers allow sound only after a click; any click on the page starts it.
+  const wakeAudio = () => decoderRef.current?.audio?.resume();
 
   useEffect(() => {
     const onFs = () => setFull(document.fullscreenElement === stage.current);
@@ -90,14 +140,34 @@ export function MirrorPage() {
   const stopMirror = () => api.mirrorStop().catch(toast.error);
 
   return (
-    <div className="mx-auto flex h-full max-w-6xl flex-col gap-5 pb-8">
+    <div className="mx-auto flex h-full max-w-6xl flex-col gap-5 pb-8" onPointerDown={wakeAudio}>
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-[26px] font-bold tracking-tight">{t("mirror.title")}</h1>
           <p className="mt-1 max-w-2xl text-sm text-fg-2">{session ? t("mirror.from", { name: session.deviceName }) : t("mirror.subtitle")}</p>
         </div>
         {session && (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {audioState === "on" && (
+              <div className="flex items-center gap-2 rounded-lg border border-line bg-card px-2 py-1">
+                <IconButton size="sm" label={muted ? t("mirror.unmute") : t("mirror.mute")} onClick={() => setMuted((m) => !m)}>
+                  {muted || volume === 0 ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
+                </IconButton>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={muted ? 0 : volume}
+                  aria-label={t("mirror.volume")}
+                  onChange={(e) => {
+                    setVolume(Number(e.target.value));
+                    setMuted(false);
+                  }}
+                  className="w-28 accent-[var(--gv-accent)]"
+                />
+              </div>
+            )}
             <Button icon={<Maximize2 className="size-4" />} onClick={toggleFull}>
               {t("mirror.fullscreen")}
             </Button>
@@ -156,6 +226,9 @@ export function MirrorPage() {
       {session && (
         <p className="text-xs text-muted">
           {t("mirror.privacy")} · {formatBytes(session.bytes, lang)}
+          {audioState === "none" && ` · ${t("mirror.noAudio")}`}
+          {audioState === "unsupported" && ` · ${t("mirror.audioUnsupported")}`}
+          {audioState === "broken" && ` · ${t("mirror.audioBroken")}`}
           {stats?.dropped ? ` · ${t("mirror.dropped", { n: stats.dropped })}` : ""}
         </p>
       )}

@@ -24,27 +24,45 @@ import com.gamevault.remote.net.WebSocket
 /** First start: pair with the PC by QR code (or by hand without a camera). */
 class PairScreen(private val act: MainActivity) {
     private val body = act.vbox(22)
-    val root = ScrollView(act).apply { isFillViewport = true; fitsSystemWindows = true; setBackgroundColor(C.bg); addView(body) }
-    private val status: TextView = act.text("", 14f, C.fg2)
+    val root = ScrollView(act).apply {
+        isFillViewport = true
+        fitsSystemWindows = true
+        background = android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(android.graphics.Color.parseColor("#2B2160"), C.bg, C.bg),
+        )
+        addView(body)
+    }
+    private val status: TextView = act.text("", 14f, C.fg2).apply { gravity = Gravity.CENTER }
     private val manualBox: LinearLayout = act.vbox()
     @Volatile private var busy = false
 
     init {
         with(act) {
             body.gravity = Gravity.CENTER_HORIZONTAL
-            body.addView(ImageView(act).apply { setImageResource(R.mipmap.ic_launcher) }, LinearLayout.LayoutParams(dp(84), dp(84)).apply { topMargin = dp(30) })
-            body.addView(title("GAMEVAULT Remote").apply { gravity = Gravity.CENTER }, lp(top = dp(16)))
-            body.addView(text(S.t("Steuere deinen Gaming-PC vom Handy aus.", "Control your gaming PC from your phone."), 15f, C.fg2).apply { gravity = Gravity.CENTER }, lp(top = dp(6)))
+            body.addView(ImageView(act).apply {
+                setImageResource(R.mipmap.ic_launcher)
+                elevation = dp(12).toFloat()
+            }, LinearLayout.LayoutParams(dp(96), dp(96)).apply { topMargin = dp(36) })
+            body.addView(text("GAMEVAULT", 12f, C.accent2, true).apply { letterSpacing = 0.3f; gravity = Gravity.CENTER }, lp(top = dp(18)))
+            body.addView(text("Remote", 30f, C.fg, true).apply { gravity = Gravity.CENTER }, lp(top = dp(2)))
+            body.addView(text(S.t("Dein Gaming-PC in der Hosentasche.", "Your gaming PC in your pocket."), 15f, C.fg2).apply { gravity = Gravity.CENTER }, lp(top = dp(6)))
             body.addView(card {
-                addView(text(S.t("So koppelst du:", "How to pair:"), 14.5f, C.fg, true))
-                addView(text(S.t(
-                    "1. Am PC in GAMEVAULT: Remote → „Remote aktivieren“ → „Handy koppeln“.\n2. Handy und PC im gleichen WLAN.\n3. QR-Code scannen und am PC bestätigen.",
-                    "1. On the PC in GAMEVAULT: Remote → \"Enable Remote\" → \"Pair phone\".\n2. Phone and PC on the same Wi-Fi.\n3. Scan the QR code and confirm on the PC.",
-                ), 13.5f, C.fg2), lp(top = dp(6)))
-            }, lp(top = dp(24)))
-            body.addView(button(S.t("QR-Code scannen", "Scan QR code"), Style.PRIMARY) { if (!busy) act.scanQr() }, lp(top = dp(18)))
-            body.addView(button(S.t("Ohne Kamera verbinden", "Connect without camera")) { if (!busy) showManual() }, lp(top = dp(10)))
-            body.addView(status, lp(top = dp(16)))
+                val steps = listOf(
+                    Ic.SCREEN to S.t("Am PC in GAMEVAULT: Remote → „Remote aktivieren“ → „Handy koppeln“", "On the PC in GAMEVAULT: Remote → \"Enable Remote\" → \"Pair phone\""),
+                    Ic.WIFI to S.t("Handy und PC im gleichen WLAN", "Phone and PC on the same Wi-Fi"),
+                    Ic.CHECK to S.t("QR-Code scannen und am PC auf „Erlauben“ klicken", "Scan the QR code and click \"Allow\" on the PC"),
+                )
+                for ((i, st) in steps.withIndex()) {
+                    addView(hbox {
+                        addView(iconBubble(st.first, C.accent2, 38))
+                        addView(text(st.second, 13.5f, C.fg2).apply { setPadding(dp(12), 0, 0, 0) }, lp(0, WRAP, weight = 1f))
+                    }, lp(top = if (i == 0) 0 else dp(12)))
+                }
+            }, lp(top = dp(26)))
+            body.addView(button(S.t("QR-Code scannen", "Scan QR code"), Style.PRIMARY) { if (!busy) act.scanQr() }.apply { minHeight = dp(52) }, lp(top = dp(20)))
+            body.addView(button(S.t("Ohne Kamera verbinden", "Connect without camera"), Style.GHOST) { if (!busy) showManual() }, lp(top = dp(6)))
+            body.addView(status, lp(top = dp(12)))
             body.addView(manualBox, lp(top = dp(8)))
         }
     }

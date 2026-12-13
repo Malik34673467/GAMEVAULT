@@ -46,6 +46,10 @@ export class MirrorDecoder {
   private lastStats = performance.now();
   private stats: MirrorStats = { width: 0, height: 0, fps: 0, kbps: 0, dropped: 0 };
   private ctx: CanvasRenderingContext2D | null;
+  private pending: VideoFrame | null = null;
+  private raf: number | null = null;
+  /** Sound from the phone (set when the session carries audio). */
+  audio: MirrorAudio | null = null;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -77,7 +81,19 @@ export class MirrorDecoder {
     this.requestKeyframe();
   }
 
+  /** Keeps only the newest decoded picture; it is drawn on the next display refresh. */
   private draw(frame: VideoFrame) {
+    this.pending?.close();
+    this.pending = frame;
+    this.frames++;
+    if (this.raf == null) this.raf = requestAnimationFrame(() => this.paint());
+  }
+
+  private paint() {
+    this.raf = null;
+    const frame = this.pending;
+    this.pending = null;
+    if (!frame) return;
     const w = frame.displayWidth;
     const h = frame.displayHeight;
     if (this.canvas.width !== w || this.canvas.height !== h) {
@@ -86,7 +102,6 @@ export class MirrorDecoder {
     }
     this.ctx?.drawImage(frame, 0, 0, w, h);
     frame.close();
-    this.frames++;
     this.stats.width = w;
     this.stats.height = h;
     const now = performance.now();
@@ -107,6 +122,10 @@ export class MirrorDecoder {
     const ts = Number(view.getBigUint64(1));
     const data = new Uint8Array(buf, 9);
     this.bytes += buf.byteLength;
+    if (flags & 4) {
+      this.audio?.push(flags, ts, data);
+      return;
+    }
     if (flags & 1) {
       this.config = data.slice();
       const codec = codecFromConfig(this.config);
@@ -139,11 +158,132 @@ export class MirrorDecoder {
   }
 
   close() {
+    if (this.raf != null) cancelAnimationFrame(this.raf);
+    this.pending?.close();
+    this.pending = null;
     try {
       this.decoder?.close();
     } catch {
       /* already closed */
     }
     this.decoder = null;
+    this.audio?.close();
+    this.audio = null;
+  }
+}
+
+export function audioDecodingAvailable(): boolean {
+  return typeof window !== "undefined" && "AudioDecoder" in window && "AudioContext" in window;
+}
+
+/**
+ * Plays the phone's sound (Opus or AAC packets) with a small, steady delay:
+ * decoded chunks are queued on an AudioContext clock ~80 ms ahead. When the queue
+ * runs empty or drifts too far ahead it is reset, so the sound never lags behind.
+ */
+export class MirrorAudio {
+  private ctx: AudioContext;
+  private gain: GainNode;
+  private decoder: AudioDecoder | null = null;
+  private next = 0;
+  private configured = false;
+  private failed = false;
+
+  constructor(
+    private codec: "opus" | "aac",
+    private sampleRate: number,
+    private channels: number,
+    volume: number,
+  ) {
+    this.ctx = new AudioContext({ latencyHint: "interactive", sampleRate: this.sampleRate });
+    this.gain = this.ctx.createGain();
+    this.gain.gain.value = volume;
+    this.gain.connect(this.ctx.destination);
+    // Opus needs no extra configuration; AAC waits for its config packet.
+    if (codec === "opus") this.setup();
+  }
+
+  get broken() {
+    return this.failed;
+  }
+
+  setVolume(v: number) {
+    this.gain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02);
+  }
+
+  /** Browsers start audio only after a user action; call from a click if needed. */
+  resume() {
+    if (this.ctx.state === "suspended") void this.ctx.resume();
+  }
+
+  private setup(description?: Uint8Array) {
+    try {
+      this.decoder?.close();
+    } catch {
+      /* closed */
+    }
+    this.decoder = new AudioDecoder({
+      output: (d) => this.play(d),
+      error: () => {
+        this.failed = true;
+      },
+    });
+    this.decoder.configure({
+      codec: this.codec === "opus" ? "opus" : "mp4a.40.2",
+      sampleRate: this.sampleRate,
+      numberOfChannels: this.channels,
+      ...(description ? { description } : {}),
+    });
+    this.configured = true;
+  }
+
+  push(flags: number, ts: number, data: Uint8Array) {
+    if (this.failed) return;
+    if (flags & 1) {
+      if (this.codec === "aac") this.setup(data.slice());
+      return;
+    }
+    if (!this.configured || !this.decoder || this.decoder.state !== "configured") return;
+    try {
+      this.decoder.decode(new EncodedAudioChunk({ type: "key", timestamp: ts, data }));
+    } catch {
+      this.failed = true;
+    }
+  }
+
+  private play(d: AudioData) {
+    const frames = d.numberOfFrames;
+    const ch = Math.min(d.numberOfChannels, 2);
+    const buffer = this.ctx.createBuffer(ch, frames, d.sampleRate);
+    try {
+      for (let c = 0; c < ch; c++) {
+        const plane = new Float32Array(frames);
+        d.copyTo(plane, { planeIndex: c, format: "f32-planar" });
+        buffer.copyToChannel(plane, c);
+      }
+    } catch {
+      this.failed = true;
+      d.close();
+      return;
+    }
+    d.close();
+    const now = this.ctx.currentTime;
+    // Too far behind (gap) or too far ahead (lag builds up): start over close to "now".
+    if (this.next < now + 0.02 || this.next > now + 0.35) this.next = now + 0.08;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(this.gain);
+    src.start(this.next);
+    this.next += buffer.duration;
+  }
+
+  close() {
+    try {
+      this.decoder?.close();
+    } catch {
+      /* closed */
+    }
+    this.decoder = null;
+    void this.ctx.close().catch(() => undefined);
   }
 }

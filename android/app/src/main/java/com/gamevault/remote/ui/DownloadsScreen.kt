@@ -22,8 +22,8 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
     override fun topics() = listOf("downloads")
 
     override fun build() = with(act) {
-        body.addView(title("Downloads"))
-        body.addView(hint(S.t("Der Download-Manager von GAMEVAULT auf deinem PC. Steam- und Epic-Downloads steuern diese Launcher selbst.", "GAMEVAULT's download manager on your PC. Steam and Epic downloads are controlled by those launchers.")), lp(top = dp(4)))
+        body.addView(header("Downloads", S.t("Auf dem PC", "On the PC")))
+        body.addView(hint(S.t("Der Download-Manager von GAMEVAULT. Steam- und Epic-Downloads steuern diese Launcher selbst.", "GAMEVAULT's download manager. Steam and Epic downloads are controlled by those launchers.")), lp(top = dp(4)))
         addBox = vbox()
         body.addView(addBox, lp(top = dp(14)))
         allRow = hbox()
@@ -37,8 +37,17 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
         addBox.removeAllViews()
         if (client.can("downloads")) {
             val url = act.input(S.t("Link einfügen (https://…)", "Paste link (https://…)"), type = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
-            addBox.addView(act.card {
-                addView(url)
+            val cm = act.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            addBox.addView(act.vbox(16) {
+                background = gradient(android.graphics.Color.parseColor("#233B33"), C.card, radius = act.dp(20).toFloat())
+                addView(act.hbox {
+                    addView(act.iconBubble(Ic.DOWNLOAD, C.success, 38))
+                    addView(act.text(S.t("Link auf dem PC laden", "Download a link on the PC"), 15f, C.fg, true).apply { setPadding(act.dp(12), 0, 0, 0) })
+                })
+                addView(url, lp(top = act.dp(12)))
+                addView(act.button(S.t("Aus Zwischenablage einfügen", "Paste from clipboard"), Style.GHOST) {
+                    url.setText(cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(act)?.toString()?.trim().orEmpty())
+                }.apply { minHeight = act.dp(36) }, lp(WRAP, WRAP, top = act.dp(4)))
                 addView(act.button(S.t("Auf dem PC herunterladen", "Download on the PC"), Style.PRIMARY) {
                     val u = url.text.toString().trim()
                     if (!u.startsWith("http://") && !u.startsWith("https://")) { toast(S.t("Bitte einen http- oder https-Link eingeben", "Please enter an http or https link")); return@button }
@@ -110,18 +119,19 @@ class DownloadsScreen(act: MainActivity) : Screen(act) {
                 "failed" -> S.t("Fehlgeschlagen", "Failed") to C.danger
                 else -> S.t("Abgebrochen", "Cancelled") to C.muted
             }
-            val bar = act.bar(if (status == "paused") C.warning else C.accent)
+            val bar = act.bar(if (status == "paused") C.warning else C.success)
             val total = d.long("totalBytes")
             val done = d.long("liveDone") ?: d.long("doneBytes") ?: 0
             bar.value = total?.let { if (it > 0) done.toFloat() / it else null }
             val info = act.hint(progressText(done, total, d.long("speed") ?: 0))
             list.addView(act.card {
                 addView(act.hbox {
-                    addView(act.text(d.str("fileName") ?: "?", 14.5f, C.fg, true), lp(0, WRAP, weight = 1f))
+                    addView(act.iconBubble(if (status == "done") Ic.CHECK else if (status == "failed") Ic.CLOSE else Ic.DOWNLOAD, color, 36))
+                    addView(act.text(d.str("fileName") ?: "?", 14.5f, C.fg, true).apply { setPadding(act.dp(10), 0, act.dp(8), 0); maxLines = 2 }, lp(0, WRAP, weight = 1f))
                     addView(act.badge(label, color))
                 })
                 if (status in listOf("queued", "downloading", "paused")) {
-                    addView(bar, lp(MATCH, act.dp(6), top = act.dp(10)))
+                    addView(bar, lp(MATCH, act.dp(10), top = act.dp(12)))
                     addView(info, lp(top = act.dp(4)))
                     rows[id] = bar to info
                     if (can) addView(act.hbox {

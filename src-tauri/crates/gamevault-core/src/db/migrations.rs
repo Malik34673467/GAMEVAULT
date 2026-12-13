@@ -60,6 +60,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "downloads_remote",
         sql: include_str!("../../migrations/0009_downloads_remote.sql"),
     },
+    Migration {
+        version: 10,
+        name: "remote_device_settings",
+        sql: include_str!("../../migrations/0010_remote_device_settings.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

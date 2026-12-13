@@ -119,6 +119,8 @@ fn harness() -> Harness {
             crate::remote::remote_devices,
             crate::remote::remote_device_permissions,
             crate::remote::remote_device_rename,
+            crate::remote::remote_device_ring,
+            crate::remote::remote_device_send_text,
             crate::remote::remote_programs,
             crate::remote::remote_program_add,
             crate::remote::remote_program_remove,
@@ -954,6 +956,19 @@ fn downloads_and_remote_contract() {
         json!({ "id": "nope", "name": "Pixel" })
     )
     .is_err());
+
+    // Remote is off: nothing can be sent to a phone.
+    assert!(call(&h, "remote_device_ring", json!({ "id": "nope" })).is_err());
+    assert!(call(
+        &h,
+        "remote_device_send_text",
+        json!({ "id": "nope", "text": "hi" })
+    )
+    .is_err());
+    assert_eq!(
+        ok(&h, "settings_get_all", json!({}))["mirrorAutoOpen"],
+        true
+    );
 
     let exe = h._dir.path().join("Discord.exe");
     std::fs::write(&exe, b"MZ").unwrap();

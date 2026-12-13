@@ -1,10 +1,15 @@
 package com.gamevault.remote.ui
 
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.gamevault.remote.App
 import com.gamevault.remote.MainActivity
 import com.gamevault.remote.S
+import com.gamevault.remote.net.RemoteClient
 import com.gamevault.remote.net.asList
 import com.gamevault.remote.net.asMap
 import com.gamevault.remote.net.dbl
@@ -13,98 +18,101 @@ import com.gamevault.remote.net.long
 import com.gamevault.remote.net.map
 import com.gamevault.remote.net.str
 
-/** PC System Center: live values, running games, drives and programs. */
+/** Home: the PC at a glance – live values, quick actions, what is running. */
 class DashboardScreen(act: MainActivity) : Screen(act) {
-    private lateinit var pcName: TextView
+    private lateinit var titleView: TextView
+    private lateinit var pill: FrameLayout
     private lateinit var pcSub: TextView
-    private lateinit var games: LinearLayout
-    private lateinit var cpu: Meter
-    private lateinit var gpu: Meter
-    private lateinit var ram: Meter
-    private lateinit var vram: Meter
-    private lateinit var temps: TextView
-    private lateinit var hwName: TextView
+    private lateinit var cpu: RingView
+    private lateinit var gpu: RingView
+    private lateinit var ram: RingView
+    private lateinit var chips: FlowLayout
+    private lateinit var nowBox: LinearLayout
     private lateinit var drives: LinearLayout
-    private lateinit var programs: LinearLayout
+    private lateinit var programs: FlowLayout
+    private var hwName = ""
 
     override fun topics() = listOf("hw", "status")
 
-    private inner class Meter(label: String) {
-        val value: TextView = act.text("–", 15f, C.fg, true)
-        val bar = act.bar()
-        val view = act.vbox {
-            addView(act.hbox {
-                addView(act.text(label, 13f, C.fg2), lp(0, WRAP, weight = 1f))
-                addView(value)
-            })
-            addView(bar, lp(MATCH, act.dp(6), top = act.dp(6)))
-        }
-
-        fun set(pct: Double?, text: String? = null) {
-            value.text = text ?: pct?.let { "${it.toInt()} %" } ?: S.t("nicht verfügbar", "not available")
-            bar.value = pct?.let { (it / 100).toFloat() }
-            bar.color = when {
-                pct == null -> C.muted
-                pct >= 90 -> C.danger
-                pct >= 75 -> C.warning
-                else -> C.accent
-            }
-        }
-    }
-
     override fun build() = with(act) {
-        pcName = title(App.instance.pcName())
-        pcSub = hint("")
-        body.addView(pcName)
-        body.addView(pcSub)
+        val top = hbox {
+            addView(header(App.instance.pcName(), "GAMEVAULT").also { titleView = it.getChildAt(1) as TextView }, lp(0, WRAP, weight = 1f))
+            pill = FrameLayout(context)
+            addView(pill)
+        }
+        body.addView(top)
 
-        body.addView(section(S.t("Läuft gerade", "Running now")))
-        games = vbox()
-        body.addView(card { addView(games) })
+        // Hero card with the three gauges.
+        pcSub = text("", 13f, Color.argb(200, 255, 255, 255))
+        cpu = RingView(this, "CPU")
+        gpu = RingView(this, "GPU")
+        ram = RingView(this, "RAM")
+        chips = FlowLayout(this)
+        body.addView(vbox(18) {
+            background = gradient(Color.parseColor("#6A47F0"), Color.parseColor("#2E2170"), Color.parseColor("#1C1F25"), radius = dp(26).toFloat())
+            elevation = dp(6).toFloat()
+            addView(hbox {
+                addView(iconBubble(Ic.SCREEN, Color.WHITE, 40))
+                addView(vbox {
+                    setPadding(dp(12), 0, 0, 0)
+                    addView(text(S.t("Dein PC", "Your PC"), 12f, Color.argb(190, 255, 255, 255), true))
+                    addView(pcSub)
+                }, lp(0, WRAP, weight = 1f))
+            })
+            addView(hbox {
+                for (r in listOf(cpu, gpu, ram)) addView(r, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
+            }, lp(top = dp(16)))
+            addView(chips, lp(top = dp(14)))
+        }, lp(top = dp(16)))
 
-        body.addView(section(S.t("Leistung", "Performance")))
-        cpu = Meter("CPU")
-        gpu = Meter("GPU")
-        ram = Meter(S.t("Arbeitsspeicher", "Memory"))
-        vram = Meter("VRAM")
-        temps = text("", 13f, C.fg2)
-        hwName = hint("")
-        body.addView(card {
-            addView(cpu.view)
-            addView(gpu.view, lp(top = dp(14)))
-            addView(ram.view, lp(top = dp(14)))
-            addView(vram.view, lp(top = dp(14)))
-            addView(temps, lp(top = dp(14)))
-            addView(hwName, lp(top = dp(4)))
-        })
+        // Quick actions.
+        body.addView(hbox {
+            val tiles = listOf(
+                tile(Ic.SCREEN, S.t("Bildschirm", "Screen"), C.accent2) { act.selectTab(3) },
+                tile(Ic.CLIPBOARD, S.t("Ablage", "Clipboard"), Color.parseColor("#4FC3F7")) { Sheets.clipboard(act) },
+                tile(Ic.DOWNLOAD, "Downloads", C.success) { act.selectTab(2) },
+                tile(Ic.POWER, S.t("Ein/Aus", "Power"), C.danger) { Sheets.power(act) },
+            )
+            for ((i, t) in tiles.withIndex()) addView(t, LinearLayout.LayoutParams(0, WRAP, 1f).apply { if (i > 0) leftMargin = dp(10) })
+        }, lp(top = dp(14)))
+
+        body.addView(section(S.t("Läuft gerade", "Playing now")))
+        nowBox = vbox()
+        body.addView(nowBox)
 
         body.addView(section(S.t("Laufwerke", "Drives")))
         drives = vbox()
         body.addView(card { addView(drives) })
 
-        body.addView(section(S.t("Laufende Programme", "Running programs")))
-        programs = vbox()
-        body.addView(card {
-            addView(programs)
-            addView(button(S.t("Aktualisieren", "Refresh")) { loadPrograms() }, lp(top = dp(10)))
+        body.addView(hbox {
+            addView(section(S.t("Offene Programme", "Open programs")), lp(0, WRAP, weight = 1f))
+            addView(icon(Ic.RESTART, C.muted, 20).apply {
+                setPadding(dp(2), dp(2), dp(2), dp(2))
+                setOnClickListener { loadPrograms() }
+                contentDescription = S.t("Aktualisieren", "Refresh")
+            })
         })
+        programs = FlowLayout(this)
+        body.addView(programs)
+        showPill()
         Unit
     }
 
     override fun reload() {
-        pcName.text = App.instance.pcName()
+        titleView.text = App.instance.pcName()
+        showPill()
         call("status") { showStatus(it.asMap()) }
         call("hw") { d ->
             val m = d.asMap()
             val info = m.map("info")
-            val cpuName = info.map("cpu").str("brand")
-            val gpuName = info.list("gpus").firstOrNull().asMap().str("name")
-            hwName.text = listOfNotNull(cpuName, gpuName).joinToString(" · ")
+            hwName = listOfNotNull(info.map("cpu").str("brand"), info.list("gpus").firstOrNull().asMap().str("name")).joinToString(" · ")
             showHw(m.map("sample"))
         }
         call("drives") { showDrives(it.asList()) }
         loadPrograms()
     }
+
+    override fun onState(state: RemoteClient.State) = showPill()
 
     override fun onEvent(event: String, data: Any?) {
         when (event) {
@@ -113,27 +121,58 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         }
     }
 
+    private fun showPill() {
+        if (!::pill.isInitialized) return
+        pill.removeAllViews()
+        val (label, color) = when (client.state) {
+            RemoteClient.State.ONLINE -> S.t("Online", "Online") to C.success
+            RemoteClient.State.CONNECTING -> S.t("Verbinde", "Connecting") to C.warning
+            else -> S.t("Offline", "Offline") to C.muted
+        }
+        pill.addView(act.statusPill(label, color))
+    }
+
     private fun showStatus(s: Map<String, Any?>) {
         val up = s.long("uptime")
-        pcSub.text = listOfNotNull(
-            s.str("os"),
-            up?.let { S.t("an seit ${formatDuration(it)}", "up for ${formatDuration(it)}") },
-            s.str("version")?.let { "GAMEVAULT $it" },
-        ).joinToString(" · ")
-        games.removeAllViews()
-        val running = s.list("runningGames")
-        val dl = s.long("downloadsActive") ?: 0
-        if (running.isEmpty()) games.addView(act.text(S.t("Kein Spiel läuft", "No game running"), 14f, C.fg2))
-        for (g in running) {
-            val m = g.asMap()
-            val since = m.long("startedAt")?.let { (System.currentTimeMillis() / 1000 - it).coerceAtLeast(0) }
-            games.addView(act.hbox {
-                addView(act.dot(C.success))
-                addView(act.text(m.str("title") ?: "?", 15f, C.fg, true).apply { setPadding(dp(10), 0, 0, 0) }, lp(0, WRAP, weight = 1f))
-                if (since != null) addView(act.hint(formatDuration(since)))
-            }, lp(top = act.dp(4)))
+        pcSub.text = listOfNotNull(s.str("os"), up?.let { S.t("an seit ${formatDuration(it)}", "up ${formatDuration(it)}") }).joinToString(" · ")
+        nowBox.removeAllViews()
+        val running = s.list("runningGames").map { it.asMap() }
+        if (running.isEmpty()) {
+            nowBox.addView(act.card {
+                addView(act.hbox {
+                    addView(act.iconBubble(Ic.GAMEPAD, C.muted, 44))
+                    addView(act.vbox {
+                        setPadding(act.dp(12), 0, act.dp(8), 0)
+                        addView(act.text(S.t("Kein Spiel läuft", "No game running"), 15f, C.fg, true))
+                        addView(act.hint(S.t("Starte eins direkt vom Handy.", "Start one right from your phone.")))
+                    }, lp(0, WRAP, weight = 1f))
+                    addView(act.button(S.t("Spiele", "Games"), Style.PRIMARY) { act.selectTab(1) }.apply { minHeight = act.dp(38) })
+                })
+            })
         }
-        if (dl > 0) games.addView(act.text(S.t("$dl Download(s) aktiv", "$dl download(s) active"), 13f, C.accent2), lp(top = act.dp(8)))
+        for (g in running) {
+            val id = g.long("gameId") ?: continue
+            val since = g.long("startedAt")?.let { (System.currentTimeMillis() / 1000 - it).coerceAtLeast(0) }
+            val cover = ImageView(act).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                clipToOutline = true
+                background = placeholderCover(g.str("title") ?: "?", act.dp(12).toFloat())
+            }
+            Covers.get(id) { cover.setImageBitmap(it) }
+            nowBox.addView(act.hbox {
+                setPadding(act.dp(12), act.dp(12), act.dp(14), act.dp(12))
+                background = gradient(Color.parseColor("#1F3B2E"), C.card, radius = act.dp(18).toFloat(), orientation = GradientDrawable.Orientation.LEFT_RIGHT)
+                addView(cover, LinearLayout.LayoutParams(act.dp(52), act.dp(70)))
+                addView(act.vbox {
+                    setPadding(act.dp(14), 0, act.dp(8), 0)
+                    addView(act.statusPill(S.t("Läuft", "Running"), C.success))
+                    addView(act.text(g.str("title") ?: "?", 17f, C.fg, true), lp(top = act.dp(6)))
+                    if (since != null) addView(act.hint(S.t("seit ${formatDuration(since)}", "for ${formatDuration(since)}")))
+                }, lp(0, WRAP, weight = 1f))
+            }, lp(top = act.dp(8)))
+        }
+        val dl = s.long("downloadsActive") ?: 0
+        if (dl > 0) nowBox.addView(act.chip(S.t("$dl Download(s) aktiv", "$dl download(s) active"), C.accent2).apply { setOnClickListener { act.selectTab(2) } }, lp(WRAP, WRAP, top = act.dp(10)))
     }
 
     private fun showHw(s: Map<String, Any?>) {
@@ -141,17 +180,19 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
         cpu.set(s.dbl("cpuPct"))
         val total = s.long("ramTotal") ?: 0
         val used = s.long("ramUsed") ?: 0
-        ram.set(if (total > 0) used * 100.0 / total else null, "${formatBytes(used)} / ${formatBytes(total)}")
+        ram.set(if (total > 0) used * 100.0 / total else null)
         val g = s.list("gpus").firstOrNull().asMap()
         gpu.set(g.dbl("usagePct"))
+        chips.removeAllViews()
+        val white = Color.argb(30, 255, 255, 255)
+        val gt = g.dbl("tempC")
+        chips.addView(act.chip("GPU " + (gt?.let { "${it.toInt()} °C" } ?: "– °C"), if ((gt ?: 0.0) >= 85) C.danger else Color.WHITE, white))
         val vt = g.long("vramTotal")
         val vu = g.long("vramUsed")
-        vram.set(if (vt != null && vu != null && vt > 0) vu * 100.0 / vt else null, if (vt != null && vu != null) "${formatBytes(vu)} / ${formatBytes(vt)}" else null)
-        val gt = g.dbl("tempC")
-        val ct = s.dbl("cpuTempC")
-        temps.text = S.t("Temperatur", "Temperature") + " – GPU: " + (gt?.let { "${it.toInt()} °C" } ?: S.t("nicht verfügbar", "not available")) +
-            " · CPU: " + (ct?.let { "${it.toInt()} °C" } ?: S.t("nicht verfügbar", "not available"))
-        temps.setTextColor(if ((gt ?: 0.0) >= 85) C.danger else C.fg2)
+        if (vt != null && vu != null) chips.addView(act.chip("VRAM ${formatBytes(vu)} / ${formatBytes(vt)}", Color.WHITE, white))
+        chips.addView(act.chip("RAM ${formatBytes(used)} / ${formatBytes(total)}", Color.WHITE, white))
+        s.dbl("cpuTempC")?.let { chips.addView(act.chip("CPU ${it.toInt()} °C", Color.WHITE, white)) }
+        if (hwName.isNotEmpty()) chips.addView(act.text(hwName, 11.5f, Color.argb(170, 255, 255, 255)))
     }
 
     private fun showDrives(list: List<Any?>) {
@@ -164,21 +205,21 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
             b.value = (pct / 100).toFloat()
             drives.addView(act.vbox {
                 addView(act.hbox {
-                    addView(act.text("${m.str("mount") ?: ""}  ${m.str("name") ?: ""}".trim(), 14f, C.fg, true), lp(0, WRAP, weight = 1f))
-                    addView(act.hint(S.t("${formatBytes(m.long("free"))} frei von ${formatBytes(m.long("total"))}", "${formatBytes(m.long("free"))} free of ${formatBytes(m.long("total"))}")))
+                    addView(act.text(m.str("mount") ?: m.str("name") ?: "", 14.5f, C.fg, true), lp(0, WRAP, weight = 1f))
+                    addView(act.hint(S.t("${formatBytes(m.long("free"))} frei", "${formatBytes(m.long("free"))} free")))
                 })
-                addView(b, lp(MATCH, act.dp(6), top = act.dp(6)))
-            }, lp(top = if (i == 0) 0 else act.dp(12)))
+                addView(b, lp(MATCH, act.dp(8), top = act.dp(8)))
+                addView(act.hint(S.t("von ${formatBytes(m.long("total"))}", "of ${formatBytes(m.long("total"))}")), lp(top = act.dp(4)))
+            }, lp(top = if (i == 0) 0 else act.dp(14)))
         }
     }
 
     private fun loadPrograms() {
         call("processes") { d ->
-            val m = d.asMap()
             programs.removeAllViews()
-            val names = m.list("programs").mapNotNull { it as? String }
-            if (names.isEmpty()) programs.addView(act.hint(S.t("Keine Programme mit Fenster gefunden", "No programs with a window found")))
-            programs.addView(act.text(names.joinToString("  ·  "), 13.5f, C.fg2))
+            val names = d.asMap().list("programs").mapNotNull { it as? String }
+            if (names.isEmpty()) programs.addView(act.hint(S.t("Keine Programme mit Fenster", "No programs with a window")))
+            for (n in names.take(40)) programs.addView(act.chip(n.removeSuffix(".exe")))
         }
     }
 }

@@ -13,10 +13,14 @@ import com.gamevault.remote.net.RemoteClient
 /** One tab of the app. Listens to the connection while it is visible. */
 abstract class Screen(val act: MainActivity) : RemoteClient.Listener {
     val client: RemoteClient get() = App.instance.client
-    val body: LinearLayout = act.vbox(18)
+    val body: LinearLayout = act.vbox(18).apply {
+        // Room for the floating navigation bar at the bottom.
+        setPadding(act.dp(18), act.dp(10), act.dp(18), act.dp(110))
+    }
     val root: View by lazy {
         ScrollView(act).apply {
             isFillViewport = true
+            isVerticalScrollBarEnabled = false
             addView(body)
         }
     }
@@ -31,6 +35,7 @@ abstract class Screen(val act: MainActivity) : RemoteClient.Listener {
         if (!built) { build(); built = true }
         if (shown) return
         shown = true
+        root.fadeIn()
         client.addListener(this)
         topics().takeIf { it.isNotEmpty() }?.let { client.subscribe(*it.toTypedArray()) }
         if (client.state == RemoteClient.State.ONLINE) reload()
@@ -53,6 +58,12 @@ abstract class Screen(val act: MainActivity) : RemoteClient.Listener {
         client.request(method, params) { r ->
             if (r.ok) onOk(r.data) else toast(S.error(r.error))
         }
+    }
+
+    /** Big page title with an optional small line above it. */
+    fun header(title: String, over: String? = null) = act.vbox {
+        if (over != null) addView(act.text(over.uppercase(), 11.5f, C.accent2, true).apply { letterSpacing = 0.12f })
+        addView(act.text(title, 28f, C.fg, true), lp(top = if (over != null) act.dp(2) else 0))
     }
 
     fun confirm(title: String, message: String, yes: String, action: () -> Unit) {

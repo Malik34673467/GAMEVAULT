@@ -1,4 +1,4 @@
-# Bekannte Einschränkungen (Stand 0.8.0)
+# Bekannte Einschränkungen (Stand 0.8.1)
 
 ## Noch nicht gebaut (geplant)
 
@@ -108,8 +108,9 @@ Spiele, die es nicht auf Steam gibt, echte Listen-Virtualisierung für sehr gro�
   eigenen Downloads (Links, die du hinzufügst).
 - **Fortsetzen** klappt nur, wenn der Server HTTP-Range unterstützt – sonst startet der Download neu. Links, die eine
   Anmeldung im Browser brauchen, funktionieren nicht.
-- **Bildschirm teilen:** nur Bild, kein Ton (Android erlaubt fremden Apps Ton nur eingeschränkt). Manche Apps
-  (Banking, Netflix …) sperren die Aufnahme – dort bleibt das Bild schwarz. Die Anzeige braucht die WebView2-Runtime
+- **Bildschirm teilen:** Ton erst ab Android 10 und nur von Apps, die das erlauben (Spiele und Videos meist ja;
+  Anrufe, manche Streaming- und Banking-Apps nein). Mikrofon wird nie aufgenommen. Manche Apps sperren auch das Bild –
+  dort bleibt es schwarz. Ton und Bild sind auf geringe Verzögerung ausgelegt, nicht auf perfekte Lippensynchronität. Die Anzeige braucht die WebView2-Runtime
   mit H.264 (bei Windows 10/11 normal vorhanden). Es kann immer nur ein Handy gleichzeitig teilen.
 - **Absturz-Erkennung** stützt sich auf die Windows-Fehlerberichterstattung (WerFault). Spiele mit eigenem
   Absturz-Melder oder die sich einfach ohne Fehler schließen, werden nicht als Absturz erkannt.

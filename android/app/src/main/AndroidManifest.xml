@@ -11,6 +11,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- Sound when sharing the screen (Android asks; only other apps' playback is captured, not the microphone). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- "Find my phone" from the PC. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- QR code scanning (asked only when you tap "Scan QR code"). -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />

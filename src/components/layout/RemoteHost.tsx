@@ -7,6 +7,7 @@ import { Power, Smartphone } from "lucide-react";
 import { useT } from "../../i18n";
 import { api, onEvent } from "../../lib/api";
 import { useNav } from "../../stores/nav";
+import { useSettings } from "../../stores/settings";
 import { toast } from "../../stores/toast";
 import type { PairRequest } from "../../types/api";
 import { Button } from "../ui/Button";
@@ -33,7 +34,7 @@ export function RemoteHost() {
         else setPower({ action: p.action, device: p.device ?? "", until: Date.now() + (p.seconds ?? 30) * 1000 });
       }),
       onEvent<{ state: string }>("gv://mirror", (e) => {
-        if (e.state === "live" && useNav.getState().current.page !== "mirror") navigate("mirror");
+        if (e.state === "live" && useSettings.getState().values.mirrorAutoOpen && useNav.getState().current.page !== "mirror") navigate("mirror");
       }),
       onEvent<{ kind: string; device: string; name?: string }>("gv://remote-action", (a) => {
         if (a.kind === "launchProgram") toast.info(t("remoteHost.launchedProgram", { device: a.device, name: a.name ?? "" }));
