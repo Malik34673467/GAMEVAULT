@@ -24,7 +24,12 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v3
+      # GitHub's Ubuntu runners already contain the Android SDK; only add what this app needs.
+      - name: Android SDK
+        run: |
+          echo "Android SDK: $ANDROID_HOME"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0" > /dev/null \
+            || echo "::warning::sdkmanager failed – Gradle will download the missing SDK parts itself"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
