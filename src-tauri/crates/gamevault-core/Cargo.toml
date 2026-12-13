@@ -1,6 +1,6 @@
 [package]
 name = "gamevault-core"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 description = "GAMEVAULT core services (database, library, settings) – independent of the UI layer"
 
@@ -17,6 +17,8 @@ ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] 
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 sha2 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+getrandom = "0.3"
+base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"

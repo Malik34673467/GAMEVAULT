@@ -112,6 +112,20 @@ fn harness() -> Harness {
             crate::insight_cmds::achievements_for_game,
             crate::insight_cmds::steam_profile,
             crate::insight_cmds::dlcs_for_game,
+            crate::remote::remote_status,
+            crate::remote::remote_pairing_start,
+            crate::remote::remote_pairing_cancel,
+            crate::remote::remote_pair_answer,
+            crate::remote::remote_devices,
+            crate::remote::remote_device_permissions,
+            crate::remote::remote_device_rename,
+            crate::remote::remote_programs,
+            crate::remote::remote_program_add,
+            crate::remote::remote_program_remove,
+            crate::remote::mirror::mirror_status,
+            crate::remote::mirror::mirror_detach,
+            crate::remote::mirror::mirror_keyframe,
+            crate::downloads_cmds::downloads_list,
             crate::saves_cmds::folders_overview,
             crate::saves_cmds::folders_list,
             crate::saves_cmds::folder_add,
@@ -904,4 +918,87 @@ fn guardian_and_automation_contract() {
         json!({ "key": "playReminderMinutes", "value": 5 })
     )
     .is_err());
+}
+
+#[test]
+fn downloads_and_remote_contract() {
+    let h = harness();
+    let st = ok(&h, "remote_status", json!({}));
+    assert_eq!(st["running"], false);
+    assert!(st["addresses"].is_array());
+    assert!(st["connected"].as_array().unwrap().is_empty());
+    // Pairing only works while Remote runs.
+    assert!(call(&h, "remote_pairing_start", json!({})).is_err());
+    ok(&h, "remote_pairing_cancel", json!({}));
+    assert_eq!(
+        ok(
+            &h,
+            "remote_pair_answer",
+            json!({ "requestId": 1, "allow": true })
+        ),
+        false
+    );
+    assert!(ok(&h, "remote_devices", json!({}))
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(call(
+        &h,
+        "remote_device_permissions",
+        json!({ "id": "nope", "permissions": ["view", "power"] })
+    )
+    .is_err());
+    assert!(call(
+        &h,
+        "remote_device_rename",
+        json!({ "id": "nope", "name": "Pixel" })
+    )
+    .is_err());
+
+    let exe = h._dir.path().join("Discord.exe");
+    std::fs::write(&exe, b"MZ").unwrap();
+    let path = exe.to_string_lossy().to_string();
+    let id = ok(
+        &h,
+        "remote_program_add",
+        json!({ "name": "Discord", "path": path, "args": ["--start"] }),
+    );
+    assert!(call(
+        &h,
+        "remote_program_add",
+        json!({ "name": "Notes", "path": h._dir.path().join("x.txt").to_string_lossy(), "args": [] })
+    )
+    .is_err());
+    let list = ok(&h, "remote_programs", json!({}));
+    assert_eq!(list[0]["name"], "Discord");
+    assert_eq!(list[0]["args"][0], "--start");
+    ok(&h, "remote_program_remove", json!({ "id": id }));
+    assert!(ok(&h, "remote_programs", json!({}))
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    assert!(ok(&h, "mirror_status", json!({})).is_null());
+    ok(&h, "mirror_detach", json!({}));
+    ok(&h, "mirror_keyframe", json!({}));
+    assert!(ok(&h, "downloads_list", json!({}))
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    let st = ok(&h, "settings_get_all", json!({}));
+    assert_eq!(st["remoteEnabled"], false);
+    assert_eq!(st["remotePort"], 47820);
+    assert_eq!(st["downloadParallel"], 2);
+    assert!(call(
+        &h,
+        "settings_set",
+        json!({ "key": "downloadParallel", "value": 9 })
+    )
+    .is_err());
+    ok(
+        &h,
+        "settings_set",
+        json!({ "key": "lastPage", "value": { "page": "remote" } }),
+    );
 }

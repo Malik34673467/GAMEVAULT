@@ -41,6 +41,8 @@ pub enum Trigger {
         at: String,
         days: Vec<u8>,
     },
+    DownloadDone,
+    DownloadFailed,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -60,6 +62,8 @@ pub enum Condition {
     GameRunning { game_id: Option<i64> },
     NoGameRunning,
     TimeBetween { from: String, to: String },
+    DownloadRunning,
+    NoDownloadRunning,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -77,6 +81,8 @@ pub enum Action {
     GuardianScan { app_id: Option<i64>, deep: bool },
     OpenFolder { path: String },
     RunCommand { program: String, args: Vec<String> },
+    PauseDownloads,
+    ResumeDownloads,
 }
 
 impl Action {
@@ -191,7 +197,10 @@ pub fn validate(body: &RuleBody) -> CoreResult<()> {
                 valid_process_name(name)
             }
             Condition::TimeBetween { from, to } => valid_time(from) && valid_time(to),
-            Condition::GameRunning { .. } | Condition::NoGameRunning => true,
+            Condition::GameRunning { .. }
+            | Condition::NoGameRunning
+            | Condition::DownloadRunning
+            | Condition::NoDownloadRunning => true,
         };
         if !ok {
             return bad("condition");
@@ -211,7 +220,10 @@ pub fn validate(body: &RuleBody) -> CoreResult<()> {
             Action::CloseApp { name } => valid_process_name(name),
             Action::Notify { title, body } => valid_text(title, 80) && body.chars().count() <= 300,
             Action::PowerPlan { guid, name } => valid_guid(guid) && name.chars().count() <= 100,
-            Action::LaunchGame { .. } | Action::GuardianScan { .. } => true,
+            Action::LaunchGame { .. }
+            | Action::GuardianScan { .. }
+            | Action::PauseDownloads
+            | Action::ResumeDownloads => true,
         };
         if !ok {
             return bad("action");
@@ -420,6 +432,8 @@ pub enum Event {
         at: String,
         weekday: u8,
     },
+    DownloadDone(String),
+    DownloadFailed(String),
 }
 
 impl Event {
@@ -433,6 +447,8 @@ impl Event {
             Event::ProcessEnd(n) => format!("processEnd:{n}"),
             Event::StorageLow(m) => format!("storageLow:{m}"),
             Event::Minute { at, .. } => format!("time:{at}"),
+            Event::DownloadDone(n) => format!("downloadDone:{n}"),
+            Event::DownloadFailed(n) => format!("downloadFailed:{n}"),
         }
     }
 }
@@ -454,7 +470,9 @@ pub fn trigger_matches(t: &Trigger, e: &Event) -> bool {
         }
         (Trigger::ProcessStart { name }, Event::ProcessStart(p))
         | (Trigger::ProcessEnd { name }, Event::ProcessEnd(p)) => same_process(name, p),
-        (Trigger::StorageLow, Event::StorageLow(_)) => true,
+        (Trigger::StorageLow, Event::StorageLow(_))
+        | (Trigger::DownloadDone, Event::DownloadDone(_))
+        | (Trigger::DownloadFailed, Event::DownloadFailed(_)) => true,
         (Trigger::Time { at, days }, Event::Minute { at: now, weekday }) => {
             at == now && (days.is_empty() || days.contains(weekday))
         }
@@ -474,6 +492,7 @@ pub struct Context {
     pub running_games: Vec<i64>,
     /// Local "HH:MM".
     pub now: String,
+    pub downloads_running: bool,
 }
 
 impl Context {
@@ -508,6 +527,8 @@ pub fn conditions_met(conds: &[Condition], ctx: &Context) -> Result<(), String> 
                 None => !ctx.running_games.is_empty(),
             },
             Condition::NoGameRunning => ctx.running_games.is_empty(),
+            Condition::DownloadRunning => ctx.downloads_running,
+            Condition::NoDownloadRunning => !ctx.downloads_running,
             Condition::TimeBetween { from, to } => {
                 if !valid_time(&ctx.now) {
                     false
@@ -646,7 +667,14 @@ mod tests {
             processes: ["discord.exe".to_string()].into_iter().collect(),
             running_games: vec![4],
             now: "23:15".into(),
+            downloads_running: true,
         };
+        assert!(trigger_matches(
+            &Trigger::DownloadDone,
+            &Event::DownloadDone("a.zip".into())
+        ));
+        assert!(conditions_met(&[Condition::DownloadRunning], &ctx).is_ok());
+        assert!(conditions_met(&[Condition::NoDownloadRunning], &ctx).is_err());
         let c = |v: serde_json::Value| -> Condition { serde_json::from_value(v).unwrap() };
         assert!(conditions_met(&[c(json!({"type": "cpuAbove", "pct": 80}))], &ctx).is_ok());
         assert!(

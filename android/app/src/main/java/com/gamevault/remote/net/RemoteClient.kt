@@ -1,0 +1,349 @@
+package com.gamevault.remote.net
+
+import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.SocketTimeoutException
+import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+/** What the PC's QR code (`gamevault://pair?d=…`) contains. */
+data class PairingInfo(val pc: String, val hosts: List<String>, val port: Int, val fp: String?, val code: String) {
+    companion object {
+        fun parse(uri: String): PairingInfo? {
+            val u = uri.trim()
+            if (!u.startsWith("gamevault://pair")) return null
+            val d = u.substringAfter("d=", "").substringBefore('&')
+            if (d.isEmpty()) return null
+            return try {
+                val json = String(Base64.getUrlDecoder().decode(d.trimEnd('=')), Charsets.UTF_8)
+                val m = Json.obj(json)
+                val hosts = m.list("hosts").mapNotNull { it as? String }
+                val port = m.long("port")?.toInt() ?: return null
+                val code = m.str("code") ?: return null
+                val fp = m.str("fp")?.lowercase()
+                if (hosts.isEmpty() || fp == null || fp.length != 64) return null
+                PairingInfo(m.str("pc") ?: "PC", hosts, port, fp, code)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+}
+
+/** What the phone keeps after pairing (stored encrypted on the phone). */
+data class Credentials(
+    val deviceId: String,
+    val token: String,
+    val fp: String,
+    val hosts: List<String>,
+    val port: Int,
+    val pcName: String,
+)
+
+class PairingFailed(val reason: String) : IOException(reason)
+
+data class FoundPc(val host: String, val port: Int, val fp: String, val pc: String)
+
+object Discovery {
+    /** Asks every GAMEVAULT PC in the network (UDP broadcast on port+1). */
+    fun find(port: Int = 47820, timeoutMs: Int = 1500, extraTargets: List<String> = emptyList()): List<FoundPc> {
+        val found = LinkedHashMap<String, FoundPc>()
+        DatagramSocket().use { s ->
+            s.broadcast = true
+            s.soTimeout = 300
+            val msg = "GVDISCOVER".toByteArray()
+            val targets = (listOf("255.255.255.255") + extraTargets).distinct()
+            for (ports in listOf(port + 1, 47821).distinct()) {
+                for (t in targets) {
+                    try { s.send(DatagramPacket(msg, msg.size, InetAddress.getByName(t), ports)) } catch (_: Exception) {}
+                }
+            }
+            val end = System.currentTimeMillis() + timeoutMs
+            val buf = ByteArray(2048)
+            while (System.currentTimeMillis() < end) {
+                val p = DatagramPacket(buf, buf.size)
+                try {
+                    s.receive(p)
+                    val m = Json.obj(String(p.data, 0, p.length, Charsets.UTF_8))
+                    val host = p.address.hostAddress ?: continue
+                    val fp = m.str("fp") ?: continue
+                    found[host] = FoundPc(host, m.long("port")?.toInt() ?: port, fp.lowercase(), m.str("pc") ?: host)
+                } catch (_: SocketTimeoutException) {
+                } catch (_: Exception) {
+                }
+            }
+        }
+        return found.values.toList()
+    }
+}
+
+/**
+ * The connection to the PC: connects with the stored credentials, logs in,
+ * answers requests, forwards events and reconnects with backoff when the
+ * connection drops. Callbacks run on [post] (the Android main thread in the app).
+ */
+class RemoteClient(private val post: (Runnable) -> Unit) {
+    enum class State { OFFLINE, CONNECTING, ONLINE, DENIED }
+
+    interface Listener {
+        fun onState(state: State) {}
+        fun onWelcome(welcome: Map<String, Any?>) {}
+        fun onEvent(event: String, data: Any?) {}
+    }
+
+    class Reply(val ok: Boolean, val data: Any?, val error: String?)
+
+    @Volatile var state = State.OFFLINE
+        private set
+    @Volatile var welcome: Map<String, Any?> = emptyMap()
+        private set
+    @Volatile var permissions: List<String> = emptyList()
+        private set
+    @Volatile var connectedHost: String? = null
+        private set
+
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<Listener>()
+    private val pending = ConcurrentHashMap<Long, (Reply) -> Unit>()
+    private val nextId = AtomicLong(1)
+    private val topics = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+    private val timeouts = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "gv-timeouts").apply { isDaemon = true } }
+    private val outbox = LinkedBlockingQueue<Any>()
+    private val queuedBinary = AtomicLong(0)
+
+    @Volatile private var creds: Credentials? = null
+    @Volatile private var running = false
+    @Volatile private var ws: WebSocket? = null
+    @Volatile private var supervisor: Thread? = null
+    private val wake = Object()
+
+    fun addListener(l: Listener) { listeners.add(l) }
+    fun removeListener(l: Listener) { listeners.remove(l) }
+
+    fun can(perm: String) = permissions.contains(perm)
+
+    fun start(c: Credentials) {
+        creds = c
+        if (running) { kick(); return }
+        running = true
+        supervisor = Thread({ supervise() }, "gv-remote").apply { isDaemon = true; start() }
+    }
+
+    fun stop() {
+        running = false
+        ws?.close()
+        synchronized(wake) { wake.notifyAll() }
+        supervisor?.interrupt()
+        supervisor = null
+        setState(State.OFFLINE)
+    }
+
+    /** Try again right away (network came back, app came to the front). */
+    fun kick() {
+        synchronized(wake) { wake.notifyAll() }
+    }
+
+    fun subscribe(vararg t: String) {
+        val added = t.filter { topics.add(it) }
+        if (added.isNotEmpty()) sendJson(mapOf("t" to "sub", "topics" to topics.toList()))
+    }
+
+    fun unsubscribe(vararg t: String) {
+        if (t.any { topics.remove(it) }) sendJson(mapOf("t" to "sub", "topics" to topics.toList()))
+    }
+
+    fun request(method: String, params: Map<String, Any?> = emptyMap(), timeoutSec: Long = 15, cb: (Reply) -> Unit) {
+        if (state != State.ONLINE) { post(Runnable { cb(Reply(false, null, "offline")) }); return }
+        val id = nextId.getAndIncrement()
+        pending[id] = cb
+        timeouts.schedule({ pending.remove(id)?.let { f -> post(Runnable { f(Reply(false, null, "timeout")) }) } }, timeoutSec, TimeUnit.SECONDS)
+        sendJson(mapOf("t" to "req", "id" to id, "m" to method, "p" to params))
+    }
+
+    /** Bytes of video waiting to go out – the encoder drops frames when this grows. */
+    fun binaryBacklog(): Long = queuedBinary.get()
+
+    fun sendBinary(data: ByteArray): Boolean {
+        if (state != State.ONLINE) return false
+        queuedBinary.addAndGet(data.size.toLong())
+        outbox.offer(data)
+        return true
+    }
+
+    private fun sendJson(m: Map<String, Any?>) {
+        if (ws != null) outbox.offer(Json.write(m))
+    }
+
+    private fun setState(s: State) {
+        if (state == s) return
+        state = s
+        post(Runnable { listeners.forEach { it.onState(s) } })
+    }
+
+    private fun supervise() {
+        var backoff = 1000L
+        while (running) {
+            val c = creds ?: break
+            setState(State.CONNECTING)
+            val socket = try { open(c) } catch (e: PairingFailed) {
+                setState(State.DENIED)
+                running = false
+                break
+            } catch (_: Exception) { null }
+            if (socket != null) {
+                backoff = 1000L
+                runConnection(socket)
+                if (!running) break
+            }
+            setState(State.OFFLINE)
+            synchronized(wake) { try { wake.wait(backoff) } catch (_: InterruptedException) {} }
+            backoff = (backoff * 2).coerceAtMost(30_000L)
+        }
+    }
+
+    /** Tries the known addresses, then asks the network where the PC is now. */
+    private fun open(c: Credentials): WebSocket {
+        val tried = LinkedHashSet<String>()
+        val order = listOfNotNull(connectedHost) + c.hosts
+        for (h in order) {
+            if (!tried.add(h)) continue
+            tryLogin(h, c.port, c)?.let { return it }
+        }
+        for (pc in Discovery.find(c.port)) {
+            if (pc.fp == c.fp && tried.add(pc.host)) tryLogin(pc.host, pc.port, c)?.let { return it }
+        }
+        throw IOException("PC not reachable")
+    }
+
+    private fun tryLogin(host: String, port: Int, c: Credentials): WebSocket? {
+        val socket = try { WebSocket.connect(host, port, PinnedTrustManager(c.fp), 4000) } catch (_: Exception) { return null }
+        try {
+            socket.sendText(Json.write(mapOf("t" to "hello", "device" to c.deviceId, "token" to c.token)))
+            val reply = (socket.receive() as? WebSocket.Msg.Text)?.text ?: throw IOException("bad reply")
+            val m = Json.obj(reply)
+            when (m.str("t")) {
+                "welcome" -> {
+                    val w = m.map("d")
+                    welcome = w
+                    permissions = w.list("perms").mapNotNull { it as? String }
+                    connectedHost = host
+                    return socket
+                }
+                "denied" -> { socket.close(); throw PairingFailed(m.str("reason") ?: "denied") }
+                else -> { socket.close(); return null }
+            }
+        } catch (e: PairingFailed) {
+            throw e
+        } catch (_: Exception) {
+            socket.close()
+            return null
+        }
+    }
+
+    private fun runConnection(socket: WebSocket) {
+        ws = socket
+        outbox.clear()
+        queuedBinary.set(0)
+        val writer = Thread({ writeLoop(socket) }, "gv-writer").apply { isDaemon = true; start() }
+        setState(State.ONLINE)
+        val w = welcome
+        post(Runnable { listeners.forEach { it.onWelcome(w) } })
+        if (topics.isNotEmpty()) sendJson(mapOf("t" to "sub", "topics" to topics.toList()))
+        try {
+            while (running) {
+                val msg = socket.receive()
+                if (msg is WebSocket.Msg.Text) handle(msg.text)
+            }
+        } catch (_: Exception) {
+        } finally {
+            socket.close()
+            ws = null
+            outbox.offer(STOP)
+            writer.interrupt()
+            val failed = pending.keys.toList().mapNotNull { pending.remove(it) }
+            post(Runnable { failed.forEach { it(Reply(false, null, "offline")) } })
+        }
+    }
+
+    private fun writeLoop(socket: WebSocket) {
+        try {
+            while (!socket.closed) {
+                val item = outbox.poll(20, TimeUnit.SECONDS)
+                when (item) {
+                    null -> socket.sendText("{\"t\":\"ping\"}")
+                    STOP -> return
+                    is String -> socket.sendText(item)
+                    is ByteArray -> {
+                        queuedBinary.addAndGet(-item.size.toLong())
+                        socket.sendBinary(item)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            socket.close()
+        }
+    }
+
+    private fun handle(text: String) {
+        val m = try { Json.obj(text) } catch (_: Exception) { return }
+        when (m.str("t")) {
+            "res" -> {
+                val id = m.long("id") ?: return
+                val cb = pending.remove(id) ?: return
+                val r = Reply(m.bool("ok"), m["d"], m.str("err"))
+                post(Runnable { cb(r) })
+            }
+            "evt" -> {
+                val e = m.str("e") ?: return
+                val d = m["d"]
+                if (e == "perms") permissions = d.asList().mapNotNull { it as? String }
+                post(Runnable { listeners.forEach { it.onEvent(e, d) } })
+            }
+        }
+    }
+
+    companion object {
+        private val STOP = Any()
+
+        /**
+         * Pairs with a PC. Blocks until the user at the PC allowed or denied it
+         * (up to ~100 s). [trust] pins the QR fingerprint, or records it (manual flow).
+         */
+        fun pair(info: PairingInfo, name: String, model: String?, trust: PinnedTrustManager, onWaiting: () -> Unit = {}): Credentials {
+            var last: Exception? = null
+            for (host in info.hosts) {
+                val socket = try { WebSocket.connect(host, info.port, trust, 5000) } catch (e: Exception) { last = e; continue }
+                try {
+                    socket.sendText(Json.write(mapOf("t" to "pair", "code" to info.code.replace(" ", "").lowercase(), "name" to name, "model" to model)))
+                    while (true) {
+                        val m = Json.obj((socket.receive() as? WebSocket.Msg.Text)?.text ?: continue)
+                        when (m.str("t")) {
+                            "pairPending" -> onWaiting()
+                            "paired" -> {
+                                val fp = trust.seen ?: info.fp ?: throw IOException("no certificate")
+                                val d = m.map("d")
+                                return Credentials(
+                                    deviceId = m.str("device") ?: throw IOException("no device id"),
+                                    token = m.str("token") ?: throw IOException("no token"),
+                                    fp = fp,
+                                    hosts = listOf(host) + info.hosts.filter { it != host },
+                                    port = info.port,
+                                    pcName = d.map("pc").str("name") ?: info.pc,
+                                )
+                            }
+                            "denied" -> throw PairingFailed(m.str("reason") ?: "denied")
+                        }
+                    }
+                } finally {
+                    socket.close()
+                }
+            }
+            throw last ?: IOException("PC not reachable")
+        }
+    }
+}

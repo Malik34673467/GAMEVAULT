@@ -13,6 +13,7 @@ import { useUpdate } from "./stores/update";
 import { SetupWizard } from "./components/setup/SetupWizard";
 import type { AppInfo, PageState, UpdateInfo, UpdateProgress } from "./types/api";
 import { DialogHost } from "./components/games/DialogHost";
+import { RemoteHost } from "./components/layout/RemoteHost";
 import { Sidebar } from "./components/layout/Sidebar";
 import { TopBar } from "./components/layout/TopBar";
 import { Button } from "./components/ui/Button";
@@ -32,6 +33,9 @@ const BackupsPage = lazy(() => import("./pages/BackupsPage").then((m) => ({ defa
 const HardwarePage = lazy(() => import("./pages/HardwarePage").then((m) => ({ default: m.HardwarePage })));
 const GuardianPage = lazy(() => import("./pages/GuardianPage").then((m) => ({ default: m.GuardianPage })));
 const AutomationPage = lazy(() => import("./pages/AutomationPage").then((m) => ({ default: m.AutomationPage })));
+const DownloadsPage = lazy(() => import("./pages/DownloadsPage").then((m) => ({ default: m.DownloadsPage })));
+const RemotePage = lazy(() => import("./pages/RemotePage").then((m) => ({ default: m.RemotePage })));
+const MirrorPage = lazy(() => import("./pages/MirrorPage").then((m) => ({ default: m.MirrorPage })));
 const StoragePage = lazy(() => import("./pages/StoragePage").then((m) => ({ default: m.StoragePage })));
 import { BackupList, useBackups } from "./components/insights/Backups";
 import logo from "./assets/logo-mark.svg";
@@ -212,6 +216,9 @@ function Shell() {
     case "storage": page = <StoragePage />; break;
     case "guardian": page = <GuardianPage />; break;
     case "automation": page = <AutomationPage />; break;
+    case "downloads": page = <DownloadsPage />; break;
+    case "remote": page = <RemotePage />; break;
+    case "mirror": page = <MirrorPage />; break;
     case "game": page = current.gameId != null ? <GameDetailsPage gameId={current.gameId} /> : <LibraryPage />; break;
     default: page = <ComingSoonPage page={current.page} />;
   }
@@ -258,13 +265,14 @@ function Shell() {
           </div>
         )}
         <main ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
-          <div key={pageKey} className={current.page === "library" ? "gv-page h-full px-8 py-7" : "gv-page px-8 py-7"}>
+          <div key={pageKey} className={current.page === "library" || current.page === "mirror" ? "gv-page h-full px-8 py-7" : "gv-page px-8 py-7"}>
             <Suspense fallback={null}>{page}</Suspense>
           </div>
         </main>
       </div>
       <MenuHost />
       <DialogHost />
+      <RemoteHost />
       {!setupCompleted && !demo && <SetupWizard />}
       <Toasts />
     </div>

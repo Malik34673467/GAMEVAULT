@@ -474,7 +474,31 @@ function PcCategory() {
   const values = useSettings((s) => s.values);
   const set = useSet();
   const navigate = useNav((s) => s.navigate);
-  const open = (page: "hardware" | "storage" | "guardian" | "automation") => (
+  const [remoteBusy, setRemoteBusy] = useState(false);
+  const [dlFolder, setDlFolder] = useState("");
+  useEffect(() => {
+    api.downloadsFolder().then(setDlFolder).catch(() => undefined);
+  }, [values.downloadDir]);
+  const setRemote = async (on: boolean) => {
+    setRemoteBusy(true);
+    try {
+      await api.remoteSetEnabled(on);
+      await useSettings.getState().load();
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setRemoteBusy(false);
+    }
+  };
+  const setPort = async (port: number) => {
+    await set("remotePort", port);
+    // A running server moves to the new port.
+    if (values.remoteEnabled) {
+      await api.remoteSetEnabled(false).catch(() => undefined);
+      await setRemote(true);
+    }
+  };
+  const open = (page: "hardware" | "storage" | "guardian" | "automation" | "downloads" | "remote") => (
     <Button size="sm" variant="ghost" onClick={() => navigate(page)}>
       {t("settings.openPage")}
     </Button>
@@ -490,6 +514,18 @@ function PcCategory() {
               </option>
             ))}
           </Select>
+        </Row>
+        <Row label={t("settings.tempAlert")} hint={t("settings.tempAlertHint")}>
+          <div className="flex items-center gap-2">
+            <Select value={values.tempLimitC} onChange={(e) => set("tempLimitC", Number(e.target.value))} className="w-28" disabled={!values.tempAlert}>
+              {[70, 75, 80, 85, 90, 95].map((c) => (
+                <option key={c} value={c}>
+                  {c} °C
+                </option>
+              ))}
+            </Select>
+            <Toggle label={t("settings.tempAlert")} checked={values.tempAlert} onChange={(v) => set("tempAlert", v)} />
+          </div>
         </Row>
         <Row label={t("hw.historyRecord")} hint={t("hw.historyHint")}>
           <Toggle label={t("hw.historyRecord")} checked={values.hwHistory} onChange={(v) => set("hwHistory", v)} />
@@ -545,6 +581,61 @@ function PcCategory() {
           <Toggle label={t("settings.automationEnabled")} checked={values.automationEnabled} onChange={(v) => set("automationEnabled", v)} />
         </Row>
         <Row label={t("settings.automationPage")}>{open("automation")}</Row>
+      </Section>
+      <Section title={t("nav.downloads")}>
+        <Row label={t("downloads.folder")} hint={dlFolder}>
+          <div className="flex gap-2">
+            {values.downloadDir && (
+              <Button size="sm" variant="ghost" onClick={() => set("downloadDir", null)}>
+                {t("common.reset")}
+              </Button>
+            )}
+            <Button
+              size="sm"
+              disabled={!hasBackend}
+              onClick={async () => {
+                const dir = await pickFolder();
+                if (dir) await set("downloadDir", dir);
+              }}
+            >
+              {t("common.browse")}
+            </Button>
+          </div>
+        </Row>
+        <Row label={t("settings.downloadParallel")} hint={t("settings.downloadParallelHint")}>
+          <Select value={values.downloadParallel} onChange={(e) => set("downloadParallel", Number(e.target.value))} className="w-24">
+            {[1, 2, 3, 4, 5].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </Select>
+        </Row>
+        <Row label={t("settings.downloadLimit")} hint={t("settings.downloadLimitHint")}>
+          <Select value={values.downloadLimitKbps} onChange={(e) => set("downloadLimitKbps", Number(e.target.value))} className="w-36">
+            {[0, 1024, 2560, 5120, 10240, 25600, 51200].map((n) => (
+              <option key={n} value={n}>
+                {n === 0 ? t("downloads.unlimited") : `${(n / 1024).toFixed(n % 1024 ? 1 : 0)} MB/s`}
+              </option>
+            ))}
+          </Select>
+        </Row>
+        <Row label={t("settings.downloadsPage")}>{open("downloads")}</Row>
+      </Section>
+      <Section title={t("nav.remote")}>
+        <Row label={t("remote.enable")} hint={t("settings.remoteHint")}>
+          <Toggle label={t("remote.enable")} checked={values.remoteEnabled} disabled={remoteBusy || !hasBackend} onChange={(v) => void setRemote(v)} />
+        </Row>
+        <Row label={t("settings.remotePort")} hint={t("settings.remotePortHint")}>
+          <Select value={values.remotePort} onChange={(e) => void setPort(Number(e.target.value))} className="w-32" disabled={remoteBusy}>
+            {[47820, 47830, 47840, 48820, 52820].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </Select>
+        </Row>
+        <Row label={t("settings.remotePage")}>{open("remote")}</Row>
       </Section>
     </>
   );
@@ -888,12 +979,15 @@ function NotificationsSection() {
   const t = useT();
   const values = useSettings((s) => s.values);
   const set = useSet();
-  const items: { key: "notifyAchievements" | "notifySessionEnd" | "notifyUpdates" | "notifyBackups" | "notifyGuardian"; label: TKey }[] = [
+  const items: { key: "notifyAchievements" | "notifySessionEnd" | "notifyUpdates" | "notifyBackups" | "notifyGuardian" | "notifyDownloads" | "notifyCrash" | "tempAlert"; label: TKey }[] = [
     { key: "notifyAchievements", label: "settings.notify.achievements" },
     { key: "notifySessionEnd", label: "settings.notify.sessionEnd" },
     { key: "notifyUpdates", label: "settings.notify.updates" },
     { key: "notifyBackups", label: "settings.notify.backups" },
     { key: "notifyGuardian", label: "settings.notify.guardian" },
+    { key: "notifyDownloads", label: "settings.notify.downloads" },
+    { key: "notifyCrash", label: "settings.notify.crash" },
+    { key: "tempAlert", label: "settings.notify.temp" },
   ];
   return (
     <Section title={t("settings.notifications")}>

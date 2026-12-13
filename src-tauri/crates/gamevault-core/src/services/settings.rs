@@ -19,6 +19,9 @@ pub const PAGES: &[&str] = &[
     "storage",
     "guardian",
     "automation",
+    "downloads",
+    "remote",
+    "mirror",
     "backups",
     "settings",
     "game",
@@ -119,7 +122,22 @@ fn validate(key: &str, value: &Value) -> CoreResult<()> {
         | "notifyGuardian"
         | "automationEnabled"
         | "minimizeOnLaunch"
-        | "quietWhileGaming" => value.is_boolean(),
+        | "quietWhileGaming"
+        | "notifyDownloads"
+        | "remoteEnabled"
+        | "tempAlert"
+        | "notifyCrash" => value.is_boolean(),
+        "downloadDir" => {
+            value.is_null()
+                || value
+                    .as_str()
+                    .map(|s| !s.trim().is_empty() && s.len() < 1000)
+                    .unwrap_or(false)
+        }
+        "downloadParallel" => int_in(value, 1, 5),
+        "downloadLimitKbps" => int_in(value, 0, 1_000_000),
+        "remotePort" => int_in(value, 1024, 65534),
+        "tempLimitC" => int_in(value, 60, 105),
         "guardianAutoScan" => one_of(value, &["off", "daily", "weekly"]),
         "startPage" => one_of(value, &["home", "last", "library"]),
         "playReminderMinutes" => value
@@ -305,7 +323,16 @@ pub fn defaults() -> Map<String, Value> {
         "quietWhileGaming": false,
         "playReminderMinutes": 0,
         "uiScale": 100,
-        "startPage": "last"
+        "startPage": "last",
+        "downloadDir": null,
+        "downloadParallel": 2,
+        "downloadLimitKbps": 0,
+        "notifyDownloads": true,
+        "remoteEnabled": false,
+        "remotePort": 47820,
+        "tempAlert": true,
+        "tempLimitC": 85,
+        "notifyCrash": true
     });
     match (v, more) {
         (Value::Object(mut m), Value::Object(extra)) => {

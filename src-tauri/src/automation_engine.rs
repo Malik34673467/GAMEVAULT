@@ -172,6 +172,7 @@ fn context(app: &AppHandle, sys: Option<&mut sysinfo::System>, need_hw: bool) ->
             .and_then(local_minute)
             .map(|m| m.0)
             .unwrap_or_default(),
+        downloads_running: crate::downloads_cmds::any_running(),
     }
 }
 
@@ -388,6 +389,14 @@ fn run_action(app: &AppHandle, rule: &Rule, a: &Action) -> Result<String, String
                 Err("guardian:busy".into())
             }
         }
+        Action::PauseDownloads => Ok(format!(
+            "downloads_paused:{}",
+            crate::downloads_cmds::pause_all(app)
+        )),
+        Action::ResumeDownloads => Ok(format!(
+            "downloads_resumed:{}",
+            crate::downloads_cmds::resume_all(app)
+        )),
         Action::OpenFolder { path } => {
             if !Path::new(path).is_dir() {
                 return Err(format!("missing:{path}"));

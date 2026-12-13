@@ -80,6 +80,11 @@
 - [x] Einstellungen neu gestaltet (Kategorien, Suche, neue Optionen)
 - [ ] Auf Windows bestätigt *(Test durch Malik)*
 
-## Geplant (siehe EXPANSION_PLAN.md)
-- Phase 12 – Zwischenablage + Download-Manager
-- Phase 13 – Android-Fernbedienung (APK)
+## ✅ Phase 12/13 – GAMEVAULT Remote & Download-Manager (Erweiterung Phase 3, 0.8.0)
+- [x] Download-Manager: Warteschlange, Pause/Fortsetzen (HTTP-Range), Tempolimit, parallel, Wiederholungen, nie ausführen
+- [x] Remote-Server (aus per Standard): TLS + Zertifikat-Pinning, QR-Kopplung mit Bestätigung, Rechte pro Gerät
+- [x] Android-App: Übersicht, Steuerung, Downloads, Zwischenablage, Benachrichtigungen, Bildschirm teilen (H.264)
+- [x] Bildschirm-Seite am PC (WebCodecs), Gesundheitswarnungen (Temperatur, Absturz), Download-Automatisierung
+- [ ] APK im Release gebaut *(GitHub Actions beim nächsten Tag)*
+- [ ] Auf Windows + Android bestätigt *(Test durch Malik)*
+- [ ] Später: Verbindung außerhalb des WLANs (Architektur vorbereitet: Geräte, Token und Protokoll sind netzunabhängig)

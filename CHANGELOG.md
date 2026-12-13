@@ -1,5 +1,87 @@
 # Changelog
 
+## 0.8.0 – GAMEVAULT Remote, Download-Manager und Handy-App (Erweiterung Phase 3) (2026-12-13)
+
+### Neu: Handy-App „GAMEVAULT Remote“ (Android)
+
+- Eigene Android-App (Kotlin, ab Android 8). Sie liegt dem GitHub-Release als APK bei, Anleitung in `android/README.md`
+- **Koppeln per QR-Code:** Am PC unter **Remote** einschalten → „Handy koppeln“ → in der App scannen → am PC
+  **Erlauben**. Ohne Kamera: PC im WLAN suchen oder Adresse eintippen, Code eingeben und Zertifikat vergleichen.
+  Der QR-Code öffnet die App auch aus der normalen Kamera-App
+- **Übersicht:** CPU, GPU, RAM, VRAM, GPU-Temperatur (live alle 2 s), Laufwerke, Betriebszeit, laufende Spiele und
+  Programme
+- **Steuerung:** Spiele aus der Bibliothek starten (mit Cover), freigegebene Programme starten, PC herunterfahren
+  bzw. neu starten (Bestätigung auf dem Handy, danach 30 s Countdown mit „Abbrechen“ am PC und auf dem Handy)
+- **Downloads:** Downloads des PCs ansehen (live), Link hinzufügen, pausieren, fortsetzen, abbrechen, alle pausieren
+- **Bildschirm teilen:** Handybildschirm live in GAMEVAULT am PC (Hardware-H.264, 480p/720p/1080p, 30/60 fps,
+  3 Datenraten). Android fragt jedes Mal um Erlaubnis, eine Benachrichtigung zeigt die Übertragung immer an, Stopp
+  jederzeit am Handy, in der Benachrichtigung oder am PC. Bei schwachem WLAN werden Bilder übersprungen statt
+  Verzögerung aufzubauen
+- **Zwischenablage:** Text vom Handy an den PC schicken und die Zwischenablage des PCs aufs Handy holen
+- **Benachrichtigungen aufs Handy:** Download fertig/fehlgeschlagen, PC fährt herunter/startet neu, Spiel abgestürzt,
+  kritische Temperatur, Verbindung verloren und weitere wichtige Meldungen – jede Art einzeln abschaltbar.
+  Hintergrundverbindung (abschaltbar) hält die Verbindung, wenn die App geschlossen ist
+- **Automatisch neu verbinden** mit wachsender Wartezeit. Neue IP-Adresse des PCs wird per Suche im WLAN gefunden.
+  Wird das Handy am PC entfernt, zeigt die App „Nicht mehr gekoppelt“ und versucht es nicht endlos weiter
+- Dunkles GAMEVAULT-Design, Deutsch und Englisch je nach Handysprache
+
+### Neu am PC
+
+- **Remote-Seite** (Seitenleiste → PC): Ein/Aus (Standard: aus), QR-Kopplung mit 2-Minuten-Code, Bestätigungsfenster
+  für neue Geräte, Geräteliste mit Status (verbunden/zuletzt gesehen), **Rechte pro Gerät** (Ansehen · Spiele &
+  Programme starten · Downloads · Herunterfahren/Neustart · Zwischenablage · Bildschirm teilen), Umbenennen,
+  Entfernen, Liste der Programme, die das Handy starten darf, Test-Benachrichtigung
+- **Bildschirm-Seite:** zeigt das geteilte Handybild (Hardware-Dekodierung im WebView), Auflösung, Bilder/s,
+  Datenrate, Dauer, Vollbild und Beenden. Öffnet sich von selbst, wenn ein Handy zu teilen beginnt
+- **Download-Manager** (Seitenleiste → PC → Downloads): Warteschlange, bis zu 5 gleichzeitig, Pause/Fortsetzen über
+  HTTP-Range (sonst Neustart), Tempolimit, 2 automatische Wiederholungen bei Netzfehlern, Zielordner wählbar
+  (Standard: `Downloads\GAMEVAULT`), unfertige Dateien als `.gvpart`. Dateien werden nie ausgeführt
+- **Gesundheit:** Warnung bei kritischer GPU-Temperatur (Grenze einstellbar, höchstens alle 30 Min.) und bei
+  Spielabstürzen (Windows-Fehlerberichterstattung während ein Spiel lief)
+- **Automatisierung:** neue Auslöser „Download fertig/fehlgeschlagen“, Bedingungen „(kein) Download läuft“,
+  Aktionen „Alle Downloads pausieren/fortsetzen“
+- **Einstellungen:** Downloads (Ordner, gleichzeitig, Tempolimit), Remote (Ein/Aus, Port), Temperatur-Warnung,
+  neue Benachrichtigungsarten
+
+### Sicherheit
+
+- Verbindung nur im lokalen Netz über **TLS 1.2/1.3** mit eigenem Zertifikat des PCs. Das Handy vertraut nur genau
+  diesem Zertifikat (SHA-256 aus dem QR-Code). Ein falsches Zertifikat → keine Verbindung
+- Kopplungscode zufällig, 2 Minuten gültig, nur für ein Gerät, höchstens 5 Versuche; jede Kopplung muss am PC
+  bestätigt werden. Neue Geräte dürfen zuerst nur **ansehen**
+- Der PC speichert vom Geräte-Geheimnis nur den SHA-256-Hash. Das Handy verschlüsselt es mit einem Schlüssel aus
+  dem Android-Keystore
+- Jede Anfrage prüft das Recht des Geräts. Programme nur aus der am PC gepflegten Liste. Rechte-Änderungen und
+  Entfernen wirken sofort, auch auf laufende Verbindungen. Nicht angemeldete Verbindungen werden nach 20 s getrennt
+
+### Bericht Erweiterung Phase 3
+
+- **Neue Dateien (PC):** `services/downloads.rs`, `services/remote.rs`, `migrations/0009_downloads_remote.sql`,
+  `src-tauri/src/downloads_cmds.rs`, `src-tauri/src/remote/{mod,server,tls,mirror}.rs`,
+  `src-tauri/examples/remote_test_server.rs` (nur für Tests), `DownloadsPage.tsx`, `RemotePage.tsx`, `MirrorPage.tsx`,
+  `components/layout/RemoteHost.tsx`, `lib/mirrorDecoder.ts`, `__tests__/mirror.test.ts`
+- **Neue Dateien (Android, `android/`):** Gradle-Projekt, `App.kt`, `MainActivity.kt`, `Store.kt`, `Notifier.kt`,
+  `RemoteService.kt`, `MirrorService.kt`, `Strings.kt`, `net/{Json,WebSocket,RemoteClient}.kt`,
+  `ui/{Ui,Screen,PairScreen,DashboardScreen,ControlScreen,DownloadsScreen,MirrorScreen,MoreScreen}.kt`,
+  `jvm-test/` (Netzwerktest), `README.md`
+- **Geändert:** `automation.rs` + `automation_engine.rs` (Download-Auslöser/-Aktionen), `settings.rs`,
+  `hardware.rs`, `pc_cmds.rs` (Temperatur/Absturz), `background.rs`, `shell.rs` (Meldungen auch ans Handy), `lib.rs`,
+  `ipc_tests.rs`, `AutomationPage.tsx`, `SettingsPage.tsx`, `Sidebar.tsx`, `App.tsx`, `api.ts`, `types/api.ts`,
+  `stores/settings.ts`, `mockBackend.ts`, `i18n/de.ts`, `i18n/en.ts`, `.github/workflows/release.yml` (APK-Job)
+- **Abhängigkeiten (PC):** tokio, tokio-rustls/rustls (ring), tokio-tungstenite, futures-util, rcgen, sha2, base64,
+  if-addrs, qrcode, arboard; im Kern getrandom und base64. **Android:** nur zxing-android-embedded (QR-Scanner),
+  sonst nur Android selbst (eigener schlanker WebSocket-Client mit Zertifikat-Pinning)
+- **Datenbank (Version 9):** `downloads`, `remote_devices`, `remote_programs`
+- **Tests:** Rust 150 + 12 (neu u. a.: Download mit echtem lokalen HTTP-Server inkl. Fortsetzen, Dateinamen,
+  Wiederherstellen nach Absturz; Geräte-Token nur als Hash, Rechte, Kopplungscode; **Server-Integrationstest mit
+  simuliertem Handy**: falsches Zertifikat, falscher Code, Kopplung mit Bestätigung, Anmeldung, Rechteprüfung,
+  Abos, Videoframes, Rechte-Push, Trennen beim Entfernen; IPC-Vertragstest Remote/Downloads); Oberfläche 26
+  (neu: H.264-Codec-Erkennung). **Android:** gesamter Kotlin-Code gegen die Android-35-API typgeprüft;
+  Netzwerkschicht der App lief auf der JVM gegen den echten Remote-Server – 19 Prüfungen bestanden (Kopplung,
+  Pinning, Suche im WLAN, Anfragen, Ereignisse, 20 Videoframes à 300 KB, „nicht mehr gekoppelt“)
+- **Einschränkungen:** siehe `KNOWN_LIMITATIONS.md` (Remote & Downloads)
+- **Offen:** APK-Build über GitHub Actions beim nächsten Release; Test auf Windows + Handy *(Malik)*
+
 ## 0.7.0 – Guardian, Automatisierung und neue Einstellungen (Erweiterung Phase 2) (2026-12-09)
 
 ### Neu: Bereich „Werkzeuge“ in der Seitenleiste

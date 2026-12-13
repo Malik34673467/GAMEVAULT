@@ -1,0 +1,72 @@
+package com.gamevault.remote.ui
+
+import android.app.AlertDialog
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Toast
+import com.gamevault.remote.App
+import com.gamevault.remote.MainActivity
+import com.gamevault.remote.S
+import com.gamevault.remote.net.RemoteClient
+
+/** One tab of the app. Listens to the connection while it is visible. */
+abstract class Screen(val act: MainActivity) : RemoteClient.Listener {
+    val client: RemoteClient get() = App.instance.client
+    val body: LinearLayout = act.vbox(18)
+    val root: View by lazy {
+        ScrollView(act).apply {
+            isFillViewport = true
+            addView(body)
+        }
+    }
+    private var built = false
+    private var shown = false
+
+    abstract fun build()
+    open fun reload() {}
+    open fun topics(): List<String> = emptyList()
+
+    fun show() {
+        if (!built) { build(); built = true }
+        if (shown) return
+        shown = true
+        client.addListener(this)
+        topics().takeIf { it.isNotEmpty() }?.let { client.subscribe(*it.toTypedArray()) }
+        if (client.state == RemoteClient.State.ONLINE) reload()
+    }
+
+    fun hide() {
+        if (!shown) return
+        shown = false
+        client.removeListener(this)
+        // "notify" and "status" stay subscribed for the whole app.
+        topics().filter { it != "notify" && it != "status" }.takeIf { it.isNotEmpty() }?.let { client.unsubscribe(*it.toTypedArray()) }
+    }
+
+    override fun onWelcome(welcome: Map<String, Any?>) = reload()
+
+    fun toast(s: String) = Toast.makeText(act, s, Toast.LENGTH_SHORT).show()
+
+    /** Sends a request; shows the error as a toast. */
+    fun call(method: String, params: Map<String, Any?> = emptyMap(), onOk: (Any?) -> Unit = {}) {
+        client.request(method, params) { r ->
+            if (r.ok) onOk(r.data) else toast(S.error(r.error))
+        }
+    }
+
+    fun confirm(title: String, message: String, yes: String, action: () -> Unit) {
+        AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton(yes) { _, _ -> action() }
+            .setNegativeButton(S.t("Abbrechen", "Cancel"), null)
+            .show()
+    }
+
+    /** "This phone may not do that" note, with the place to change it. */
+    fun missingRight(text: String) = act.card {
+        addView(act.text(text, 13.5f, C.fg2))
+        addView(act.hint(S.t("Freigeben am PC: GAMEVAULT → Remote → Gerät → Rechte.", "Allow it on the PC: GAMEVAULT → Remote → device → rights.")), lp(top = act.dp(6)))
+    }
+}

@@ -126,11 +126,15 @@ pub fn start_tracking(app: &AppHandle) {
                         ),
                         TrackEvent::Ended {
                             game_id, discarded, ..
-                        } if !*discarded => crate::automation_engine::emit(
-                            gamevault_core::services::automation::Event::GameEnd(*game_id),
-                        ),
+                        } if !*discarded => {
+                            crate::automation_engine::emit(
+                                gamevault_core::services::automation::Event::GameEnd(*game_id),
+                            );
+                            crate::pc_cmds::on_game_end(&app, *game_id);
+                        }
                         _ => {}
                     }
+                    crate::remote::status_changed();
                     let payload = match ev {
                         TrackEvent::Started {
                             game_id,

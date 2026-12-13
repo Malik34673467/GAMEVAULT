@@ -66,12 +66,20 @@ let automationRules: any[] = [
     trigger: { type: "gameStart", gameId: null }, conditions: [], actions: [{ type: "powerPlan", guid: "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", name: "Höchstleistung" }] },
 ];
 
+let mockRemoteOn = false;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let mockDownloads: any[] = [
+  { id: 3, url: "https://cdn.example.com/mods/HD-Texture-Pack.zip", fileName: "HD-Texture-Pack.zip", targetDir: "C:\\Users\\Preview\\Downloads\\GAMEVAULT", status: "downloading", totalBytes: 4.2e9, doneBytes: 1.6e9, error: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), finishedAt: null, speed: 24e6, liveDone: 1.6e9 },
+  { id: 2, url: "https://example.com/tools/ReShade_Setup.exe", fileName: "ReShade_Setup.exe", targetDir: "C:\\Users\\Preview\\Downloads\\GAMEVAULT", status: "paused", totalBytes: 9e6, doneBytes: 3e6, error: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), finishedAt: null, speed: 0, liveDone: null },
+  { id: 1, url: "https://example.com/maps/Bright-Falls.7z", fileName: "Bright-Falls.7z", targetDir: "C:\\Users\\Preview\\Downloads\\GAMEVAULT", status: "done", totalBytes: 380e6, doneBytes: 380e6, error: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), finishedAt: new Date().toISOString(), speed: 0, liveDone: null },
+];
+
 export function mockListen(name: string, handler: (p: unknown) => void): () => void {
   if (!listeners.has(name)) listeners.set(name, new Set());
   listeners.get(name)!.add(handler);
   return () => listeners.get(name)?.delete(handler);
 }
-const emit = (name: string, payload: unknown) => listeners.get(name)?.forEach((h) => h(payload));
+export const emit = (name: string, payload: unknown) => listeners.get(name)?.forEach((h) => h(payload));
 
 const previewCandidates: Array<{ platformId: PlatformId; externalId: string; title: string; installDir: string | null; sizeBytes: number | null; installed: boolean; playtimeMinutes: number | null; uri: string }> = [
   { platformId: "steam", externalId: "1091500", title: "Cyberpunk 2077", installDir: "D:\\SteamLibrary\\steamapps\\common\\Cyberpunk 2077", sizeBytes: 70 * 1024 ** 3, installed: true, playtimeMinutes: 6120, uri: "steam://rungameid/1091500" },
@@ -379,6 +387,40 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
     { guid: "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", name: "Höchstleistung", active: false },
   ],
   automation_processes: () => ["Discord.exe", "obs64.exe", "Spotify.exe", "steam.exe"],
+  downloads_list: () => mockDownloads,
+  downloads_add: (a) => {
+    const url = String(a.url);
+    mockDownloads.unshift({ id: mockDownloads.length + 10, url, fileName: url.split("/").pop() || "download", targetDir: "C:\\Users\\Preview\\Downloads\\GAMEVAULT", status: "queued", totalBytes: null, doneBytes: 0, error: null, createdAt: now(), updatedAt: now(), finishedAt: null, speed: 0, liveDone: null });
+    setTimeout(() => emit("gv://downloads-changed", null), 50);
+    return mockDownloads.length + 9;
+  },
+  downloads_pause: (a) => { mockDownloads.forEach((d) => { if (d.id === a.id) d.status = "paused"; }); setTimeout(() => emit("gv://downloads-changed", null), 20); return undefined; },
+  downloads_resume: (a) => { mockDownloads.forEach((d) => { if (d.id === a.id) d.status = "queued"; }); setTimeout(() => emit("gv://downloads-changed", null), 20); return undefined; },
+  downloads_cancel: (a) => { mockDownloads.forEach((d) => { if (d.id === a.id) d.status = "cancelled"; }); setTimeout(() => emit("gv://downloads-changed", null), 20); return undefined; },
+  downloads_pause_all: () => 0,
+  downloads_resume_all: () => 0,
+  downloads_remove: (a) => { mockDownloads = mockDownloads.filter((d) => d.id !== a.id); return undefined; },
+  downloads_clear: () => { const n = mockDownloads.length; mockDownloads = mockDownloads.filter((d) => !["done", "failed", "cancelled"].includes(d.status)); return n - mockDownloads.length; },
+  downloads_reveal: () => undefined,
+  downloads_folder: () => "C:\\Users\\Preview\\Downloads\\GAMEVAULT",
+  remote_status: () => ({ running: mockRemoteOn, port: mockRemoteOn ? 47820 : null, fingerprint: mockRemoteOn ? "3f9a…" : null, addresses: ["192.168.178.24"], connected: mockRemoteOn ? ["a1b2c3"] : [] }),
+  remote_set_enabled: (a) => { mockRemoteOn = Boolean(a.enabled); settings.remoteEnabled = mockRemoteOn; return { running: mockRemoteOn, port: 47820, fingerprint: null, addresses: ["192.168.178.24"], connected: [] }; },
+  remote_pairing_start: () => ({ uri: "gamevault://pair?d=preview", svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#fff"/><rect x="1" y="1" width="3" height="3"/><rect x="6" y="1" width="3" height="3"/><rect x="1" y="6" width="3" height="3"/><rect x="5" y="5" width="1" height="1"/><rect x="7" y="7" width="2" height="1"/></svg>', code: "a1b2c3d4e5f6", expiresIn: 120, addresses: ["192.168.178.24"], port: 47820 }),
+  remote_pairing_cancel: () => undefined,
+  remote_pair_answer: () => true,
+  remote_devices: () => (mockRemoteOn ? [{ id: "a1b2c3", name: "Pixel 8", model: "Google Pixel 8", permissions: ["view", "launch", "clipboard", "mirror"], createdAt: now(), lastSeen: now(), lastIp: "192.168.178.31", online: true }] : []),
+  remote_device_permissions: () => undefined,
+  remote_device_rename: () => undefined,
+  remote_device_remove: () => undefined,
+  remote_programs: () => [{ id: 1, name: "Discord", path: "C:\\Users\\Preview\\AppData\\Local\\Discord\\Update.exe", args: ["--processStart", "Discord.exe"] }],
+  remote_program_add: () => 2,
+  remote_program_remove: () => undefined,
+  remote_power_cancel: () => undefined,
+  remote_send_test: () => undefined,
+  mirror_status: () => null,
+  mirror_detach: () => undefined,
+  mirror_keyframe: () => undefined,
+  mirror_stop: () => undefined,
   // Browser preview: example values, clearly not from this PC.
   hw_info: () => ({
     hostName: "PREVIEW-PC", os: "Windows 11 Pro", uptimeSecs: 5 * 3600 + 1200,

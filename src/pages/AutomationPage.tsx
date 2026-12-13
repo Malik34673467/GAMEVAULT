@@ -31,9 +31,9 @@ import { Button } from "../components/ui/Button";
 import { Select, TextInput, Toggle } from "../components/ui/Form";
 import { ConfirmDialog, Modal } from "../components/ui/Modal";
 
-const TRIGGERS: Trigger["type"][] = ["gameStart", "gameEnd", "appStart", "windowsStart", "processStart", "processEnd", "storageLow", "time"];
-const CONDITIONS: Condition["type"][] = ["noGameRunning", "gameRunning", "processRunning", "processNotRunning", "cpuAbove", "cpuBelow", "gpuAbove", "gpuBelow", "freeSpaceBelow", "timeBetween"];
-const ACTIONS: Action["type"][] = ["notify", "launchApp", "launchGame", "closeApp", "powerPlan", "guardianScan", "openFolder", "runCommand"];
+const TRIGGERS: Trigger["type"][] = ["gameStart", "gameEnd", "appStart", "windowsStart", "processStart", "processEnd", "storageLow", "time", "downloadDone", "downloadFailed"];
+const CONDITIONS: Condition["type"][] = ["noGameRunning", "gameRunning", "processRunning", "processNotRunning", "cpuAbove", "cpuBelow", "gpuAbove", "gpuBelow", "freeSpaceBelow", "timeBetween", "downloadRunning", "noDownloadRunning"];
+const ACTIONS: Action["type"][] = ["notify", "launchApp", "launchGame", "closeApp", "powerPlan", "guardianScan", "openFolder", "pauseDownloads", "resumeDownloads", "runCommand"];
 const CRITICAL: Action["type"][] = ["closeApp", "runCommand"];
 
 function newTrigger(type: Trigger["type"]): Trigger {
@@ -90,6 +90,9 @@ function newAction(type: Action["type"]): Action {
       return { type, appId: null, deep: false };
     case "openFolder":
       return { type, path: "" };
+    case "pauseDownloads":
+    case "resumeDownloads":
+      return { type };
   }
 }
 
@@ -347,6 +350,9 @@ function describeAction(a: Action, t: ReturnType<typeof useT>, games: GameSummar
       return t(a.deep ? "auto.act.guardianDeepDesc" : "auto.act.guardianScanDesc", { app: a.appId == null ? t("auto.allApps") : apps.find((x) => x.id === a.appId)?.name ?? `#${a.appId}` });
     case "openFolder":
       return t("auto.act.openFolderDesc", { name: a.path ? fileName(a.path) : "…" });
+    case "pauseDownloads":
+    case "resumeDownloads":
+      return t(`auto.act.${a.type}` as TKey);
   }
 }
 

@@ -20,6 +20,7 @@ pub mod services {
     pub mod challenges;
     pub mod collections;
     pub mod dlc;
+    pub mod downloads;
     pub mod guardian;
     pub mod hardware;
     pub mod import;
@@ -30,6 +31,7 @@ pub mod services {
     pub mod notifications;
     pub mod platforms;
     pub mod provider;
+    pub mod remote;
     pub mod roblox;
     pub mod saves_mods;
     pub mod settings;

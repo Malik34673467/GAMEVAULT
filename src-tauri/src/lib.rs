@@ -7,11 +7,13 @@ mod automation_engine;
 mod background;
 mod backup_cmds;
 mod commands;
+mod downloads_cmds;
 mod guardian_cmds;
 mod insight_cmds;
 mod media_cmds;
 mod pc_cmds;
 mod platform_cmds;
+pub mod remote;
 mod saves_cmds;
 mod secrets;
 mod shell;
@@ -126,6 +128,8 @@ pub fn run() {
             background::start_background(app.handle());
             pc_cmds::start_pc_monitor(app.handle());
             automation_engine::start(app.handle());
+            downloads_cmds::start(app.handle());
+            remote::start_if_enabled(app.handle());
             shell::start_periodic(app.handle());
             Ok(())
         })
@@ -213,6 +217,36 @@ pub fn run() {
             platform_cmds::epic_catalog_status,
             insight_cmds::achievements_coverage,
             insight_cmds::achievements_import_missing,
+            downloads_cmds::downloads_list,
+            downloads_cmds::downloads_add,
+            downloads_cmds::downloads_pause,
+            downloads_cmds::downloads_resume,
+            downloads_cmds::downloads_cancel,
+            downloads_cmds::downloads_pause_all,
+            downloads_cmds::downloads_resume_all,
+            downloads_cmds::downloads_remove,
+            downloads_cmds::downloads_clear,
+            downloads_cmds::downloads_reveal,
+            downloads_cmds::downloads_folder,
+            remote::remote_status,
+            remote::remote_set_enabled,
+            remote::remote_pairing_start,
+            remote::remote_pairing_cancel,
+            remote::remote_pair_answer,
+            remote::remote_devices,
+            remote::remote_device_permissions,
+            remote::remote_device_rename,
+            remote::remote_device_remove,
+            remote::remote_programs,
+            remote::remote_program_add,
+            remote::remote_program_remove,
+            remote::remote_power_cancel,
+            remote::remote_send_test,
+            remote::mirror::mirror_attach,
+            remote::mirror::mirror_detach,
+            remote::mirror::mirror_status,
+            remote::mirror::mirror_keyframe,
+            remote::mirror::mirror_stop,
             guardian_cmds::guardian_list,
             guardian_cmds::guardian_suggestions,
             guardian_cmds::guardian_register,

@@ -1,4 +1,4 @@
-# Bekannte Einschränkungen (Stand 0.7.0)
+# Bekannte Einschränkungen (Stand 0.8.0)
 
 ## Noch nicht gebaut (geplant)
 
@@ -91,8 +91,29 @@ Spiele, die es nicht auf Steam gibt, echte Listen-Virtualisierung für sehr gro�
   Epic „Überprüfen“ – bei Epic von Hand im Launcher, weil es dafür keinen öffentlichen Link gibt).
 - Die **Bestandsaufnahme** großer Spiele (100 GB+) dauert einige Minuten, weil jede Datei einmal gelesen wird. Danach
   sind Schnellprüfungen schnell.
-- **Automatisierung:** Download-Auslöser und -Aktionen kommen mit dem Download-Manager (Phase 12). Programme werden
-  nur als `.exe` gestartet; Skripte (.bat/.ps1) bewusst nicht. „Programm schließen“ bittet das Programm, sich zu
+- **Automatisierung:** Programme werden nur als `.exe` gestartet; Skripte (.bat/.ps1) bewusst nicht. „Programm schließen“ bittet das Programm, sich zu
   beenden – Programme, die das ignorieren, laufen weiter. Energiepläne gibt es nur unter Windows.
 - **Pausen-Erinnerung** und **Nicht stören** richten sich nach der Spielzeit-Erfassung – Spiele, die GAMEVAULT nicht
   erkennt, zählen nicht.
+
+## Remote & Downloads (0.8.0)
+
+- **Nur im lokalen Netz.** Außerhalb des WLANs (mobile Daten) gibt es noch keine Verbindung; das Protokoll ist dafür
+  vorbereitet, ein sicherer Weg (z. B. Relay oder VPN) fehlt noch.
+- **Benachrichtigungen aufs Handy** kommen nur, solange die App verbunden ist (Hintergrundverbindung an). Es gibt
+  bewusst keinen Cloud-Push-Dienst. Manche Handys (Akku-Optimierung, z. B. Xiaomi/Huawei) beenden Hintergrund-Apps
+  trotzdem – dann in den Akku-Einstellungen für GAMEVAULT Remote „Nicht optimieren“ wählen.
+- **CPU-Temperatur** liefert Windows ohne Zusatztreiber nicht → „nicht verfügbar“. GPU-Temperatur nur bei NVIDIA (NVML).
+- **Steam-, Epic- und andere Launcher-Downloads** lassen sich nicht steuern; der Download-Manager verwaltet nur seine
+  eigenen Downloads (Links, die du hinzufügst).
+- **Fortsetzen** klappt nur, wenn der Server HTTP-Range unterstützt – sonst startet der Download neu. Links, die eine
+  Anmeldung im Browser brauchen, funktionieren nicht.
+- **Bildschirm teilen:** nur Bild, kein Ton (Android erlaubt fremden Apps Ton nur eingeschränkt). Manche Apps
+  (Banking, Netflix …) sperren die Aufnahme – dort bleibt das Bild schwarz. Die Anzeige braucht die WebView2-Runtime
+  mit H.264 (bei Windows 10/11 normal vorhanden). Es kann immer nur ein Handy gleichzeitig teilen.
+- **Absturz-Erkennung** stützt sich auf die Windows-Fehlerberichterstattung (WerFault). Spiele mit eigenem
+  Absturz-Melder oder die sich einfach ohne Fehler schließen, werden nicht als Absturz erkannt.
+- **APK-Signatur:** Ohne eigenen Signierschlüssel in den GitHub-Secrets wird jede APK mit einem anderen Debug-Schlüssel
+  signiert – ein Update geht dann nur nach Deinstallieren (und neuem Koppeln). Anleitung in `android/README.md`.
+- Die Android-App wurde hier typgeprüft und ihre Netzwerkschicht gegen den echten Server getestet; ein Build zur APK
+  und der Test auf einem echten Handy passieren erst über GitHub Actions bzw. bei dir.

@@ -1,0 +1,118 @@
+package com.gamevault.remote
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import com.gamevault.remote.net.Credentials
+import com.gamevault.remote.net.Json
+import com.gamevault.remote.net.asList
+import com.gamevault.remote.net.long
+import com.gamevault.remote.net.str
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Settings of the app. The pairing (device id + secret token) is encrypted with a
+ * key that never leaves the Android Keystore; uninstalling the app removes it.
+ */
+class Store(context: Context) {
+    private val prefs: SharedPreferences = context.getSharedPreferences("gamevault", Context.MODE_PRIVATE)
+
+    // ----- Pairing ----------------------------------------------------------------
+
+    var credentials: Credentials?
+        get() {
+            val blob = prefs.getString("pairing", null) ?: return null
+            return try {
+                val m = Json.obj(decrypt(blob))
+                Credentials(
+                    deviceId = m.str("deviceId")!!,
+                    token = m.str("token")!!,
+                    fp = m.str("fp")!!,
+                    hosts = m["hosts"].asList().mapNotNull { it as? String },
+                    port = m.long("port")!!.toInt(),
+                    pcName = m.str("pcName") ?: "PC",
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
+        set(c) {
+            if (c == null) {
+                prefs.edit().remove("pairing").apply()
+                return
+            }
+            val json = Json.write(
+                mapOf(
+                    "deviceId" to c.deviceId, "token" to c.token, "fp" to c.fp,
+                    "hosts" to c.hosts, "port" to c.port, "pcName" to c.pcName,
+                ),
+            )
+            prefs.edit().putString("pairing", encrypt(json)).apply()
+        }
+
+    /** Remembers the address that worked last, so the next start is fast. */
+    fun rememberHost(host: String) {
+        val c = credentials ?: return
+        if (c.hosts.firstOrNull() == host) return
+        credentials = c.copy(hosts = listOf(host) + c.hosts.filter { it != host }.take(5))
+    }
+
+    // ----- Preferences ------------------------------------------------------------
+
+    var background: Boolean
+        get() = prefs.getBoolean("background", true)
+        set(v) = prefs.edit().putBoolean("background", v).apply()
+
+    fun notifyEnabled(group: String): Boolean = prefs.getBoolean("notify.$group", true)
+    fun setNotify(group: String, on: Boolean) = prefs.edit().putBoolean("notify.$group", on).apply()
+
+    var mirrorHeight: Int
+        get() = prefs.getInt("mirror.height", 720)
+        set(v) = prefs.edit().putInt("mirror.height", v).apply()
+    var mirrorFps: Int
+        get() = prefs.getInt("mirror.fps", 30)
+        set(v) = prefs.edit().putInt("mirror.fps", v).apply()
+    var mirrorBitrate: Int
+        get() = prefs.getInt("mirror.kbps", 6000)
+        set(v) = prefs.edit().putInt("mirror.kbps", v).apply()
+
+    // ----- Keystore ---------------------------------------------------------------
+
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
+        return gen.generateKey()
+    }
+
+    private fun encrypt(text: String): String {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, key())
+        val out = c.iv + c.doFinal(text.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(out, Base64.NO_WRAP)
+    }
+
+    private fun decrypt(blob: String): String {
+        val raw = Base64.decode(blob, Base64.NO_WRAP)
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, raw, 0, 12))
+        return String(c.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8)
+    }
+
+    companion object {
+        private const val ALIAS = "gamevault-pairing"
+    }
+}

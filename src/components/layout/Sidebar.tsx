@@ -4,6 +4,8 @@ import {
   BarChart3,
   ShieldCheck,
   Workflow,
+  Download,
+  Smartphone,
   Cpu,
   HardDrive,
   Home,
@@ -45,6 +47,8 @@ const main: NavEntry[] = [
 const pc: NavEntry[] = [
   { page: "hardware", label: "nav.hardware", icon: <Cpu /> },
   { page: "storage", label: "nav.storage", icon: <HardDrive /> },
+  { page: "downloads", label: "nav.downloads", icon: <Download /> },
+  { page: "remote", label: "nav.remote", icon: <Smartphone /> },
 ];
 
 /** "Werkzeuge" group: Guardian and Automation (Phase 11). */

@@ -57,6 +57,11 @@ geführt, damit sie nicht mit den abgeschlossenen Phasen 1–9 verwechselt werde
   `automation_runs`. Aktionen sind feste Typen; „Eigener Befehl“ nur lokal angelegt, sichtbar und bei jeder Ausführung
   protokolliert, mit Bestätigung bei kritischen Aktionen. Niemals aus dem Netz oder vom Handy.
 
+> **Stand 0.8.0:** Phase 12 und 13 sind gebaut (Erweiterung Phase 3). Entscheidungen beim Bau: Die Zwischenablage
+> wurde als Austausch Handy ↔ PC in die App eingebaut (statt eines Verlaufsfensters am PC). Die Android-App nutzt
+> klassische Android-Views statt Jetpack Compose (keine Fremdbibliotheken außer dem QR-Scanner) und eine dauerhafte
+> TLS-WebSocket-Verbindung statt WorkManager-Abfragen – so kommen Meldungen sofort.
+
 ### Phase 12 – Clipboard & Download Manager
 - **Clipboard:** Windows-Clipboard-Listener in Rust; respektiert die offiziellen Markierungen
   `ExcludeClipboardContentFromMonitorProcessing` / `CanIncludeInClipboardHistory = 0` (Passwortmanager setzen diese).

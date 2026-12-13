@@ -79,6 +79,13 @@ pub fn quit<R: Runtime>(app: &AppHandle<R>) {
 
 /// Shows a Windows notification if the user allows this kind (`setting`).
 pub fn notify(app: &AppHandle, setting: &str, title: &str, body: &str) {
+    notify_as(app, setting, setting, title, body);
+}
+
+/// Like [`notify`], with a more precise kind for paired phones (e.g. "downloadFailed").
+pub fn notify_as(app: &AppHandle, setting: &str, phone_kind: &str, title: &str, body: &str) {
+    // Paired phones decide themselves which messages they show.
+    crate::remote::notify(phone_kind, title, body);
     if !flag(app, setting) {
         return;
     }
@@ -267,6 +274,7 @@ pub fn notify_guardian(app: &AppHandle, count: usize) {
 
 /// Always shown: the user must see what an automation did (no setting can hide it).
 pub fn notify_automation(app: &AppHandle, title: &str, body: &str) {
+    crate::remote::notify("automation", title, body);
     if let Err(e) = app.notification().builder().title(title).body(body).show() {
         log::info!("notification not shown: {e}");
     }

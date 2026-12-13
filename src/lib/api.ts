@@ -57,6 +57,13 @@ import type {
   SettingKey,
   Settings,
   AchievementCoverage,
+  DownloadItem,
+  MirrorSession,
+  PairingView,
+  RemoteDevice,
+  RemotePermission,
+  RemoteProgram,
+  RemoteStatus,
   AutomationRule,
   AutomationRun,
   AutomationTestResult,
@@ -185,6 +192,37 @@ export const api = {
     call<{ caches: { path: string; exists: boolean; items: number }[]; epicGames: number; matched: number; unmatched: string[]; similar: string[]; addons: number }>("epic_catalog_status"),
   achievementsCoverage: () => call<AchievementCoverage>("achievements_coverage"),
   achievementsImportMissing: (appIds: string[]) => call<number>("achievements_import_missing", { appIds }),
+  // Downloads
+  downloadsList: () => call<DownloadItem[]>("downloads_list"),
+  downloadsAdd: (url: string, name: string | null) => call<number>("downloads_add", { url, name }),
+  downloadsPause: (id: number) => call<void>("downloads_pause", { id }),
+  downloadsResume: (id: number) => call<void>("downloads_resume", { id }),
+  downloadsCancel: (id: number) => call<void>("downloads_cancel", { id }),
+  downloadsPauseAll: () => call<number>("downloads_pause_all"),
+  downloadsResumeAll: () => call<number>("downloads_resume_all"),
+  downloadsRemove: (id: number) => call<void>("downloads_remove", { id }),
+  downloadsClear: () => call<number>("downloads_clear"),
+  downloadsReveal: (id: number) => call<void>("downloads_reveal", { id }),
+  downloadsFolder: () => call<string>("downloads_folder"),
+  // Remote
+  remoteStatus: () => call<RemoteStatus>("remote_status"),
+  remoteSetEnabled: (enabled: boolean) => call<RemoteStatus>("remote_set_enabled", { enabled }),
+  remotePairingStart: () => call<PairingView>("remote_pairing_start"),
+  remotePairingCancel: () => call<void>("remote_pairing_cancel"),
+  remotePairAnswer: (requestId: number, allow: boolean) => call<boolean>("remote_pair_answer", { requestId, allow }),
+  remoteDevices: () => call<RemoteDevice[]>("remote_devices"),
+  remoteDevicePermissions: (id: string, permissions: RemotePermission[]) => call<void>("remote_device_permissions", { id, permissions }),
+  remoteDeviceRename: (id: string, name: string) => call<void>("remote_device_rename", { id, name }),
+  remoteDeviceRemove: (id: string) => call<void>("remote_device_remove", { id }),
+  remotePrograms: () => call<RemoteProgram[]>("remote_programs"),
+  remoteProgramAdd: (name: string, path: string, args: string[]) => call<number>("remote_program_add", { name, path, args }),
+  remoteProgramRemove: (id: number) => call<void>("remote_program_remove", { id }),
+  remotePowerCancel: () => call<void>("remote_power_cancel"),
+  remoteSendTest: () => call<void>("remote_send_test"),
+  mirrorStatus: () => call<MirrorSession | null>("mirror_status"),
+  mirrorDetach: () => call<void>("mirror_detach"),
+  mirrorKeyframe: () => call<void>("mirror_keyframe"),
+  mirrorStop: () => call<void>("mirror_stop"),
   // Guardian
   guardianList: () => call<GuardianApp[]>("guardian_list"),
   guardianSuggestions: () => call<GuardianSuggestion[]>("guardian_suggestions"),
@@ -350,4 +388,17 @@ export async function onEvent<T>(name: string, handler: (payload: T) => void): P
   }
   const { listen } = await import("@tauri-apps/api/event");
   return listen<T>(name, (e) => handler(e.payload));
+}
+
+/** Receives the phone's screen frames (binary) for the Mirror page. */
+export async function mirrorAttach(onFrame: (buf: ArrayBuffer) => void): Promise<MirrorSession | null> {
+  if (!hasBackend) return null;
+  const { Channel, invoke } = await import("@tauri-apps/api/core");
+  const ch = new Channel<unknown>();
+  ch.onmessage = (m) => {
+    if (m instanceof ArrayBuffer) onFrame(m);
+    else if (ArrayBuffer.isView(m)) onFrame(m.buffer.slice(m.byteOffset, m.byteOffset + m.byteLength) as ArrayBuffer);
+    else if (Array.isArray(m)) onFrame(new Uint8Array(m as number[]).buffer);
+  };
+  return invoke<MirrorSession | null>("mirror_attach", { channel: ch });
 }

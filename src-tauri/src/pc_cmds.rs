@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -373,6 +374,7 @@ pub fn start_pc_monitor(app: &AppHandle) {
             let mut last_storage: Option<Instant> = None;
             let mut notified: HashSet<(String, String, String)> = HashSet::new();
             let mut reminded: HashSet<i64> = HashSet::new();
+            let mut health = Health::default();
             let mut last_guardian: Option<Instant> = None;
             // Give the app time to start.
             std::thread::sleep(Duration::from_secs(20));
@@ -401,6 +403,7 @@ pub fn start_pc_monitor(app: &AppHandle) {
                     let _ = hardware::prune_history(&db, int(&m, "hwRetentionDays", 14));
                 }
                 play_reminder(&app, &m, &mut reminded);
+                health.check(&app, &m);
                 if last_guardian
                     .map(|t| t.elapsed() >= Duration::from_secs(3_600))
                     .unwrap_or(true)
@@ -418,6 +421,120 @@ pub fn start_pc_monitor(app: &AppHandle) {
                 std::thread::sleep(Duration::from_secs(5));
             }
         });
+}
+
+/// Games that showed a Windows error report while running (crash suspected).
+static CRASHED: Mutex<Option<HashSet<i64>>> = Mutex::new(None);
+
+/// Watches GPU temperature and game crashes (every 5 s, cheap).
+#[derive(Default)]
+struct Health {
+    hot_count: u32,
+    last_temp_alert: Option<Instant>,
+    procs: Option<gamevault_core::sysinfo::System>,
+}
+
+impl Health {
+    fn check(&mut self, app: &AppHandle, m: &serde_json::Map<String, serde_json::Value>) {
+        // Temperature: 3 readings in a row above the limit, at most every 30 minutes.
+        if flag(m, "tempAlert") {
+            let limit = int(m, "tempLimitC", 85) as f32;
+            let hot = hardware::nvml_live()
+                .into_iter()
+                .find(|g| g.temp_c.map(|t| t >= limit).unwrap_or(false));
+            match hot {
+                Some(g) => {
+                    self.hot_count += 1;
+                    let quiet = self
+                        .last_temp_alert
+                        .map(|t| t.elapsed() < Duration::from_secs(1800))
+                        .unwrap_or(false);
+                    if self.hot_count >= 3 && !quiet {
+                        self.last_temp_alert = Some(Instant::now());
+                        let t = g.temp_c.unwrap_or(limit);
+                        let de = crate::shell::is_german(app);
+                        let (title, body) = if de {
+                            (
+                                "Grafikkarte sehr heiß".to_string(),
+                                format!("{}: {t:.0} °C (Grenze {limit:.0} °C).", g.name),
+                            )
+                        } else {
+                            (
+                                "Graphics card very hot".to_string(),
+                                format!("{}: {t:.0} °C (limit {limit:.0} °C).", g.name),
+                            )
+                        };
+                        crate::shell::notify(app, "tempAlert", &title, &body);
+                    }
+                }
+                None => self.hot_count = 0,
+            }
+        }
+        // Crashes: Windows starts WerFault.exe when a program crashes.
+        let running: Vec<i64> = app
+            .state::<AppState>()
+            .tracker
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .running()
+            .iter()
+            .map(|r| r.game_id)
+            .collect();
+        if running.is_empty() || !cfg!(windows) {
+            self.procs = None;
+            return;
+        }
+        if self.procs.is_none() {
+            self.procs = gamevault_core::sysinfo::System::new().ok();
+        }
+        let Some(sys) = self.procs.as_mut() else {
+            return;
+        };
+        sys.refresh_processes(gamevault_core::sysinfo::ProcessesToUpdate::All, true);
+        let wer = sys.processes().values().any(|p| {
+            p.name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case("werfault.exe")
+        });
+        if wer {
+            let mut c = CRASHED.lock().unwrap_or_else(|p| p.into_inner());
+            c.get_or_insert_with(HashSet::new).extend(running);
+        }
+    }
+}
+
+/// A game ended: if Windows reported an error meanwhile, it probably crashed.
+pub fn on_game_end(app: &AppHandle, game_id: i64) {
+    let crashed = CRASHED
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_mut()
+        .map(|c| c.remove(&game_id))
+        .unwrap_or(false);
+    if !crashed {
+        return;
+    }
+    let Some(db) = app.state::<AppState>().db.clone() else {
+        return;
+    };
+    let title = gamevault_core::services::library::get_game(&db, game_id)
+        .map(|g| g.summary.title)
+        .unwrap_or_default();
+    let de = crate::shell::is_german(app);
+    let (t, b) = if de {
+        (
+            "Spiel abgestürzt?".to_string(),
+            format!(
+                "{title} wurde beendet, kurz nachdem Windows einen Fehlerbericht erstellt hat."
+            ),
+        )
+    } else {
+        (
+            "Game crashed?".to_string(),
+            format!("{title} ended shortly after Windows created an error report."),
+        )
+    };
+    crate::shell::notify(app, "notifyCrash", &t, &b);
 }
 
 /// Reminds once per session after the chosen playtime (0 = off).

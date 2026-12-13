@@ -108,7 +108,8 @@ fn nvml() -> Option<&'static nvml_wrapper::Nvml> {
     .as_ref()
 }
 
-fn nvml_live() -> Vec<GpuLive> {
+/// Live values of NVIDIA GPUs (empty without the NVIDIA driver).
+pub fn nvml_live() -> Vec<GpuLive> {
     use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor};
     let Some(n) = nvml() else { return Vec::new() };
     let count = n.device_count().unwrap_or(0);

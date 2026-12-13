@@ -211,6 +211,9 @@ export type PageName =
   | "storage"
   | "guardian"
   | "automation"
+  | "downloads"
+  | "remote"
+  | "mirror"
   | "settings"
   | "game";
 
@@ -288,6 +291,15 @@ export interface Settings {
   playReminderMinutes: number;
   uiScale: number;
   startPage: "home" | "last" | "library";
+  downloadDir: string | null;
+  downloadParallel: number;
+  downloadLimitKbps: number;
+  notifyDownloads: boolean;
+  remoteEnabled: boolean;
+  remotePort: number;
+  tempAlert: boolean;
+  tempLimitC: number;
+  notifyCrash: boolean;
 }
 
 export type HwWidget = "cpu" | "gpu" | "ram" | "temps" | "cores" | "fps" | "system";
@@ -1049,7 +1061,9 @@ export type Trigger =
   | { type: "processStart"; name: string }
   | { type: "processEnd"; name: string }
   | { type: "storageLow" }
-  | { type: "time"; at: string; days: number[] };
+  | { type: "time"; at: string; days: number[] }
+  | { type: "downloadDone" }
+  | { type: "downloadFailed" };
 
 export type Condition =
   | { type: "cpuAbove"; pct: number }
@@ -1061,7 +1075,9 @@ export type Condition =
   | { type: "processNotRunning"; name: string }
   | { type: "gameRunning"; gameId: number | null }
   | { type: "noGameRunning" }
-  | { type: "timeBetween"; from: string; to: string };
+  | { type: "timeBetween"; from: string; to: string }
+  | { type: "downloadRunning" }
+  | { type: "noDownloadRunning" };
 
 export type Action =
   | { type: "launchApp"; path: string; args: string[] }
@@ -1071,7 +1087,9 @@ export type Action =
   | { type: "powerPlan"; guid: string; name: string }
   | { type: "guardianScan"; appId: number | null; deep: boolean }
   | { type: "openFolder"; path: string }
-  | { type: "runCommand"; program: string; args: string[] };
+  | { type: "runCommand"; program: string; args: string[] }
+  | { type: "pauseDownloads" }
+  | { type: "resumeDownloads" };
 
 export interface RuleBody {
   trigger: Trigger;
@@ -1111,4 +1129,88 @@ export interface PowerPlan {
   guid: string;
   name: string;
   active: boolean;
+}
+
+// ----- Downloads & Remote (Phase 12) --------------------------------------------
+
+export type DownloadStatus = "queued" | "downloading" | "paused" | "done" | "failed" | "cancelled";
+
+export interface DownloadItem {
+  id: number;
+  url: string;
+  fileName: string;
+  targetDir: string;
+  status: DownloadStatus;
+  totalBytes: number | null;
+  doneBytes: number;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+  speed: number;
+  liveDone: number | null;
+}
+
+export interface DownloadProgress {
+  id: number;
+  done: number;
+  total: number | null;
+  speed: number;
+}
+
+export type RemotePermission = "view" | "launch" | "downloads" | "power" | "clipboard" | "mirror";
+export const REMOTE_PERMISSIONS: RemotePermission[] = ["view", "launch", "downloads", "power", "clipboard", "mirror"];
+
+export interface RemoteStatus {
+  running: boolean;
+  port: number | null;
+  fingerprint: string | null;
+  addresses: string[];
+  connected: string[];
+}
+
+export interface RemoteDevice {
+  id: string;
+  name: string;
+  model: string | null;
+  permissions: RemotePermission[];
+  createdAt: string;
+  lastSeen: string | null;
+  lastIp: string | null;
+  online: boolean;
+}
+
+export interface PairingView {
+  uri: string;
+  svg: string;
+  code: string;
+  expiresIn: number;
+  addresses: string[];
+  port: number;
+}
+
+export interface PairRequest {
+  requestId: number;
+  name: string;
+  model: string | null;
+  ip: string;
+}
+
+export interface RemoteProgram {
+  id: number;
+  name: string;
+  path: string;
+  args: string[];
+}
+
+export interface MirrorSession {
+  deviceId: string;
+  deviceName: string;
+  width: number;
+  height: number;
+  fps: number;
+  bitrateKbps: number;
+  seconds: number;
+  bytes: number;
+  frames: number;
 }

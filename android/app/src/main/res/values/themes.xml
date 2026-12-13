@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark GAMEVAULT look; screens are drawn in code (see ui/Ui.kt). -->
+    <style name="Theme.GameVault" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#8B6CFF</item>
+        <item name="android:colorAccent">#8B6CFF</item>
+        <item name="android:windowBackground">#101114</item>
+        <item name="android:statusBarColor">#101114</item>
+        <item name="android:navigationBarColor">#17191E</item>
+        <item name="android:textColorPrimary">#F3F3F5</item>
+        <item name="android:textColorSecondary">#A1A4AE</item>
+        <item name="android:colorBackground">#101114</item>
+    </style>
+</resources>

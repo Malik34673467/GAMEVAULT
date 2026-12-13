@@ -1,0 +1,890 @@
+//! GAMEVAULT REMOTE (desktop side): runs the local, encrypted server the Android
+//! app connects to, manages pairing and devices, answers the phone's requests and
+//! receives the phone's screen.
+//!
+//! Off by default. Every request checks the device's rights; critical actions
+//! (power) are confirmed on the phone and can be cancelled on the PC.
+
+pub mod mirror;
+pub mod server;
+pub mod tls;
+
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use base64::Engine;
+use serde::Serialize;
+use serde_json::{json, Value};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use gamevault_core::models::GameQuery;
+use gamevault_core::services::remote::{self as core_remote, PairingCode, PairingInfo};
+use gamevault_core::services::{hardware, launch, library, storage};
+
+use crate::background::settings_map;
+use crate::state::{payload, ApiResult, AppState};
+use server::{AuthedDevice, Backend, Hub, PairWaiters};
+
+struct Running {
+    hub: Arc<Hub>,
+    shutdown: tokio::sync::watch::Sender<bool>,
+    port: u16,
+    fingerprint: String,
+}
+
+static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
+static PAIRING: Mutex<Option<PairingCode>> = Mutex::new(None);
+static APP: OnceLock<AppHandle> = OnceLock::new();
+
+pub const DEFAULT_PORT: u16 = 47820;
+
+fn hub() -> Option<Arc<Hub>> {
+    RUNNING
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .map(|r| r.hub.clone())
+}
+
+/// Sends an event to subscribed phones (no-op while REMOTE is off).
+pub fn broadcast(topic: &str, perm: &str, d: &Value) {
+    if let Some(h) = hub() {
+        h.broadcast(topic, perm, d);
+    }
+}
+
+/// Sends an event to one phone.
+pub fn broadcast_to(device: &str, e: &str, d: &Value) {
+    if let Some(h) = hub() {
+        h.send_to(device, e, d);
+    }
+}
+
+/// A notification for the phones (they filter by `kind` themselves).
+pub fn notify(kind: &str, title: &str, body: &str) {
+    broadcast(
+        "notify",
+        "view",
+        &json!({ "kind": kind, "title": title, "body": body, "at": unix_now() }),
+    );
+}
+
+/// The running games changed (sent to phones that watch the status).
+pub fn status_changed() {
+    let Some(app) = APP.get() else { return };
+    if hub().map(|h| h.has_topic("status")).unwrap_or(false) {
+        let s = status_json(app);
+        broadcast("status", "view", &s);
+    }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn int(m: &serde_json::Map<String, Value>, k: &str, d: i64) -> i64 {
+    m.get(k).and_then(|v| v.as_i64()).unwrap_or(d)
+}
+
+fn pc_name() -> String {
+    gamevault_core::sysinfo::System::host_name()
+        .ok()
+        .unwrap_or_else(|| "PC".into())
+}
+
+// ----- Lifecycle ------------------------------------------------------------------
+
+/// Starts the server if REMOTE is switched on in the settings.
+pub fn start_if_enabled(app: &AppHandle) {
+    let _ = APP.set(app.clone());
+    let Some(db) = app.state::<AppState>().db.clone() else {
+        return;
+    };
+    if crate::background::flag(&settings_map(&db), "remoteEnabled") {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = start(&app).await {
+                log::warn!("remote: could not start: {e}");
+                let _ = app.emit("gv://remote-error", e);
+            }
+        });
+    }
+}
+
+pub async fn start(app: &AppHandle) -> Result<(), String> {
+    let _ = APP.set(app.clone());
+    if RUNNING.lock().unwrap_or_else(|p| p.into_inner()).is_some() {
+        return Ok(());
+    }
+    let state = app.state::<AppState>();
+    let db = state.db().map_err(|e| e.code)?;
+    let port = int(&settings_map(&db), "remotePort", DEFAULT_PORT as i64).clamp(1024, 65534) as u16;
+    let identity = tls::load_or_create(&state.paths.data_dir.join("remote"))?;
+    let fingerprint = identity.fingerprint();
+    let cfg = identity.server_config()?;
+    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
+        .await
+        .map_err(|e| format!("port_in_use:{port}:{e}"))?;
+    let udp = tokio::net::UdpSocket::bind(("0.0.0.0", port + 1))
+        .await
+        .ok();
+    let hub = Hub::new();
+    let waiters = Arc::new(PairWaiters::default());
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let backend: Arc<dyn Backend> = Arc::new(TauriBackend {
+        app: app.clone(),
+        hub: hub.clone(),
+        waiters: waiters.clone(),
+    });
+    tauri::async_runtime::spawn(server::run(
+        listener,
+        cfg,
+        backend,
+        hub.clone(),
+        waiters,
+        rx.clone(),
+    ));
+    if let Some(u) = udp {
+        let reply = json!({ "v": 1, "port": port, "fp": fingerprint, "pc": pc_name() })
+            .to_string()
+            .into_bytes();
+        tauri::async_runtime::spawn(server::discovery(u, reply, rx.clone()));
+    }
+    tauri::async_runtime::spawn(hw_pusher(hub.clone(), rx));
+    *RUNNING.lock().unwrap_or_else(|p| p.into_inner()) = Some(Running {
+        hub,
+        shutdown: tx,
+        port,
+        fingerprint,
+    });
+    log::info!("remote: listening on port {port}");
+    let _ = app.emit("gv://remote-devices-changed", ());
+    Ok(())
+}
+
+pub fn stop(app: &AppHandle) {
+    if let Some(r) = RUNNING.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        let _ = r.shutdown.send(true);
+        r.hub.disconnect_all();
+    }
+    *PAIRING.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    mirror::end(app, "stopped");
+    let _ = app.emit("gv://remote-devices-changed", ());
+}
+
+/// Live hardware values every 2 s – only while a phone watches them.
+async fn hw_pusher(hub: Arc<Hub>, mut shutdown: tokio::sync::watch::Receiver<bool>) {
+    let mut tick = tokio::time::interval(Duration::from_secs(2));
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {
+                if hub.has_topic("hw") {
+                    if let Ok(Some(v)) = tokio::task::spawn_blocking(hw_json).await {
+                        hub.broadcast("hw", "view", &v);
+                    }
+                }
+            }
+            _ = shutdown.changed() => {
+                if *shutdown.borrow() { break; }
+            }
+        }
+    }
+}
+
+fn hw_json() -> Option<Value> {
+    let mut guard = hardware::shared().lock().unwrap_or_else(|p| p.into_inner());
+    let m = guard.as_mut()?;
+    let s = m.sample();
+    serde_json::to_value(s).ok()
+}
+
+// ----- Backend -------------------------------------------------------------------
+
+struct TauriBackend {
+    app: AppHandle,
+    hub: Arc<Hub>,
+    waiters: Arc<PairWaiters>,
+}
+
+fn authed(d: core_remote::Device) -> AuthedDevice {
+    AuthedDevice {
+        id: d.id,
+        name: d.name,
+        permissions: d.permissions,
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PairRequest {
+    request_id: u64,
+    name: String,
+    model: Option<String>,
+    ip: String,
+}
+
+impl Backend for TauriBackend {
+    fn authenticate(&self, device: &str, token: &str, ip: &str) -> Option<AuthedDevice> {
+        let db = self.app.state::<AppState>().db().ok()?;
+        let d = core_remote::authenticate(&db, device, token)
+            .ok()
+            .flatten()?;
+        let _ = core_remote::touch(&db, &d.id, ip);
+        Some(authed(d))
+    }
+
+    fn pair_begin(
+        &self,
+        code: &str,
+        name: &str,
+        model: Option<&str>,
+        ip: &str,
+    ) -> Result<u64, String> {
+        {
+            let mut p = PAIRING.lock().unwrap_or_else(|x| x.into_inner());
+            let Some(c) = p.as_mut() else {
+                return Err("pairing_closed".into());
+            };
+            if !c.check(code) {
+                if c.expired() {
+                    *p = None;
+                }
+                return Err("wrong_code".into());
+            }
+            // One code, one phone.
+            *p = None;
+        }
+        let (id, rx) = self.hub.new_pair_request();
+        self.waiters.put(id, rx);
+        let req = PairRequest {
+            request_id: id,
+            name: name.chars().filter(|c| !c.is_control()).take(60).collect(),
+            model: model.map(|m| m.chars().filter(|c| !c.is_control()).take(60).collect()),
+            ip: ip.to_string(),
+        };
+        let _ = self.app.emit("gv://remote-pair-request", req);
+        Ok(id)
+    }
+
+    fn pair_finish(
+        &self,
+        name: &str,
+        model: Option<&str>,
+        ip: &str,
+    ) -> Result<(AuthedDevice, String), String> {
+        let db = self.app.state::<AppState>().db().map_err(|e| e.code)?;
+        let (id, token) = core_remote::add_device(&db, name, model).map_err(|e| e.to_string())?;
+        let _ = core_remote::touch(&db, &id, ip);
+        let d = core_remote::device(&db, &id).map_err(|e| e.to_string())?;
+        let _ = self.app.emit("gv://remote-devices-changed", ());
+        Ok((authed(d), token))
+    }
+
+    fn welcome(&self, dev: &AuthedDevice) -> Value {
+        json!({
+            "pc": { "name": pc_name(), "version": self.app.package_info().version.to_string(),
+                    "os": gamevault_core::sysinfo::System::long_os_version().ok() },
+            "device": { "id": dev.id, "name": dev.name },
+            "perms": dev.permissions,
+        })
+    }
+
+    fn handle(&self, dev: &AuthedDevice, method: &str, p: Value) -> Result<Value, String> {
+        handle(&self.app, &self.hub, dev, method, p)
+    }
+
+    fn on_binary(&self, dev: &AuthedDevice, data: &[u8]) {
+        if dev.can("mirror") {
+            mirror::frame(&dev.id, data);
+        }
+    }
+
+    fn on_connect(&self, _dev: &AuthedDevice) {
+        let _ = self.app.emit("gv://remote-devices-changed", ());
+    }
+
+    fn on_disconnect(&self, dev: &AuthedDevice) {
+        if mirror::device() == Some(dev.id.clone()) {
+            mirror::end(&self.app, "disconnected");
+        }
+        let _ = self.app.emit("gv://remote-devices-changed", ());
+    }
+}
+
+fn need(dev: &AuthedDevice, perm: &str) -> Result<(), String> {
+    if dev.can(perm) {
+        Ok(())
+    } else {
+        Err(format!("forbidden:{perm}"))
+    }
+}
+
+fn param_i64(p: &Value, k: &str) -> Result<i64, String> {
+    p.get(k)
+        .and_then(Value::as_i64)
+        .ok_or_else(|| format!("missing:{k}"))
+}
+
+fn param_str<'a>(p: &'a Value, k: &str) -> Result<&'a str, String> {
+    p.get(k)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("missing:{k}"))
+}
+
+fn err(e: gamevault_core::ErrorPayload) -> String {
+    match e.reason {
+        Some(r) => format!("{}:{r}", e.code),
+        None => e.code,
+    }
+}
+
+fn status_json(app: &AppHandle) -> Value {
+    let state = app.state::<AppState>();
+    let running = state
+        .tracker
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .running();
+    let db = state.db.clone();
+    let games: Vec<Value> = running
+        .iter()
+        .map(|r| {
+            let title = db
+                .as_deref()
+                .and_then(|db| library::get_game(db, r.game_id).ok())
+                .map(|g| g.summary.title)
+                .unwrap_or_default();
+            json!({ "gameId": r.game_id, "title": title, "startedAt": r.started_at_unix })
+        })
+        .collect();
+    json!({
+        "pc": pc_name(),
+        "os": gamevault_core::sysinfo::System::long_os_version().ok(),
+        "uptime": gamevault_core::sysinfo::System::uptime().ok(),
+        "version": app.package_info().version.to_string(),
+        "runningGames": games,
+        "downloadsActive": crate::downloads_cmds::manager().map(|m| m.active_count()).unwrap_or(0),
+        "mirroring": mirror::device().is_some(),
+        "now": unix_now(),
+    })
+}
+
+fn handle(
+    app: &AppHandle,
+    hub: &Hub,
+    dev: &AuthedDevice,
+    method: &str,
+    p: Value,
+) -> Result<Value, String> {
+    let state = app.state::<AppState>();
+    let db = || state.db().map_err(err);
+    match method {
+        "status" => {
+            need(dev, "view")?;
+            Ok(status_json(app))
+        }
+        "hw" => {
+            need(dev, "view")?;
+            let info = {
+                let guard = hardware::shared().lock().unwrap_or_else(|x| x.into_inner());
+                guard.as_ref().map(|m| m.info())
+            };
+            Ok(json!({ "info": info, "sample": hw_json() }))
+        }
+        "drives" => {
+            need(dev, "view")?;
+            Ok(json!(storage::drives()))
+        }
+        "processes" => {
+            need(dev, "view")?;
+            let mut src = gamevault_core::tracking::ProcessSource::new().ok_or("unavailable")?;
+            let mut names: Vec<String> = src
+                .snapshot()
+                .into_iter()
+                .filter(|p| p.has_window.unwrap_or(true))
+                .map(|p| p.name)
+                .filter(|n| !n.is_empty())
+                .collect();
+            names.sort_by_key(|n| n.to_lowercase());
+            names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+            // Without window information (not Windows) the list would be every system process.
+            let windows_known = cfg!(windows);
+            Ok(
+                json!({ "programs": names.into_iter().take(80).collect::<Vec<_>>(), "windowsOnly": windows_known }),
+            )
+        }
+        "games" => {
+            need(dev, "view")?;
+            let q: GameQuery =
+                serde_json::from_value(json!({ "installed": true })).map_err(|e| e.to_string())?;
+            let running: Vec<i64> = state
+                .tracker
+                .lock()
+                .unwrap_or_else(|x| x.into_inner())
+                .running()
+                .iter()
+                .map(|r| r.game_id)
+                .collect();
+            let list = library::query_games(&*db()?, &q).map_err(|e| e.to_string())?;
+            Ok(json!(list
+                .into_iter()
+                .map(|g| json!({
+                    "id": g.id, "title": g.title, "platformId": g.platform_id,
+                    "playtimeSeconds": g.playtime_seconds, "lastPlayedAt": g.last_played_at,
+                    "hasCover": g.cover_path.is_some() || g.banner_path.is_some(),
+                    "running": running.contains(&g.id), "favorite": g.is_favorite,
+                }))
+                .collect::<Vec<_>>()))
+        }
+        "cover" => {
+            need(dev, "view")?;
+            let id = param_i64(&p, "id")?;
+            let g = library::get_game(&*db()?, id).map_err(|e| e.to_string())?;
+            let path = g
+                .summary
+                .cover_path
+                .or(g.summary.banner_path)
+                .ok_or("no_cover")?;
+            let jpg = core_remote::cover_thumbnail(Path::new(&path), 240).ok_or("no_cover")?;
+            Ok(json!({ "id": id, "jpeg": base64::engine::general_purpose::STANDARD.encode(jpg) }))
+        }
+        "launchGame" => {
+            need(dev, "launch")?;
+            let id = param_i64(&p, "id")?;
+            let r = launch::launch(&*db()?, &state.launch_guard, id).map_err(|e| e.to_string())?;
+            let _ = app.emit(
+                "gv://remote-action",
+                json!({ "kind": "launchGame", "device": dev.name, "gameId": id }),
+            );
+            Ok(serde_json::to_value(r).unwrap_or(Value::Null))
+        }
+        "programs" => {
+            need(dev, "launch")?;
+            Ok(json!(core_remote::programs(&*db()?)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .map(|p| json!({ "id": p.id, "name": p.name }))
+                .collect::<Vec<_>>()))
+        }
+        "launchProgram" => {
+            need(dev, "launch")?;
+            let prog =
+                core_remote::program(&*db()?, param_i64(&p, "id")?).map_err(|e| e.to_string())?;
+            let path = Path::new(&prog.path);
+            if !path.is_file() {
+                return Err("program_missing".into());
+            }
+            std::process::Command::new(path)
+                .args(&prog.args)
+                .current_dir(path.parent().unwrap_or(Path::new(".")))
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            let _ = app.emit(
+                "gv://remote-action",
+                json!({ "kind": "launchProgram", "device": dev.name, "name": prog.name }),
+            );
+            Ok(json!({ "started": prog.name }))
+        }
+        "power" => {
+            need(dev, "power")?;
+            power(app, param_str(&p, "action")?, &dev.name)
+        }
+        "downloads" => {
+            need(dev, "view")?;
+            Ok(json!(crate::downloads_cmds::list_view(&*db()?)))
+        }
+        "downloadAdd" => {
+            need(dev, "downloads")?;
+            let id = crate::downloads_cmds::add(app, param_str(&p, "url")?, None).map_err(err)?;
+            Ok(json!({ "id": id }))
+        }
+        "downloadPause" | "downloadResume" | "downloadCancel" => {
+            need(dev, "downloads")?;
+            let id = param_i64(&p, "id")?;
+            match method {
+                "downloadPause" => crate::downloads_cmds::pause(app, id),
+                "downloadResume" => crate::downloads_cmds::resume(app, id),
+                _ => crate::downloads_cmds::cancel(app, id),
+            }
+            .map_err(err)?;
+            Ok(json!(true))
+        }
+        "downloadsPauseAll" => {
+            need(dev, "downloads")?;
+            Ok(json!(crate::downloads_cmds::pause_all(app)))
+        }
+        "downloadsResumeAll" => {
+            need(dev, "downloads")?;
+            Ok(json!(crate::downloads_cmds::resume_all(app)))
+        }
+        "clipboardGet" => {
+            need(dev, "clipboard")?;
+            let text = arboard::Clipboard::new()
+                .and_then(|mut c| c.get_text())
+                .unwrap_or_default();
+            Ok(json!({ "text": text.chars().take(100_000).collect::<String>() }))
+        }
+        "clipboardSet" => {
+            need(dev, "clipboard")?;
+            let text = param_str(&p, "text")?;
+            if text.chars().count() > 100_000 {
+                return Err("too_long".into());
+            }
+            arboard::Clipboard::new()
+                .and_then(|mut c| c.set_text(text.to_string()))
+                .map_err(|e| e.to_string())?;
+            let _ = app.emit(
+                "gv://remote-clipboard",
+                json!({ "device": dev.name, "chars": text.chars().count() }),
+            );
+            Ok(json!(true))
+        }
+        "mirrorStart" => {
+            need(dev, "mirror")?;
+            mirror::start(app, dev, &p)
+        }
+        "mirrorStop" => {
+            if mirror::device() == Some(dev.id.clone()) {
+                mirror::end(app, "phone");
+            }
+            Ok(json!(true))
+        }
+        "notifyTest" => {
+            need(dev, "view")?;
+            let de = crate::shell::is_german(app);
+            hub.send_to(
+                &dev.id,
+                "notify",
+                &json!({ "kind": "test", "title": "GAMEVAULT",
+                         "body": if de { "Benachrichtigungen kommen an." } else { "Notifications arrive." },
+                         "at": unix_now() }),
+            );
+            Ok(json!(true))
+        }
+        _ => Err("unknown_method".into()),
+    }
+}
+
+#[cfg(windows)]
+fn shutdown_cmd(args: &[&str]) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let ok = std::process::Command::new("shutdown")
+        .args(args)
+        .creation_flags(0x0800_0000)
+        .status()
+        .map_err(|e| e.to_string())?
+        .success();
+    if ok {
+        Ok(())
+    } else {
+        Err("shutdown_failed".into())
+    }
+}
+
+#[cfg(not(windows))]
+fn shutdown_cmd(_args: &[&str]) -> Result<(), String> {
+    Err("windows_only".into())
+}
+
+pub const POWER_DELAY: u32 = 30;
+
+/// Shutdown/restart after 30 s (cancellable on the PC and the phone).
+fn power(app: &AppHandle, action: &str, by: &str) -> Result<Value, String> {
+    let de = crate::shell::is_german(app);
+    let delay = POWER_DELAY.to_string();
+    let comment = format!("GAMEVAULT REMOTE ({by})");
+    match action {
+        "shutdown" | "restart" => {
+            let flag = if action == "shutdown" { "/s" } else { "/r" };
+            shutdown_cmd(&[flag, "/t", &delay, "/c", &comment])?;
+            let _ = app.emit(
+                "gv://power-pending",
+                json!({ "action": action, "seconds": POWER_DELAY, "device": by }),
+            );
+            let (t, b) = match (action, de) {
+                ("shutdown", true) => (
+                    "PC fährt herunter",
+                    format!("In {POWER_DELAY} Sekunden – ausgelöst von {by}."),
+                ),
+                ("shutdown", false) => (
+                    "PC is shutting down",
+                    format!("In {POWER_DELAY} seconds – started by {by}."),
+                ),
+                (_, true) => (
+                    "PC startet neu",
+                    format!("In {POWER_DELAY} Sekunden – ausgelöst von {by}."),
+                ),
+                (_, false) => (
+                    "PC is restarting",
+                    format!("In {POWER_DELAY} seconds – started by {by}."),
+                ),
+            };
+            notify(
+                if action == "shutdown" {
+                    "pcShutdown"
+                } else {
+                    "pcRestart"
+                },
+                t,
+                &b,
+            );
+            Ok(json!({ "action": action, "seconds": POWER_DELAY }))
+        }
+        "cancel" => {
+            shutdown_cmd(&["/a"])?;
+            let _ = app.emit("gv://power-pending", json!({ "action": "cancel" }));
+            notify(
+                "pcShutdown",
+                if de { "Abgebrochen" } else { "Cancelled" },
+                if de {
+                    "Der PC bleibt an."
+                } else {
+                    "The PC stays on."
+                },
+            );
+            Ok(json!({ "action": "cancel" }))
+        }
+        _ => Err("invalid_action".into()),
+    }
+}
+
+// ----- Commands --------------------------------------------------------------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteStatus {
+    pub running: bool,
+    pub port: Option<u16>,
+    pub fingerprint: Option<String>,
+    pub addresses: Vec<String>,
+    pub connected: Vec<String>,
+}
+
+#[tauri::command]
+pub fn remote_status() -> RemoteStatus {
+    let r = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+    RemoteStatus {
+        running: r.is_some(),
+        port: r.as_ref().map(|r| r.port),
+        fingerprint: r.as_ref().map(|r| r.fingerprint.clone()),
+        addresses: tls::local_addresses(),
+        connected: r.as_ref().map(|r| r.hub.connected()).unwrap_or_default(),
+    }
+}
+
+/// Switches REMOTE on or off (and remembers it).
+#[tauri::command]
+pub async fn remote_set_enabled(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> ApiResult<RemoteStatus> {
+    state
+        .with_db(move |db| {
+            gamevault_core::services::settings::set(db, "remoteEnabled", json!(enabled))
+        })
+        .await?;
+    if enabled {
+        start(&app)
+            .await
+            .map_err(|e| payload("remote_start_failed", None, e))?;
+    } else {
+        stop(&app);
+    }
+    Ok(remote_status())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingView {
+    pub uri: String,
+    pub svg: String,
+    pub code: String,
+    pub expires_in: u64,
+    pub addresses: Vec<String>,
+    pub port: u16,
+}
+
+/// Creates a new one-time pairing code and its QR.
+#[tauri::command]
+pub fn remote_pairing_start() -> ApiResult<PairingView> {
+    let (port, fp) = {
+        let r = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+        let r = r
+            .as_ref()
+            .ok_or_else(|| payload("validation", Some("remote_off"), "remote not running"))?;
+        (r.port, r.fingerprint.clone())
+    };
+    let addresses = tls::local_addresses();
+    if addresses.is_empty() {
+        return Err(payload(
+            "validation",
+            Some("no_network"),
+            "no local network address",
+        ));
+    }
+    let code = PairingCode::new();
+    let info = PairingInfo {
+        v: 1,
+        pc: pc_name(),
+        hosts: addresses.clone(),
+        port,
+        fp,
+        code: code.code.clone(),
+    };
+    let uri = core_remote::pairing_uri(&info);
+    let svg = qrcode::QrCode::with_error_correction_level(uri.as_bytes(), qrcode::EcLevel::M)
+        .map_err(|e| payload("internal", None, e.to_string()))?
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(240, 240)
+        .quiet_zone(true)
+        .dark_color(qrcode::render::svg::Color("#000000"))
+        .light_color(qrcode::render::svg::Color("#ffffff"))
+        .build();
+    let view = PairingView {
+        uri,
+        svg,
+        code: code.code.clone(),
+        expires_in: code.remaining().as_secs(),
+        addresses,
+        port,
+    };
+    *PAIRING.lock().unwrap_or_else(|p| p.into_inner()) = Some(code);
+    Ok(view)
+}
+
+#[tauri::command]
+pub fn remote_pairing_cancel() {
+    *PAIRING.lock().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
+/// The user's answer to "Allow this phone?".
+#[tauri::command]
+pub fn remote_pair_answer(request_id: u64, allow: bool) -> bool {
+    hub()
+        .map(|h| h.answer_pair(request_id, allow))
+        .unwrap_or(false)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceView {
+    #[serde(flatten)]
+    pub device: core_remote::Device,
+    pub online: bool,
+}
+
+#[tauri::command]
+pub async fn remote_devices(state: State<'_, AppState>) -> ApiResult<Vec<DeviceView>> {
+    let online = hub().map(|h| h.connected()).unwrap_or_default();
+    let list = state.with_db(core_remote::devices).await?;
+    Ok(list
+        .into_iter()
+        .map(|d| DeviceView {
+            online: online.contains(&d.id),
+            device: d,
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub async fn remote_device_permissions(
+    state: State<'_, AppState>,
+    id: String,
+    permissions: Vec<String>,
+) -> ApiResult<()> {
+    let (i, p) = (id.clone(), permissions.clone());
+    state
+        .with_db(move |db| core_remote::set_permissions(db, &i, &p))
+        .await?;
+    if let Some(h) = hub() {
+        h.update_permissions(&id, &permissions);
+    }
+    if !permissions.iter().any(|p| p == "mirror") && mirror::device() == Some(id) {
+        if let Some(app) = APP.get() {
+            mirror::end(app, "permission");
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn remote_device_rename(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+) -> ApiResult<()> {
+    state
+        .with_db(move |db| core_remote::rename_device(db, &id, &name))
+        .await
+}
+
+#[tauri::command]
+pub async fn remote_device_remove(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> ApiResult<()> {
+    let i = id.clone();
+    state
+        .with_db(move |db| core_remote::remove_device(db, &i))
+        .await?;
+    if let Some(h) = hub() {
+        h.disconnect(&id);
+    }
+    if mirror::device() == Some(id) {
+        mirror::end(&app, "removed");
+    }
+    let _ = app.emit("gv://remote-devices-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn remote_programs(state: State<'_, AppState>) -> ApiResult<Vec<core_remote::Program>> {
+    state.with_db(core_remote::programs).await
+}
+
+#[tauri::command]
+pub async fn remote_program_add(
+    state: State<'_, AppState>,
+    name: String,
+    path: String,
+    args: Vec<String>,
+) -> ApiResult<i64> {
+    state
+        .with_db(move |db| core_remote::add_program(db, &name, &path, &args))
+        .await
+}
+
+#[tauri::command]
+pub async fn remote_program_remove(state: State<'_, AppState>, id: i64) -> ApiResult<()> {
+    state
+        .with_db(move |db| core_remote::remove_program(db, id))
+        .await
+}
+
+/// Cancels a shutdown/restart that is counting down.
+#[tauri::command]
+pub fn remote_power_cancel(app: AppHandle) -> ApiResult<()> {
+    power(&app, "cancel", "PC")
+        .map(|_| ())
+        .map_err(|e| payload("power_failed", None, e))
+}
+
+#[tauri::command]
+pub fn remote_send_test(app: AppHandle) {
+    let de = crate::shell::is_german(&app);
+    notify(
+        "test",
+        "GAMEVAULT",
+        if de {
+            "Test vom PC – Benachrichtigungen kommen an."
+        } else {
+            "Test from the PC – notifications arrive."
+        },
+    );
+}

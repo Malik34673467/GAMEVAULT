@@ -65,6 +65,15 @@ export const DEFAULT_SETTINGS: Settings = {
   playReminderMinutes: 0,
   uiScale: 100,
   startPage: "last",
+  downloadDir: null,
+  downloadParallel: 2,
+  downloadLimitKbps: 0,
+  notifyDownloads: true,
+  remoteEnabled: false,
+  remotePort: 47820,
+  tempAlert: true,
+  tempLimitC: 85,
+  notifyCrash: true,
 };
 
 /** Settings that the desktop shell (tray, autostart, shortcut) must re-read. */

@@ -1,0 +1,434 @@
+//! GAMEVAULT REMOTE – data side: paired phones, their rights, pairing codes and
+//! the programs a phone may start.
+//!
+//! Security model:
+//! * Pairing needs a one-time code from the QR (valid 2 minutes, a few attempts)
+//!   AND a click on "allow" on the PC.
+//! * A paired phone gets a random 256-bit secret; only its SHA-256 is stored here.
+//! * New phones may only look ("view"); everything else is switched on per device.
+//! * The phone can start only programs from a list that is kept on the PC.
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use rusqlite::{params, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::db::Database;
+use crate::error::{CoreError, CoreResult};
+
+/// Rights a phone can have.
+pub const PERMISSIONS: &[&str] = &[
+    "view",
+    "launch",
+    "downloads",
+    "power",
+    "clipboard",
+    "mirror",
+];
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub model: Option<String>,
+    pub permissions: Vec<String>,
+    pub created_at: String,
+    pub last_seen: Option<String>,
+    pub last_ip: Option<String>,
+}
+
+impl Device {
+    pub fn can(&self, p: &str) -> bool {
+        self.permissions.iter().any(|x| x == p)
+    }
+}
+
+pub fn random_hex(bytes: usize) -> String {
+    let mut buf = vec![0u8; bytes];
+    getrandom::fill(&mut buf).expect("system random generator");
+    buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn hash_token(token: &str) -> String {
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn clean_name(s: &str, max: usize) -> String {
+    s.chars()
+        .filter(|c| !c.is_control())
+        .take(max)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn parse_perms(json: &str) -> Vec<String> {
+    serde_json::from_str::<Vec<String>>(json)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| PERMISSIONS.contains(&p.as_str()))
+        .collect()
+}
+
+fn row(r: &rusqlite::Row) -> rusqlite::Result<Device> {
+    let perms: String = r.get(3)?;
+    Ok(Device {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        model: r.get(2)?,
+        permissions: parse_perms(&perms),
+        created_at: r.get(4)?,
+        last_seen: r.get(5)?,
+        last_ip: r.get(6)?,
+    })
+}
+
+const COLS: &str = "id, name, model, permissions, created_at, last_seen, last_ip";
+
+pub fn devices(db: &Database) -> CoreResult<Vec<Device>> {
+    let conn = db.conn()?;
+    let mut st = conn.prepare(&format!(
+        "SELECT {COLS} FROM remote_devices ORDER BY created_at"
+    ))?;
+    let rows = st.query_map([], row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn device(db: &Database, id: &str) -> CoreResult<Device> {
+    db.conn()?
+        .query_row(
+            &format!("SELECT {COLS} FROM remote_devices WHERE id = ?1"),
+            [id],
+            row,
+        )
+        .optional()?
+        .ok_or_else(|| CoreError::validation("device", "unknown"))
+}
+
+/// Stores a newly paired phone. Returns (device id, secret token for the phone).
+pub fn add_device(db: &Database, name: &str, model: Option<&str>) -> CoreResult<(String, String)> {
+    let name = clean_name(name, 60);
+    let name = if name.is_empty() {
+        "Android".to_string()
+    } else {
+        name
+    };
+    let id = random_hex(8);
+    let token = random_hex(32);
+    let conn = db.conn()?;
+    let count: i64 = conn.query_row("SELECT COUNT(*) FROM remote_devices", [], |r| r.get(0))?;
+    if count >= 20 {
+        return Err(CoreError::validation("device", "too_many"));
+    }
+    conn.execute(
+        "INSERT INTO remote_devices(id, name, model, token_hash) VALUES (?1, ?2, ?3, ?4)",
+        params![
+            id,
+            name,
+            model.map(|m| clean_name(m, 60)),
+            hash_token(&token)
+        ],
+    )?;
+    Ok((id, token))
+}
+
+/// Checks a phone's secret. Returns the device on success.
+pub fn authenticate(db: &Database, device_id: &str, token: &str) -> CoreResult<Option<Device>> {
+    if token.len() != 64 || device_id.len() > 32 {
+        return Ok(None);
+    }
+    let d = db
+        .conn()?
+        .query_row(
+            &format!("SELECT {COLS} FROM remote_devices WHERE id = ?1 AND token_hash = ?2"),
+            params![device_id, hash_token(token)],
+            row,
+        )
+        .optional()?;
+    Ok(d)
+}
+
+pub fn touch(db: &Database, device_id: &str, ip: &str) -> CoreResult<()> {
+    db.conn()?.execute(
+        "UPDATE remote_devices SET last_seen = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), last_ip = ?2 WHERE id = ?1",
+        params![device_id, ip],
+    )?;
+    Ok(())
+}
+
+pub fn set_permissions(db: &Database, device_id: &str, perms: &[String]) -> CoreResult<()> {
+    if perms.iter().any(|p| !PERMISSIONS.contains(&p.as_str())) {
+        return Err(CoreError::validation("permissions", "unknown"));
+    }
+    // "view" is the base right every paired device keeps.
+    let view = "view".to_string();
+    let mut v: Vec<&String> = perms.iter().collect();
+    v.push(&view);
+    v.sort();
+    v.dedup();
+    let n = db.conn()?.execute(
+        "UPDATE remote_devices SET permissions = ?2 WHERE id = ?1",
+        params![device_id, serde_json::to_string(&v)?],
+    )?;
+    if n == 0 {
+        return Err(CoreError::validation("device", "unknown"));
+    }
+    Ok(())
+}
+
+pub fn rename_device(db: &Database, device_id: &str, name: &str) -> CoreResult<()> {
+    let name = clean_name(name, 60);
+    if name.is_empty() {
+        return Err(CoreError::validation("name", "invalid"));
+    }
+    let n = db.conn()?.execute(
+        "UPDATE remote_devices SET name = ?2 WHERE id = ?1",
+        params![device_id, name],
+    )?;
+    if n == 0 {
+        return Err(CoreError::validation("device", "unknown"));
+    }
+    Ok(())
+}
+
+pub fn remove_device(db: &Database, device_id: &str) -> CoreResult<()> {
+    db.conn()?
+        .execute("DELETE FROM remote_devices WHERE id = ?1", [device_id])?;
+    Ok(())
+}
+
+// ----- Pairing codes ------------------------------------------------------------------
+
+/// A one-time pairing code shown in the QR.
+#[derive(Debug, Clone)]
+pub struct PairingCode {
+    pub code: String,
+    created: Instant,
+    attempts: u32,
+}
+
+pub const PAIRING_VALID: Duration = Duration::from_secs(120);
+const PAIRING_ATTEMPTS: u32 = 5;
+
+impl PairingCode {
+    pub fn new() -> Self {
+        Self {
+            code: random_hex(6),
+            created: Instant::now(),
+            attempts: 0,
+        }
+    }
+
+    pub fn expired(&self) -> bool {
+        self.created.elapsed() > PAIRING_VALID || self.attempts >= PAIRING_ATTEMPTS
+    }
+
+    pub fn remaining(&self) -> Duration {
+        PAIRING_VALID.saturating_sub(self.created.elapsed())
+    }
+
+    /// Checks a code from a phone (constant time); wrong codes use up attempts.
+    pub fn check(&mut self, code: &str) -> bool {
+        if self.expired() {
+            return false;
+        }
+        let a = self.code.as_bytes();
+        let b = code.as_bytes();
+        let same =
+            a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0;
+        if !same {
+            self.attempts += 1;
+        }
+        same
+    }
+}
+
+impl Default for PairingCode {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// What the QR contains (as `gamevault://pair?d=<base64url(json)>`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PairingInfo {
+    pub v: u8,
+    pub pc: String,
+    pub hosts: Vec<String>,
+    pub port: u16,
+    /// SHA-256 of the PC's certificate (hex) – the phone trusts only this certificate.
+    pub fp: String,
+    pub code: String,
+}
+
+pub fn pairing_uri(info: &PairingInfo) -> String {
+    use base64::Engine;
+    let json = serde_json::to_vec(info).unwrap_or_default();
+    format!(
+        "gamevault://pair?d={}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json)
+    )
+}
+
+// ----- Programs -----------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Program {
+    pub id: i64,
+    pub name: String,
+    pub path: String,
+    pub args: Vec<String>,
+}
+
+pub fn programs(db: &Database) -> CoreResult<Vec<Program>> {
+    let conn = db.conn()?;
+    let mut st = conn
+        .prepare("SELECT id, name, path, args FROM remote_programs ORDER BY name COLLATE NOCASE")?;
+    let rows = st.query_map([], |r| {
+        let a: String = r.get(3)?;
+        Ok(Program {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            path: r.get(2)?,
+            args: serde_json::from_str(&a).unwrap_or_default(),
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn add_program(db: &Database, name: &str, path: &str, args: &[String]) -> CoreResult<i64> {
+    let name = clean_name(name, 60);
+    let p = Path::new(path);
+    if name.is_empty() {
+        return Err(CoreError::validation("name", "invalid"));
+    }
+    if !p.is_absolute() || !path.to_lowercase().ends_with(".exe") || !p.is_file() {
+        return Err(CoreError::validation("path", "program_missing"));
+    }
+    if args.len() > 20 || args.iter().any(|a| a.len() > 500 || a.contains('\0')) {
+        return Err(CoreError::validation("args", "invalid"));
+    }
+    let conn = db.conn()?;
+    conn.execute(
+        "INSERT INTO remote_programs(name, path, args) VALUES (?1, ?2, ?3)",
+        params![name, path, serde_json::to_string(args)?],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn remove_program(db: &Database, id: i64) -> CoreResult<()> {
+    db.conn()?
+        .execute("DELETE FROM remote_programs WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+pub fn program(db: &Database, id: i64) -> CoreResult<Program> {
+    programs(db)?
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or_else(|| CoreError::not_found("program", id))
+}
+
+/// A small JPEG of a cover for the phone's game list (at most `max_w` pixels wide).
+pub fn cover_thumbnail(path: &Path, max_w: u32) -> Option<Vec<u8>> {
+    let img = image::open(path).ok()?;
+    let img = if img.width() > max_w {
+        img.thumbnail(max_w, max_w * 3)
+    } else {
+        img
+    };
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.to_rgb8()
+        .write_to(&mut out, image::ImageFormat::Jpeg)
+        .ok()?;
+    Some(out.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pairing_tokens_and_rights() {
+        let db = Database::open_in_memory().unwrap();
+        let (id, token) = add_device(&db, "  Pixel 8\u{7}  ", Some("Google Pixel 8")).unwrap();
+        assert_eq!(token.len(), 64);
+        let d = authenticate(&db, &id, &token)
+            .unwrap()
+            .expect("valid token");
+        assert_eq!(d.name, "Pixel 8");
+        assert_eq!(d.permissions, vec!["view"], "new phones may only look");
+        assert!(authenticate(&db, &id, &"0".repeat(64)).unwrap().is_none());
+        assert!(authenticate(&db, "other", &token).unwrap().is_none());
+        set_permissions(&db, &id, &["view".into(), "power".into(), "power".into()]).unwrap();
+        assert!(device(&db, &id).unwrap().can("power"));
+        assert!(set_permissions(&db, &id, &["root".into()]).is_err());
+        rename_device(&db, &id, "Handy").unwrap();
+        remove_device(&db, &id).unwrap();
+        assert!(
+            authenticate(&db, &id, &token).unwrap().is_none(),
+            "removed phones are locked out"
+        );
+        // Only the hash is stored.
+        let raw: i64 = db
+            .conn()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM remote_devices WHERE token_hash = ?1",
+                [&token],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(raw, 0);
+    }
+
+    #[test]
+    fn pairing_code_rules() {
+        let mut c = PairingCode::new();
+        let good = c.code.clone();
+        for _ in 0..4 {
+            assert!(!c.check("000000000000"));
+        }
+        assert!(c.check(&good), "right code after a few wrong ones");
+        let mut c = PairingCode::new();
+        for _ in 0..5 {
+            c.check("x");
+        }
+        assert!(c.expired(), "too many wrong codes end the pairing");
+        let info = PairingInfo {
+            v: 1,
+            pc: "PC".into(),
+            hosts: vec!["192.168.1.5".into()],
+            port: 47820,
+            fp: "ab".into(),
+            code: "c".into(),
+        };
+        assert!(pairing_uri(&info).starts_with("gamevault://pair?d="));
+    }
+
+    #[test]
+    fn program_list_only_takes_real_programs() {
+        let db = Database::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("Discord.exe");
+        std::fs::write(&exe, b"x").unwrap();
+        assert!(add_program(
+            &db,
+            "Script",
+            &dir.path().join("x.bat").to_string_lossy(),
+            &[]
+        )
+        .is_err());
+        let id = add_program(&db, "Discord", &exe.to_string_lossy(), &["--start".into()]).unwrap();
+        assert_eq!(program(&db, id).unwrap().args, vec!["--start"]);
+        remove_program(&db, id).unwrap();
+        assert!(programs(&db).unwrap().is_empty());
+    }
+}
