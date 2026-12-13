@@ -98,8 +98,9 @@ Spiele, die es nicht auf Steam gibt, echte Listen-Virtualisierung für sehr gro�
 
 ## Remote & Downloads (0.8.0)
 
-- **Nur im lokalen Netz.** Außerhalb des WLANs (mobile Daten) gibt es noch keine Verbindung; das Protokoll ist dafür
-  vorbereitet, ein sicherer Weg (z. B. Relay oder VPN) fehlt noch.
+- **Unterwegs (mobile Daten) nur über Tailscale** (seit 0.9.0): Ohne Tailscale auf PC und Handy gibt es außerhalb des
+  WLANs keine Verbindung. Einen eigenen Relay-Server betreibt GAMEVAULT bewusst nicht. Klappt es mit Tailscale nicht,
+  GAMEVAULT in der Windows-Firewall auch für „Öffentliche Netzwerke“ erlauben (das Tailscale-Netz gilt oft als öffentlich).
 - **Benachrichtigungen aufs Handy** kommen nur, solange die App verbunden ist (Hintergrundverbindung an). Es gibt
   bewusst keinen Cloud-Push-Dienst. Manche Handys (Akku-Optimierung, z. B. Xiaomi/Huawei) beenden Hintergrund-Apps
   trotzdem – dann in den Akku-Einstellungen für GAMEVAULT Remote „Nicht optimieren“ wählen.
@@ -121,3 +122,31 @@ Spiele, die es nicht auf Steam gibt, echte Listen-Virtualisierung für sehr gro�
   (v. a. Samsung) noch nicht von mir geprüft. Klappt die Kamera nicht, geht „Ohne Kamera verbinden“ immer.
 - Die Android-App wurde hier typgeprüft und ihre Netzwerkschicht gegen den echten Server getestet; ein Build zur APK
   und der Test auf einem echten Handy passieren erst über GitHub Actions bzw. bei dir.
+
+## Mods, Minecraft, Handy-Erweiterung (0.9.0)
+
+- **Mod-Erkennung** stützt sich auf bekannte Strukturen und Manifeste (Cyberpunk, RDR2, GTA V, Bethesda-Spiele,
+  Stardew/SMAPI, Thunderstore/BepInEx, Factorio, RimWorld, tModLoader, Baldur's Gate 3, Elden Ring, The Witcher 3,
+  Minecraft) und auf Dateinamen. Alles andere landet in „Nicht zugeordnet“. **FOMOD-Installer** werden nicht
+  ausgeführt: GAMEVAULT kopiert alle Dateien, Optionen wählen geht nicht.
+- **Konflikte** erkennt GAMEVAULT nur über gleiche Dateipfade in Mod-Ordnern und doppelte Mod-IDs – nicht, ob zwei
+  Mods sich inhaltlich widersprechen (z. B. Lade-Reihenfolge bei Bethesda-Plugins).
+- **Archive:** ZIP, 7z und RAR (nur entpacken). Passwortgeschützte und mehrteilige RAR-Archive gehen nicht.
+- **Minecraft-Profile direkt starten** geht nur mit Prism, PolyMC, MultiMC und ATLauncher. Bei allen anderen öffnet
+  GAMEVAULT den Launcher, dort wählst du das Profil. Profile, die sich einen Mods-Ordner teilen (z. B. mehrere
+  Profile des offiziellen Launchers in `.minecraft`), lassen sich nicht getrennt verwalten – GAMEVAULT warnt davor.
+  LabyMod, NoRisk, Lunar, Feather und TLauncher haben kein dokumentiertes Profilformat: GAMEVAULT findet deren
+  Mods-Ordner über die Ordnerstruktur. Liegt ein Launcher anders, „Ordner hinzufügen“.
+- **Steam-Abzeichen** gibt es nur über die Steam Web API (Steam speichert sie nicht lokal). Bilder liefert die API
+  nicht, und ob ein Spiel überhaupt Sammelkarten hat, verrät sie nicht.
+- **Handy mit der PC-Maus steuern** braucht die eingeschaltete Bedienungshilfe „GAMEVAULT-Steuerung“ und geht nur,
+  während das Handy seinen Bildschirm teilt. Gesten werden beim Loslassen der Maus ausgeführt (Ziehen sieht man erst
+  danach). Text geht nur in normale Eingabefelder – Tastendrücke in Spielen nicht. Mehrfinger-Gesten nur als Zoom
+  (Strg+Mausrad). Android 13+ verlangt für selbst installierte Apps vorher „Eingeschränkte Einstellungen zulassen“.
+- **PC-Bildschirm aufs Handy** nimmt den Bildschirm mit der klassischen Windows-Methode (GDI) auf: Spiele im
+  exklusiven Vollbild und DRM-geschützte Videos können schwarz erscheinen – Fenster-/randloser Vollbildmodus geht.
+  Kein Ton. Bilder werden als JPEG gesendet (geringe Verzögerung, aber mehr Daten als ein Video-Codec); über mobile
+  Daten „Mobil“-Qualität wählen. Diesen Teil konnte ich hier nicht unter Windows kompilieren – er wird erst beim
+  GitHub-Build und bei dir geprüft.
+- **Dateiübertragung** läuft mit 512-KB-Stücken über die bestehende Verbindung (geprüft mit SHA-256, fortsetzbar).
+  Sehr große Dateien (mehrere GB) dauern entsprechend; maximal 32 GB pro Datei.

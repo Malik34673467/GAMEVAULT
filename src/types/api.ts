@@ -206,6 +206,7 @@ export type PageName =
   | "achievements"
   | "gallery"
   | "mods"
+  | "minecraft"
   | "backups"
   | "hardware"
   | "storage"
@@ -790,6 +791,127 @@ export interface ModEntry {
   sizeBytes: number;
   modifiedAt: string | null;
   notes: string | null;
+  version: string | null;
+  loader: string | null;
+  modId: string | null;
+  dependencies: string[];
+  missingDependencies: string[];
+}
+
+/** Metadata a Minecraft mod file carries (fabric.mod.json, mods.toml, …). */
+export interface JarMeta {
+  loader: string;
+  id: string | null;
+  name: string | null;
+  version: string | null;
+  minecraft: string | null;
+  depends: string[];
+}
+
+export interface ModMeta {
+  loader: string | null;
+  modId: string | null;
+  displayName: string | null;
+  version: string | null;
+  dependencies: string[];
+}
+
+export interface GameCandidate {
+  gameId: number;
+  title: string;
+  confidence: number;
+  reason: string;
+  folderId: number | null;
+  folderLabel: string | null;
+}
+
+export type ModDecision = "auto" | "confirm" | "unknown" | "minecraft";
+
+export interface ModAnalysis {
+  source: string;
+  name: string;
+  kind: "archive" | "folder" | "file";
+  files: number;
+  sizeBytes: number;
+  meta: ModMeta;
+  minecraft: JarMeta | null;
+  detectedGame: string | null;
+  candidates: GameCandidate[];
+  decision: ModDecision;
+  warnings: ("contains_programs" | "fomod" | "game_not_in_library")[];
+}
+
+export interface AnalyzedMod {
+  source: string;
+  analysis: ModAnalysis | null;
+  error: string | null;
+}
+
+export interface InstallReport {
+  placed: { folderId: number; name: string }[];
+  skipped: number;
+}
+
+export interface ModInboxItem {
+  id: number;
+  name: string;
+  path: string;
+  sizeBytes: number;
+  addedAt: string;
+  analysis: ModAnalysis | null;
+}
+
+export interface ModConflict {
+  kind: "file" | "duplicate";
+  path: string;
+  mods: string[];
+}
+
+export interface MinecraftClient {
+  key: string;
+  name: string;
+  exe: string | null;
+  dataDir: string | null;
+  profiles: number;
+}
+
+export interface MinecraftProfile {
+  id: string;
+  client: string;
+  launcher: string;
+  name: string;
+  gameDir: string;
+  modsDir: string | null;
+  version: string | null;
+  loader: string | null;
+  loaderVersion: string | null;
+  lastPlayed: string | null;
+  mods: number;
+  modsEnabled: number;
+  launchDirect: boolean;
+  launchable: boolean;
+  sharedWith: string[];
+}
+
+export interface MinecraftOverview {
+  clients: MinecraftClient[];
+  profiles: MinecraftProfile[];
+}
+
+export interface MinecraftMod {
+  file: string;
+  enabled: boolean;
+  sizeBytes: number;
+  meta: JarMeta | null;
+  issues: ("wrong_loader" | "duplicate")[];
+}
+
+export interface GameBadges {
+  isSteam: boolean;
+  appId: string | null;
+  synced: boolean;
+  syncedAt: string | null;
+  badges: SteamBadge[];
 }
 
 export interface Dlc {
@@ -1159,8 +1281,8 @@ export interface DownloadProgress {
   speed: number;
 }
 
-export type RemotePermission = "view" | "launch" | "downloads" | "power" | "clipboard" | "mirror";
-export const REMOTE_PERMISSIONS: RemotePermission[] = ["view", "launch", "downloads", "power", "clipboard", "mirror"];
+export type RemotePermission = "view" | "launch" | "close" | "downloads" | "power" | "clipboard" | "mirror" | "files" | "settings" | "screen";
+export const REMOTE_PERMISSIONS: RemotePermission[] = ["view", "launch", "close", "downloads", "power", "clipboard", "mirror", "files", "settings", "screen"];
 
 export interface RemoteStatus {
   running: boolean;
@@ -1168,6 +1290,8 @@ export interface RemoteStatus {
   fingerprint: string | null;
   addresses: string[];
   connected: string[];
+  /** The PC's Tailscale address (for mobile data), if Tailscale runs. */
+  tailscale: string | null;
 }
 
 export interface RemoteDeviceSettings {
@@ -1223,6 +1347,20 @@ export interface RemoteProgram {
   name: string;
   path: string;
   args: string[];
+}
+
+export interface RemoteTransfer {
+  id: string;
+  deviceId: string;
+  direction: "up" | "down";
+  name: string;
+  size: number;
+  sha256: string | null;
+  done: number;
+  state: "running" | "complete" | "failed" | "cancelled";
+  path: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface MirrorSession {

@@ -14,6 +14,7 @@ import android.widget.Toast
 import com.gamevault.remote.App
 import com.gamevault.remote.MainActivity
 import com.gamevault.remote.S
+import com.gamevault.remote.net.asList
 import com.gamevault.remote.net.asMap
 import com.gamevault.remote.net.str
 
@@ -100,11 +101,15 @@ object Sheets {
             toast(act, S.t("Dieses Handy darf den PC nicht ausschalten – am PC unter Remote freigeben.", "This phone may not switch the PC off – allow it on the PC under Remote."))
             return
         }
-        val items = arrayOf(S.t("Herunterfahren", "Shut down"), S.t("Neu starten", "Restart"), S.t("Geplantes Ausschalten abbrechen", "Cancel scheduled shutdown"))
+        val items = arrayOf(S.t("Herunterfahren", "Shut down"), S.t("Neu starten", "Restart"), S.t("PC sperren", "Lock PC"), S.t("Geplantes Ausschalten abbrechen", "Cancel scheduled shutdown"))
         AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(App.instance.pcName())
             .setItems(items) { _, which ->
-                val action = listOf("shutdown", "restart", "cancel")[which]
+                val action = listOf("shutdown", "restart", "lock", "cancel")[which]
+                if (action == "lock") {
+                    client.request("lockPc") { r -> toast(act, if (r.ok) S.t("PC gesperrt", "PC locked") else S.error(r.error)) }
+                    return@setItems
+                }
                 if (action == "cancel") {
                     client.request("power", mapOf("action" to "cancel")) { r -> toast(act, if (r.ok) S.t("Abgebrochen – der PC bleibt an.", "Cancelled – the PC stays on.") else S.error(r.error)) }
                     return@setItems
@@ -120,6 +125,41 @@ object Sheets {
                     .setNegativeButton(S.t("Abbrechen", "Cancel"), null)
                     .show()
             }
+            .show()
+    }
+
+    /** Closes a running game: first politely (like clicking X), force only after asking. */
+    fun closeGame(act: MainActivity, id: Long, title: String) {
+        val client = App.instance.client
+        if (!client.can("close")) {
+            toast(act, S.t("Dieses Handy darf keine Spiele schließen – am PC unter Remote freigeben.", "This phone may not close games – allow it on the PC under Remote."))
+            return
+        }
+        AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(S.t("$title schließen?", "Close $title?"))
+            .setMessage(S.t("Das Spiel wird gebeten, sich zu beenden – wie beim Klick auf X. Speichere vorher, wenn das Spiel nicht automatisch speichert.", "The game is asked to quit – like clicking X. Save first if the game does not save automatically."))
+            .setPositiveButton(S.t("Schließen", "Close")) { _, _ ->
+                client.request("closeGame", mapOf("id" to id, "force" to false)) { r ->
+                    if (!r.ok) { toast(act, S.error(r.error)); return@request }
+                    toast(act, S.t("$title wird geschlossen …", "Closing $title …"))
+                    // Still running after 10 s → offer to force it.
+                    act.contentRoot.postDelayed({
+                        client.request("status") { s ->
+                            val still = s.data.asMap()["runningGames"].asList().any { (it.asMap()["gameId"] as? Number)?.toLong() == id }
+                            if (!still) return@request
+                            AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                                .setTitle(S.t("$title reagiert nicht", "$title does not respond"))
+                                .setMessage(S.t("Erzwingen beendet das Spiel sofort. Nicht gespeicherter Fortschritt geht verloren.", "Forcing ends the game right away. Unsaved progress is lost."))
+                                .setPositiveButton(S.t("Erzwingen", "Force")) { _, _ ->
+                                    client.request("closeGame", mapOf("id" to id, "force" to true)) { f -> toast(act, if (f.ok) S.t("Beendet", "Ended") else S.error(f.error)) }
+                                }
+                                .setNegativeButton(S.t("Warten", "Wait"), null)
+                                .show()
+                        }
+                    }, 10_000)
+                }
+            }
+            .setNegativeButton(S.t("Abbrechen", "Cancel"), null)
             .show()
     }
 

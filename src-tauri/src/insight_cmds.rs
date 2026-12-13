@@ -75,6 +75,17 @@ pub async fn steam_profile(
     state.with_db(achievements::steam_profile).await
 }
 
+/// Steam badges of one game (from the last Steam Web API sync).
+#[tauri::command]
+pub async fn game_badges(
+    state: State<'_, AppState>,
+    game_id: i64,
+) -> ApiResult<achievements::GameBadges> {
+    state
+        .with_db(move |db| achievements::game_badges(db, game_id))
+        .await
+}
+
 #[tauri::command]
 pub async fn achievements_for_game(
     state: State<'_, AppState>,

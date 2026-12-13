@@ -169,6 +169,7 @@ class DashboardScreen(act: MainActivity) : Screen(act) {
                     addView(act.text(g.str("title") ?: "?", 17f, C.fg, true), lp(top = act.dp(6)))
                     if (since != null) addView(act.hint(S.t("seit ${formatDuration(since)}", "for ${formatDuration(since)}")))
                 }, lp(0, WRAP, weight = 1f))
+                if (client.can("close")) addView(act.button(S.t("Schließen", "Close"), Style.GHOST) { Sheets.closeGame(act, id, g.str("title") ?: "?") }.apply { minHeight = act.dp(36) })
             }, lp(top = act.dp(8)))
         }
         val dl = s.long("downloadsActive") ?: 0

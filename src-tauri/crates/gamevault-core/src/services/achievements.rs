@@ -430,6 +430,69 @@ pub fn steam_profile(db: &Database) -> CoreResult<Option<SteamProfile>> {
     }))
 }
 
+/// Steam badges of one game (trading-card badge levels 1–5 and the foil badge).
+///
+/// Steam keeps badges only on its servers – there are no local files with badge data –
+/// so the source is the Steam Web API sync (needs the user's own key).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameBadges {
+    /// Only Steam games can have badges.
+    pub is_steam: bool,
+    pub app_id: Option<String>,
+    /// Has the profile ever been synced? (Without a sync nothing can be said.)
+    pub synced: bool,
+    pub synced_at: Option<String>,
+    pub badges: Vec<BadgeRow>,
+}
+
+pub fn game_badges(db: &Database, game_id: i64) -> CoreResult<GameBadges> {
+    let conn = db.conn()?;
+    let app_id: Option<String> = conn
+        .query_row(
+            "SELECT platform_game_id FROM games WHERE id = ?1 AND platform_id = 'steam'",
+            [game_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    let synced_at: Option<String> = conn
+        .query_row(
+            "SELECT updated_at FROM steam_profile WHERE id = 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let mut badges = Vec::new();
+    if let Some(app) = &app_id {
+        let mut stmt = conn.prepare(
+            "SELECT badge_id, app_id, level, xp, completed_at, foil FROM steam_badges
+             WHERE app_id = ?1 ORDER BY foil, level DESC",
+        )?;
+        badges = stmt
+            .query_map([app], |r| {
+                Ok(BadgeRow {
+                    badge_id: r.get(0)?,
+                    app_id: r.get(1)?,
+                    game_id: Some(game_id),
+                    game_title: None,
+                    level: r.get(2)?,
+                    xp: r.get(3)?,
+                    completed_at: r.get(4)?,
+                    foil: r.get::<_, i64>(5)? == 1,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+    }
+    Ok(GameBadges {
+        is_steam: app_id.is_some(),
+        app_id,
+        synced: synced_at.is_some(),
+        synced_at,
+        badges,
+    })
+}
+
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncReport {
@@ -525,6 +588,48 @@ mod tests {
     use super::*;
     use crate::http::mock::MockHttp;
     use serde_json::json;
+
+    #[test]
+    fn badges_per_game() {
+        let db = Database::open_in_memory().unwrap();
+        db.conn()
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO games(id, title, sort_title, platform_id, platform_game_id) VALUES (1, 'Portal 2', 'p', 'steam', '620');
+                 INSERT INTO games(id, title, sort_title, platform_id) VALUES (2, 'Own Game', 'o', 'manual');",
+            )
+            .unwrap();
+        let empty = game_badges(&db, 1).unwrap();
+        assert!(empty.is_steam && !empty.synced && empty.badges.is_empty());
+        let b = |app: Option<&str>, level, foil| steam_web::WebBadge {
+            badge_id: 1,
+            app_id: app.map(str::to_string),
+            level,
+            xp: 100 * level,
+            completed_at: Some(1_700_000_000),
+            foil,
+        };
+        store_badges(
+            &db,
+            &steam_web::WebBadges {
+                level: 10,
+                badges: vec![
+                    b(Some("620"), 3, false),
+                    b(Some("620"), 1, true),
+                    b(Some("400"), 5, false),
+                    b(None, 1, false),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let g = game_badges(&db, 1).unwrap();
+        assert!(g.synced);
+        assert_eq!(g.badges.len(), 2);
+        assert_eq!((g.badges[0].level, g.badges[0].foil), (3, false));
+        assert!(g.badges[1].foil);
+        assert!(!game_badges(&db, 2).unwrap().is_steam);
+    }
 
     fn ach(name: &str, unlocked: bool, at: Option<i64>) -> WebAchievement {
         WebAchievement {

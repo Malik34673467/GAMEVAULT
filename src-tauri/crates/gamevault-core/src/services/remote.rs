@@ -22,10 +22,18 @@ use crate::error::{CoreError, CoreResult};
 pub const PERMISSIONS: &[&str] = &[
     "view",
     "launch",
+    // Close running games (graceful first, forced only on request).
+    "close",
     "downloads",
     "power",
     "clipboard",
     "mirror",
+    // Send files to the PC and read the shared folder.
+    "files",
+    // Change a few selected GAMEVAULT settings and run modules (backups, Guardian, rules).
+    "settings",
+    // Watch the PC screen on the phone.
+    "screen",
 ];
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -526,6 +534,47 @@ pub fn program(db: &Database, id: i64) -> CoreResult<Program> {
 }
 
 /// A small JPEG of a cover for the phone's game list (at most `max_w` pixels wide).
+/// Processes that belong to a game: its exe or anything started from its install folder.
+pub fn game_pids(
+    db: &Database,
+    game_id: i64,
+    procs: &[crate::tracking::Proc],
+) -> CoreResult<Vec<u32>> {
+    let (install, exe): (Option<String>, Option<String>) = db
+        .conn()?
+        .query_row(
+            "SELECT install_path, executable_path FROM installations WHERE game_id = ?1",
+            [game_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .unwrap_or((None, None));
+    let norm = |p: &str| p.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    let exe = exe.filter(|e| !e.trim().is_empty()).map(|e| norm(&e));
+    // A folder is only used when it is specific (not a drive root or a short path).
+    let dir = install
+        .filter(|d| d.trim().len() > 6)
+        .map(|d| norm(&d) + "\\")
+        .or_else(|| {
+            exe.as_ref()
+                .and_then(|e| e.rsplit_once('\\').map(|(d, _)| d.to_string() + "\\"))
+                .filter(|d| d.len() > 7)
+        });
+    if exe.is_none() && dir.is_none() {
+        return Err(CoreError::validation("game", "no_install"));
+    }
+    Ok(procs
+        .iter()
+        .filter(|p| {
+            p.exe.as_deref().map(norm).is_some_and(|pe| {
+                exe.as_ref() == Some(&pe)
+                    || dir.as_ref().is_some_and(|d| pe.starts_with(d.as_str()))
+            })
+        })
+        .map(|p| p.pid)
+        .collect())
+}
+
 pub fn cover_thumbnail(path: &Path, max_w: u32) -> Option<Vec<u8>> {
     let img = image::open(path).ok()?;
     let img = if img.width() > max_w {
@@ -543,6 +592,38 @@ pub fn cover_thumbnail(path: &Path, max_w: u32) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_processes_of_a_game() {
+        let db = Database::open_in_memory().unwrap();
+        db.conn()
+            .unwrap()
+            .execute_batch(
+                r"INSERT INTO games(id, title, sort_title, platform_id) VALUES (1, 'Cyberpunk', 'c', 'manual'), (2, 'X', 'x', 'manual');
+                 INSERT INTO installations(game_id, install_path, executable_path) VALUES
+                   (1, 'D:\Games\Cyberpunk 2077', 'D:\Games\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe'),
+                   (2, NULL, NULL);",
+            )
+            .unwrap();
+        let p = |pid, exe: Option<&str>| crate::tracking::Proc {
+            pid,
+            exe: exe.map(str::to_string),
+            name: String::new(),
+            has_window: None,
+        };
+        let procs = vec![
+            p(
+                10,
+                Some(r"D:\Games\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe"),
+            ),
+            p(11, Some(r"d:/games/cyberpunk 2077/red4ext/helper.exe")),
+            p(12, Some(r"D:\Games\Cyberpunk 2077 Mods\other.exe")),
+            p(13, None),
+            p(14, Some(r"C:\Windows\explorer.exe")),
+        ];
+        assert_eq!(game_pids(&db, 1, &procs).unwrap(), vec![10, 11]);
+        assert!(game_pids(&db, 2, &procs).is_err());
+    }
 
     #[test]
     fn pairing_tokens_and_rights() {

@@ -46,6 +46,8 @@ class MainActivity : Activity() {
     private var pairScreen: PairScreen? = null
     private var screens: List<Triple<String, Ic, Screen>> = emptyList()
     private var current: Screen? = null
+    /** A page opened from a tab (Files, PC modules) – Back returns to the tab. */
+    private var page: Screen? = null
     private var tab = 0
 
     private val stateListener = object : RemoteClient.Listener {
@@ -72,11 +74,49 @@ class MainActivity : Activity() {
             link?.let { pairScreen?.pairWith(it) }
         } else {
             showMain()
+            openFromIntent(intent)
         }
+    }
+
+    private fun openFromIntent(i: Intent?) {
+        when (i?.getStringExtra("open")) {
+            "files" -> openPage(com.gamevault.remote.ui.FilesScreen(this))
+            "control" -> RemoteControl.askFromActivity(this)
+        }
+    }
+
+    fun openPage(s: Screen) {
+        if (screens.isEmpty()) return
+        current?.hide()
+        page = s
+        current = s
+        content.removeAllViews()
+        content.addView(s.root, FrameLayout.LayoutParams(MATCH, MATCH))
+        s.show()
+    }
+
+    fun closePage() {
+        if (page == null) return
+        page = null
+        selectTab(tab)
+    }
+
+    @Deprecated("Back handling of the platform")
+    override fun onBackPressed() {
+        if (page != null) closePage() else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
+    /** System file picker; the chosen file is sent to the PC. */
+    fun pickFileForUpload() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        @Suppress("DEPRECATION")
+        startActivityForResult(i, REQ_UPLOAD)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.getStringExtra("open") != null && screens.isNotEmpty()) { openFromIntent(intent); return }
         val link = intent.data?.toString() ?: return
         if (link.startsWith("gamevault://pair")) {
             showPairing()
@@ -134,7 +174,7 @@ class MainActivity : Activity() {
         bannerText = text("", 13f, C.fg2)
         banner.addView(bannerText, lp(0, WRAP, weight = 1f))
         banner.addView(button(S.t("Erneut versuchen", "Retry"), Style.GHOST) {
-            if (App.instance.client.state == RemoteClient.State.DENIED) {
+            if (App.instance.client.state == RemoteClient.State.DENIED || App.instance.client.state == RemoteClient.State.CERT_CHANGED) {
                 App.instance.unpair()
                 showPairing()
             } else if (App.instance.pausedByPc) {
@@ -184,6 +224,7 @@ class MainActivity : Activity() {
     fun selectTab(i: Int) {
         if (screens.isEmpty()) return
         tab = i
+        page = null
         current?.hide()
         val s = screens[i].third
         current = s
@@ -207,9 +248,13 @@ class MainActivity : Activity() {
             RemoteClient.State.CONNECTING -> S.t("Verbinde mit $pc …", "Connecting to $pc …")
             RemoteClient.State.OFFLINE -> if (App.instance.pausedByPc) S.t("Vom PC getrennt.", "Disconnected by the PC.") else S.t("$pc nicht erreichbar – PC an und im gleichen WLAN?", "$pc not reachable – PC on and on the same Wi-Fi?")
             RemoteClient.State.DENIED -> S.t("Der PC kennt dieses Handy nicht mehr. Bitte neu koppeln.", "The PC no longer knows this phone. Please pair again.")
+            RemoteClient.State.CERT_CHANGED -> S.t(
+                "$pc hat ein neues Sicherheitszertifikat (neu eingerichtet?). Bitte neu koppeln – der PC erkennt dieses Handy wieder, Name und Rechte bleiben.",
+                "$pc has a new security certificate (set up again?). Please pair again – the PC recognises this phone, name and rights stay.",
+            )
             RemoteClient.State.ONLINE -> ""
         }
-        bannerText.setTextColor(if (state == RemoteClient.State.DENIED) C.danger else C.fg2)
+        bannerText.setTextColor(if (state == RemoteClient.State.DENIED || state == RemoteClient.State.CERT_CHANGED) C.danger else C.fg2)
     }
 
     // ----- QR, screen capture, permissions ------------------------------------------
@@ -268,6 +313,16 @@ class MainActivity : Activity() {
             }
             return
         }
+        if (requestCode == REQ_UPLOAD) {
+            if (resultCode == RESULT_OK && data != null) {
+                val uris = buildList {
+                    data.clipData?.let { c -> for (k in 0 until c.itemCount) add(c.getItemAt(k).uri) }
+                    if (isEmpty()) data.data?.let { add(it) }
+                }
+                uris.forEach { Transfers.upload(it) }
+            }
+            return
+        }
         if (requestCode == REQ_SCAN) {
             val text = data?.getStringExtra(ScanActivity.EXTRA_TEXT)
             when {
@@ -285,5 +340,6 @@ class MainActivity : Activity() {
         private const val REQ_NOTIFY = 42
         private const val REQ_AUDIO = 43
         private const val REQ_SCAN = 44
+        private const val REQ_UPLOAD = 45
     }
 }

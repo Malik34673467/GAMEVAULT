@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api } from "../lib/api";
+import { api, onEvent } from "../lib/api";
 import type { SettingKey, Settings } from "../types/api";
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -119,3 +119,8 @@ export const useSettings = create<SettingsState>((set, get) => ({
 }));
 
 export const useSetting = <K extends SettingKey>(key: K): Settings[K] => useSettings((s) => s.values[key]);
+
+// A paired phone changed a setting (Remote → PC modules): show it right away.
+void onEvent<{ key: SettingKey; value: unknown }>("gv://settings-changed", (e) => {
+  useSettings.setState((s) => ({ values: { ...s.values, [e.key]: e.value } }));
+}).catch(() => undefined);

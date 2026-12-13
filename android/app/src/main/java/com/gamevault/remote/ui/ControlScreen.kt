@@ -54,11 +54,16 @@ class ControlScreen(act: MainActivity) : Screen(act) {
 
     private fun showFilters() {
         filterRow.removeAllViews()
-        val opts = listOf("all" to S.t("Alle", "All"), "fav" to S.t("Favoriten", "Favourites"), "recent" to S.t("Zuletzt gespielt", "Recently played"))
+        val opts = listOf("all" to S.t("Installiert", "Installed"), "fav" to S.t("Favoriten", "Favourites"), "recent" to S.t("Zuletzt gespielt", "Recently played"), "library" to S.t("Ganze Bibliothek", "Whole library"))
         for ((id, label) in opts) {
             val on = id == filter
             filterRow.addView(act.chip(label, if (on) Color.WHITE else C.fg2, if (on) C.accent else C.elevated).apply {
-                setOnClickListener { filter = id; showFilters(); showGames() }
+                setOnClickListener {
+                    val reloadNeeded = (id == "library") != (filter == "library")
+                    filter = id
+                    showFilters()
+                    if (reloadNeeded) reload() else showGames()
+                }
             }, LinearLayout.LayoutParams(WRAP, WRAP).apply { rightMargin = act.dp(8) })
         }
     }
@@ -86,7 +91,7 @@ class ControlScreen(act: MainActivity) : Screen(act) {
                 programBox.addView(HorizontalScrollView(act).apply { isHorizontalScrollBarEnabled = false; addView(row) })
             }
         }
-        call("games") { d ->
+        call("games", mapOf("all" to (filter == "library"))) { d ->
             games = d.asList().map { it.asMap() }
             showGames()
         }
@@ -149,7 +154,11 @@ class ControlScreen(act: MainActivity) : Screen(act) {
         })
         addView(act.text(title, 13f, C.fg, true).apply { maxLines = 2 }, lp(top = act.dp(6)))
         val pt = g.long("playtimeSeconds") ?: 0
-        addView(act.hint(listOfNotNull(g.str("platformId")?.replaceFirstChar { it.uppercase() }, if (pt > 0) formatDuration(pt) else null).joinToString(" · ")))
+        addView(act.hint(listOfNotNull(
+            g.str("platformId")?.replaceFirstChar { it.uppercase() },
+            if (pt > 0) formatDuration(pt) else null,
+            if (g["installed"] == false) S.t("nicht installiert", "not installed") else null,
+        ).joinToString(" · ")))
         setOnClickListener { details(g) }
     }
 
@@ -168,13 +177,17 @@ class ControlScreen(act: MainActivity) : Screen(act) {
                 addView(act.hint(g.str("platformId")?.replaceFirstChar { it.uppercase() } ?: ""), lp(top = act.dp(4)))
                 addView(act.text(S.t("Spielzeit: ", "Playtime: ") + (if (pt > 0) formatDuration(pt) else "–"), 13.5f, C.fg2), lp(top = act.dp(10)))
                 if (g.bool("running")) addView(act.statusPill(S.t("Läuft gerade", "Running now"), C.success), lp(WRAP, WRAP, top = act.dp(10)))
+                if (g["installed"] == false) addView(act.statusPill(S.t("Nicht installiert", "Not installed"), C.muted), lp(WRAP, WRAP, top = act.dp(10)))
             }, lp(0, WRAP, weight = 1f))
         }
         val b = AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert).setView(act.vbox(20) { addView(box) })
-        if (client.can("launch") && !g.bool("running")) {
+        if (client.can("launch") && !g.bool("running") && g["installed"] != false) {
             b.setPositiveButton(S.t("Auf dem PC spielen", "Play on PC")) { _, _ ->
                 call("launchGame", mapOf("id" to id)) { toast(S.t("$title wird gestartet", "Starting $title")) }
             }
+        }
+        if (g.bool("running") && client.can("close")) {
+            b.setPositiveButton(S.t("Spiel schließen", "Close game")) { _, _ -> Sheets.closeGame(act, id, title) }
         }
         b.setNegativeButton(S.t("Schließen", "Close"), null).show()
     }

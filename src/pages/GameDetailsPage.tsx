@@ -33,6 +33,7 @@ import { GameCard } from "../components/games/GameCard";
 import { GameCover } from "../components/games/GameCover";
 const StatsTab = lazy(() => import("../components/games/StatsTab").then((m) => ({ default: m.StatsTab })));
 import { ChallengeList, GameAchievements } from "../components/insights/AchievementParts";
+import { GameBadgesCard } from "../components/insights/GameBadgesCard";
 import { useTracking } from "../stores/tracking";
 import { Button, IconButton } from "../components/ui/Button";
 import { Badge, EmptyState, Skeleton } from "../components/ui/Feedback";
@@ -256,6 +257,7 @@ function AchievementsTab({ game }: { game: GameDetails }) {
   return (
     <div className="space-y-8 pb-10">
       {keySet != null && <GameAchievements game={game} apiKeySet={keySet} />}
+      {game.platformId === "steam" && keySet != null && <GameBadgesCard gameId={game.id} apiKeySet={keySet} />}
       <ChallengeList gameId={game.id} />
     </div>
   );

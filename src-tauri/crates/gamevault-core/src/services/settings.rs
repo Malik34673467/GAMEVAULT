@@ -15,6 +15,7 @@ pub const PAGES: &[&str] = &[
     "achievements",
     "gallery",
     "mods",
+    "minecraft",
     "hardware",
     "storage",
     "guardian",

@@ -11,6 +11,7 @@ mod downloads_cmds;
 mod guardian_cmds;
 mod insight_cmds;
 mod media_cmds;
+mod minecraft_cmds;
 mod pc_cmds;
 mod platform_cmds;
 pub mod remote;
@@ -179,6 +180,7 @@ pub fn run() {
             insight_cmds::achievements_overview,
             insight_cmds::achievements_for_game,
             insight_cmds::steam_profile,
+            insight_cmds::game_badges,
             insight_cmds::dlcs_for_game,
             insight_cmds::dlc_open_store,
             insight_cmds::achievements_sync,
@@ -229,6 +231,14 @@ pub fn run() {
             downloads_cmds::downloads_reveal,
             downloads_cmds::downloads_folder,
             remote::remote_status,
+            remote::remote_transfers,
+            remote::remote_control,
+            remote::remote_screen_status,
+            remote::remote_screen_stop,
+            remote::remote_control_input,
+            remote::remote_transfer_cancel,
+            remote::remote_send_files,
+            remote::remote_open_folder,
             remote::remote_set_enabled,
             remote::remote_pairing_start,
             remote::remote_pairing_cancel,
@@ -311,6 +321,23 @@ pub fn run() {
             saves_cmds::mods_detect,
             saves_cmds::mod_set_enabled,
             saves_cmds::mods_install,
+            saves_cmds::mods_analyze,
+            saves_cmds::mods_import,
+            saves_cmds::mods_inbox_add,
+            saves_cmds::mods_inbox_list,
+            saves_cmds::mods_inbox_assign,
+            saves_cmds::mods_inbox_remove,
+            saves_cmds::mods_conflicts,
+            minecraft_cmds::minecraft_overview,
+            minecraft_cmds::minecraft_mods,
+            minecraft_cmds::minecraft_set_mods_enabled,
+            minecraft_cmds::minecraft_install_mods,
+            minecraft_cmds::minecraft_remove_mod,
+            minecraft_cmds::minecraft_launch,
+            minecraft_cmds::minecraft_open_folder,
+            minecraft_cmds::minecraft_dirs,
+            minecraft_cmds::minecraft_dir_add,
+            minecraft_cmds::minecraft_dir_remove,
             saves_cmds::mod_remove,
             saves_cmds::mod_notes,
         ])

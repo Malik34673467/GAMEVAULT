@@ -48,6 +48,20 @@ data class Credentials(
 
 class PairingFailed(val reason: String) : IOException(reason)
 
+/** The paired PC now shows a different certificate. */
+class CertChanged : IOException("certificate changed")
+
+/** Did the TLS handshake fail because the certificate is not the paired one? */
+fun isPinMismatch(e: Throwable): Boolean {
+    var t: Throwable? = e
+    var depth = 0
+    while (t != null && depth++ < 8) {
+        if (t is java.security.cert.CertificateException && t.message?.contains("does not match") == true) return true
+        t = t.cause
+    }
+    return false
+}
+
 data class FoundPc(val host: String, val port: Int, val fp: String, val pc: String)
 
 object Discovery {
@@ -89,12 +103,15 @@ object Discovery {
  * connection drops. Callbacks run on [post] (the Android main thread in the app).
  */
 class RemoteClient(private val post: (Runnable) -> Unit) {
-    enum class State { OFFLINE, CONNECTING, ONLINE, DENIED }
+    /** CERT_CHANGED: the PC answers with another certificate (set up again) – pair once more. */
+    enum class State { OFFLINE, CONNECTING, ONLINE, DENIED, CERT_CHANGED }
 
     interface Listener {
         fun onState(state: State) {}
         fun onWelcome(welcome: Map<String, Any?>) {}
         fun onEvent(event: String, data: Any?) {}
+        /** Binary frame from the PC (screen video). Called on the network thread. */
+        fun onBinary(data: ByteArray) {}
     }
 
     class Reply(val ok: Boolean, val data: Any?, val error: String?)
@@ -110,6 +127,8 @@ class RemoteClient(private val post: (Runnable) -> Unit) {
 
     private val listeners = java.util.concurrent.CopyOnWriteArrayList<Listener>()
     private val pending = ConcurrentHashMap<Long, (Reply) -> Unit>()
+    /** Requests from [call]: answered on the network thread, not posted to the UI thread. */
+    private val syncIds = java.util.Collections.newSetFromMap(ConcurrentHashMap<Long, Boolean>())
     private val nextId = AtomicLong(1)
     private val topics = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
     private val timeouts = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "gv-timeouts").apply { isDaemon = true } }
@@ -157,6 +176,19 @@ class RemoteClient(private val post: (Runnable) -> Unit) {
         if (t.any { topics.remove(it) }) sendJson(mapOf("t" to "sub", "topics" to topics.toList()))
     }
 
+    /** Blocking request – only for worker threads (file transfers). */
+    fun call(method: String, params: Map<String, Any?> = emptyMap(), timeoutSec: Long = 30): Reply {
+        if (state != State.ONLINE) return Reply(false, null, "offline")
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var out = Reply(false, null, "timeout")
+        val id = nextId.getAndIncrement()
+        pending[id] = { r -> out = r; latch.countDown() }
+        syncIds.add(id)
+        sendJson(mapOf("t" to "req", "id" to id, "m" to method, "p" to params))
+        if (!latch.await(timeoutSec, TimeUnit.SECONDS)) pending.remove(id)
+        return out
+    }
+
     fun request(method: String, params: Map<String, Any?> = emptyMap(), timeoutSec: Long = 15, cb: (Reply) -> Unit) {
         if (state != State.ONLINE) { post(Runnable { cb(Reply(false, null, "offline")) }); return }
         val id = nextId.getAndIncrement()
@@ -194,6 +226,10 @@ class RemoteClient(private val post: (Runnable) -> Unit) {
                 setState(State.DENIED)
                 running = false
                 break
+            } catch (e: CertChanged) {
+                setState(State.CERT_CHANGED)
+                running = false
+                break
             } catch (_: Exception) { null }
             if (socket != null) {
                 backoff = 1000L
@@ -209,7 +245,8 @@ class RemoteClient(private val post: (Runnable) -> Unit) {
     /** Tries the known addresses, then asks the network where the PC is now. */
     private fun open(c: Credentials): WebSocket {
         val tried = LinkedHashSet<String>()
-        val order = listOfNotNull(connectedHost) + c.hosts
+        val order = listOfNotNull(connectedHost) + c.hosts + extraHosts
+        pinMismatches = 0
         for (h in order) {
             if (!tried.add(h)) continue
             tryLogin(h, c.port, c)?.let { return it }
@@ -217,11 +254,21 @@ class RemoteClient(private val post: (Runnable) -> Unit) {
         for (pc in Discovery.find(c.port)) {
             if (pc.fp == c.fp && tried.add(pc.host)) tryLogin(pc.host, pc.port, c)?.let { return it }
         }
+        // The PC's own address answered, but with another certificate: it was set up again.
+        if (pinMismatches > 0 && ++pinRounds >= 2) throw CertChanged()
         throw IOException("PC not reachable")
     }
 
+    /** Addresses the PC told us in its last welcome (e.g. Tailscale for mobile data). */
+    @Volatile var extraHosts: List<String> = emptyList()
+    @Volatile private var pinMismatches = 0
+    private var pinRounds = 0
+
     private fun tryLogin(host: String, port: Int, c: Credentials): WebSocket? {
-        val socket = try { WebSocket.connect(host, port, PinnedTrustManager(c.fp), 4000) } catch (_: Exception) { return null }
+        val socket = try { WebSocket.connect(host, port, PinnedTrustManager(c.fp), 4000) } catch (e: Exception) {
+            if (isPinMismatch(e)) pinMismatches++
+            return null
+        }
         try {
             socket.sendText(Json.write(mapOf("t" to "hello", "device" to c.deviceId, "token" to c.token)))
             val reply = (socket.receive() as? WebSocket.Msg.Text)?.text ?: throw IOException("bad reply")
@@ -231,7 +278,9 @@ class RemoteClient(private val post: (Runnable) -> Unit) {
                     val w = m.map("d")
                     welcome = w
                     permissions = w.list("perms").mapNotNull { it as? String }
+                    extraHosts = w.list("hosts").mapNotNull { it as? String }
                     connectedHost = host
+                    pinRounds = 0
                     return socket
                 }
                 "denied" -> { socket.close(); throw PairingFailed(m.str("reason") ?: "denied") }
@@ -256,8 +305,10 @@ class RemoteClient(private val post: (Runnable) -> Unit) {
         if (topics.isNotEmpty()) sendJson(mapOf("t" to "sub", "topics" to topics.toList()))
         try {
             while (running) {
-                val msg = socket.receive()
-                if (msg is WebSocket.Msg.Text) handle(msg.text)
+                when (val msg = socket.receive()) {
+                    is WebSocket.Msg.Text -> handle(msg.text)
+                    is WebSocket.Msg.Binary -> listeners.forEach { it.onBinary(msg.data) }
+                }
             }
         } catch (_: Exception) {
         } finally {
@@ -265,6 +316,8 @@ class RemoteClient(private val post: (Runnable) -> Unit) {
             ws = null
             outbox.offer(STOP)
             writer.interrupt()
+            val failedSync = syncIds.toList().mapNotNull { id -> syncIds.remove(id); pending.remove(id) }
+            failedSync.forEach { it(Reply(false, null, "offline")) }
             val failed = pending.keys.toList().mapNotNull { pending.remove(it) }
             post(Runnable { failed.forEach { it(Reply(false, null, "offline")) } })
         }
@@ -294,8 +347,9 @@ class RemoteClient(private val post: (Runnable) -> Unit) {
         when (m.str("t")) {
             "res" -> {
                 val id = m.long("id") ?: return
-                val cb = pending.remove(id) ?: return
                 val r = Reply(m.bool("ok"), m["d"], m.str("err"))
+                syncIds.remove(id)?.let { pending.remove(id)?.invoke(r); return }
+                val cb = pending.remove(id) ?: return
                 post(Runnable { cb(r) })
             }
             "evt" -> {

@@ -98,6 +98,14 @@ class Store(context: Context) {
     }
 
     /** Remembers the address that worked last, so the next start is fast. */
+    /** Adds addresses the PC reported (kept after the known ones, at most 8). */
+    fun addHosts(hosts: List<String>) {
+        val c = credentials ?: return
+        val add = hosts.filter { it.isNotBlank() && it !in c.hosts }
+        if (add.isEmpty()) return
+        credentials = c.copy(hosts = (c.hosts + add).take(8))
+    }
+
     fun rememberHost(host: String) {
         val c = credentials ?: return
         if (c.hosts.firstOrNull() == host) return
@@ -105,6 +113,11 @@ class Store(context: Context) {
     }
 
     // ----- Preferences ------------------------------------------------------------
+
+    /** Last chosen quality for viewing the PC screen (low · mid · high). */
+    var screenPreset: String?
+        get() = prefs.getString("screenPreset", null)
+        set(v) = prefs.edit().putString("screenPreset", v).apply()
 
     var background: Boolean
         get() = prefs.getBoolean("background", true)

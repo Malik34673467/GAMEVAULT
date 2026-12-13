@@ -29,6 +29,8 @@ abstract class Screen(val act: MainActivity) : RemoteClient.Listener {
 
     abstract fun build()
     open fun reload() {}
+    open fun onShown() {}
+    open fun onHidden() {}
     open fun topics(): List<String> = emptyList()
 
     fun show() {
@@ -39,11 +41,13 @@ abstract class Screen(val act: MainActivity) : RemoteClient.Listener {
         client.addListener(this)
         topics().takeIf { it.isNotEmpty() }?.let { client.subscribe(*it.toTypedArray()) }
         if (client.state == RemoteClient.State.ONLINE) reload()
+        onShown()
     }
 
     fun hide() {
         if (!shown) return
         shown = false
+        onHidden()
         client.removeListener(this)
         // "notify" and "status" stay subscribed for the whole app.
         topics().filter { it != "notify" && it != "status" }.takeIf { it.isNotEmpty() }?.let { client.unsubscribe(*it.toTypedArray()) }
@@ -64,6 +68,15 @@ abstract class Screen(val act: MainActivity) : RemoteClient.Listener {
     fun header(title: String, over: String? = null) = act.vbox {
         if (over != null) addView(act.text(over.uppercase(), 11.5f, C.accent2, true).apply { letterSpacing = 0.12f })
         addView(act.text(title, 28f, C.fg, true), lp(top = if (over != null) act.dp(2) else 0))
+    }
+
+    /** Title with a back button – for pages opened from a tab (Files, PC modules). */
+    fun backHeader(title: String) = act.vbox {
+        addView(act.hbox {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(act.button(S.t("‹ Zurück", "‹ Back"), Style.GHOST) { act.closePage() })
+        })
+        addView(act.text(title, 28f, C.fg, true), lp(top = act.dp(4)))
     }
 
     fun confirm(title: String, message: String, yes: String, action: () -> Unit) {

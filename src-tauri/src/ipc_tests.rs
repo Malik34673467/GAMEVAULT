@@ -113,6 +113,7 @@ fn harness() -> Harness {
             crate::insight_cmds::steam_profile,
             crate::insight_cmds::dlcs_for_game,
             crate::remote::remote_status,
+            crate::remote::remote_transfers,
             crate::remote::remote_pairing_start,
             crate::remote::remote_pairing_cancel,
             crate::remote::remote_pair_answer,
@@ -140,6 +141,15 @@ fn harness() -> Harness {
             crate::saves_cmds::mod_set_enabled,
             crate::saves_cmds::mods_install,
             crate::saves_cmds::mod_notes,
+            crate::saves_cmds::mods_analyze,
+            crate::saves_cmds::mods_import,
+            crate::saves_cmds::mods_conflicts,
+            crate::insight_cmds::game_badges,
+            crate::minecraft_cmds::minecraft_overview,
+            crate::minecraft_cmds::minecraft_dirs,
+            crate::minecraft_cmds::minecraft_dir_add,
+            crate::minecraft_cmds::minecraft_dir_remove,
+            crate::minecraft_cmds::minecraft_mods,
             crate::insight_cmds::challenges_list,
             crate::insight_cmds::challenge_create,
             crate::insight_cmds::challenge_update,
@@ -794,6 +804,39 @@ fn mods_and_save_folders_contract() {
         (list[0]["enabled"].clone(), list[0]["notes"].clone()),
         (json!(false), json!("Pferde!"))
     );
+    // Drag & drop import: analyse, then install as its own mod folder.
+    let zip_path = h._dir.path().join("Horse Mod.zip");
+    {
+        use std::io::Write;
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        for n in ["Horse Mod/stream/a.ytd", "Horse Mod/stream/b.ytd"] {
+            z.start_file(n, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            z.write_all(b"x").unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let a = ok(
+        &h,
+        "mods_analyze",
+        json!({ "paths": [zip_path.to_string_lossy(), "Z:/missing.zip"] }),
+    );
+    assert_eq!(a[0]["analysis"]["files"], 2);
+    assert!(a[1]["error"].is_string());
+    let rep = ok(
+        &h,
+        "mods_import",
+        json!({ "source": zip_path.to_string_lossy(), "gameId": id, "folderId": f["id"] }),
+    );
+    assert_eq!(rep["placed"][0]["name"], "Horse Mod");
+    assert!(mods
+        .join("Horse Mod")
+        .join("stream")
+        .join("a.ytd")
+        .is_file());
+    assert_eq!(ok(&h, "mods_conflicts", json!({ "gameId": id })), json!([]));
+    let badges = ok(&h, "game_badges", json!({ "gameId": id }));
+    assert_eq!(badges["isSteam"], false);
     let overview = ok(&h, "folders_overview", json!({}));
     assert_eq!(overview[0]["mods"], 1);
     assert_eq!(
@@ -806,6 +849,47 @@ fn mods_and_save_folders_contract() {
         json!({ "gameId": id, "kind": "saves", "path": "Z:/does/not/exist" }),
     )
     .unwrap_err();
+    assert_eq!(e["reason"], "folder_missing");
+}
+
+#[test]
+fn minecraft_contract() {
+    let h = harness();
+    let o = ok(&h, "minecraft_overview", json!({}));
+    assert!(o["profiles"].is_array() && o["clients"].is_array());
+    let dir = h._dir.path().join("my-instance");
+    std::fs::create_dir_all(dir.join("mods")).unwrap();
+    std::fs::write(dir.join("mods").join("x.jar"), b"not really a jar").unwrap();
+    ok(
+        &h,
+        "minecraft_dir_add",
+        json!({ "path": dir.to_string_lossy() }),
+    );
+    assert_eq!(
+        ok(&h, "minecraft_dirs", json!({}))[0],
+        json!(dir.to_string_lossy())
+    );
+    let o = ok(&h, "minecraft_overview", json!({}));
+    let p = o["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["client"] == "custom")
+        .expect("own folder found")
+        .clone();
+    assert_eq!(p["mods"], 1);
+    let mods = ok(&h, "minecraft_mods", json!({ "profileId": p["id"] }));
+    assert_eq!(mods[0]["file"], "x.jar");
+    assert!(
+        mods[0]["meta"].is_null(),
+        "unreadable jar → no invented metadata"
+    );
+    ok(
+        &h,
+        "minecraft_dir_remove",
+        json!({ "path": dir.to_string_lossy() }),
+    );
+    let e = call(&h, "minecraft_dir_add", json!({ "path": "Z:/nope" })).unwrap_err();
     assert_eq!(e["reason"], "folder_missing");
 }
 
@@ -929,6 +1013,8 @@ fn downloads_and_remote_contract() {
     assert_eq!(st["running"], false);
     assert!(st["addresses"].is_array());
     assert!(st["connected"].as_array().unwrap().is_empty());
+    assert!(st.get("tailscale").is_some());
+    assert_eq!(ok(&h, "remote_transfers", json!({})), json!([]));
     // Pairing only works while Remote runs.
     assert!(call(&h, "remote_pairing_start", json!({})).is_err());
     ok(&h, "remote_pairing_cancel", json!({}));

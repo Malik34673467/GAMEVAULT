@@ -130,6 +130,16 @@ impl Hub {
         sent
     }
 
+    /// Sends a binary frame (PC screen) to one phone. `false` if its queue is full.
+    pub fn send_binary(&self, device: &str, data: Vec<u8>) -> bool {
+        let conns = self.conns.lock().unwrap_or_else(|p| p.into_inner());
+        let mut sent = false;
+        for c in conns.values().filter(|c| c.device.id == device) {
+            sent |= c.tx.try_send(Message::binary(data.clone())).is_ok();
+        }
+        sent
+    }
+
     pub fn has_topic(&self, topic: &str) -> bool {
         let conns = self.conns.lock().unwrap_or_else(|p| p.into_inner());
         conns.values().any(|c| c.topics.contains(topic))

@@ -3,6 +3,14 @@
 
 import { convertFileSrc, invoke as tauriInvoke, isTauri } from "@tauri-apps/api/core";
 import type {
+  AnalyzedMod,
+  GameBadges,
+  InstallReport,
+  MinecraftMod,
+  MinecraftOverview,
+  ModConflict,
+  ModInboxItem,
+  RemoteTransfer,
   Achievement,
   AchievementOverview,
   AppInfo,
@@ -228,6 +236,15 @@ export const api = {
   mirrorDetach: () => call<void>("mirror_detach"),
   mirrorKeyframe: () => call<void>("mirror_keyframe"),
   mirrorStop: () => call<void>("mirror_stop"),
+  /** Ask the sharing phone for control or end it. Returns the current state. */
+  remoteControl: (action: "request" | "stop") => call<string | null>("remote_control", { action }),
+  remoteControlInput: (event: Record<string, unknown>) => call<void>("remote_control_input", { event }),
+  remoteTransfers: () => call<RemoteTransfer[]>("remote_transfers"),
+  remoteScreenStatus: () => call<{ deviceId: string; deviceName: string; seconds: number } | null>("remote_screen_status"),
+  remoteScreenStop: () => call<void>("remote_screen_stop"),
+  remoteTransferCancel: (id: string) => call<void>("remote_transfer_cancel", { id }),
+  remoteSendFiles: (deviceId: string, paths: string[]) => call<number>("remote_send_files", { deviceId, paths }),
+  remoteOpenFolder: (which: "inbox" | "share") => call<void>("remote_open_folder", { which }),
   // Guardian
   guardianList: () => call<GuardianApp[]>("guardian_list"),
   guardianSuggestions: () => call<GuardianSuggestion[]>("guardian_suggestions"),
@@ -295,6 +312,26 @@ export const api = {
   modsInstall: (gameId: number, folderId: number, sources: string[]) => call<number>("mods_install", { gameId, folderId, sources }),
   modRemove: (gameId: number, folderId: number, name: string) => call<string>("mod_remove", { gameId, folderId, name }),
   modNotes: (gameId: number, name: string, notes: string | null) => call<void>("mod_notes", { gameId, name, notes }),
+  modsAnalyze: (paths: string[]) => call<AnalyzedMod[]>("mods_analyze", { paths }),
+  modsImport: (source: string, gameId: number, folderId: number | null) => call<InstallReport>("mods_import", { source, gameId, folderId }),
+  modsInboxAdd: (paths: string[]) => call<number>("mods_inbox_add", { paths }),
+  modsInboxList: () => call<ModInboxItem[]>("mods_inbox_list"),
+  modsInboxAssign: (id: number, gameId: number, folderId: number | null) => call<InstallReport>("mods_inbox_assign", { id, gameId, folderId }),
+  modsInboxRemove: (id: number) => call<void>("mods_inbox_remove", { id }),
+  modsConflicts: (gameId: number) => call<ModConflict[]>("mods_conflicts", { gameId }),
+  gameBadges: (gameId: number) => call<GameBadges>("game_badges", { gameId }),
+  minecraftOverview: () => call<MinecraftOverview>("minecraft_overview"),
+  minecraftMods: (profileId: string) => call<MinecraftMod[]>("minecraft_mods", { profileId }),
+  minecraftSetModsEnabled: (profileId: string, files: string[], enabled: boolean) =>
+    call<number>("minecraft_set_mods_enabled", { profileId, files, enabled }),
+  minecraftInstallMods: (profileId: string, sources: string[]) => call<string[]>("minecraft_install_mods", { profileId, sources }),
+  minecraftRemoveMod: (profileId: string, file: string) => call<string>("minecraft_remove_mod", { profileId, file }),
+  /** Returns true when exactly this profile starts, false when only the launcher opens. */
+  minecraftLaunch: (profileId: string) => call<boolean>("minecraft_launch", { profileId }),
+  minecraftOpenFolder: (profileId: string) => call<void>("minecraft_open_folder", { profileId }),
+  minecraftDirs: () => call<string[]>("minecraft_dirs"),
+  minecraftDirAdd: (path: string) => call<void>("minecraft_dir_add", { path }),
+  minecraftDirRemove: (path: string) => call<void>("minecraft_dir_remove", { path }),
   achievementsForGame: (gameId: number) => call<Achievement[]>("achievements_for_game", { gameId }),
   /** `force`: load everything again, even games synced today (manual sync). */
   achievementsSync: (gameId: number | null, force = true) => call<SyncReport>("achievements_sync", { gameId, force }),

@@ -11,6 +11,11 @@ const m = (name: string, folderId: number, enabled = true, isDir = false): ModEn
   sizeBytes: 10,
   modifiedAt: null,
   notes: null,
+  version: null,
+  loader: null,
+  modId: null,
+  dependencies: [],
+  missingDependencies: [],
 });
 
 describe("mod grouping", () => {

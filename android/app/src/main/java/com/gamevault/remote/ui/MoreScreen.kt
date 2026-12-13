@@ -37,6 +37,8 @@ class MoreScreen(act: MainActivity) : Screen(act) {
 
         body.addView(section(S.t("Werkzeuge", "Tools")))
         body.addView(card {
+            addView(iconRow(Ic.SEND, S.t("Dateien", "Files"), S.t("Dateien an den PC senden oder vom PC laden", "Send files to the PC or get them from it"), C.success) { act.openPage(FilesScreen(act)) })
+            addView(iconRow(Ic.STAR, S.t("PC-Module", "PC modules"), S.t("Statistik, Erfolge, Spielstände, Regeln, Guardian, Einstellungen", "Statistics, achievements, saves, rules, Guardian, settings"), C.accent2) { act.openPage(ModulesScreen(act)) })
             addView(iconRow(Ic.CLIPBOARD, S.t("Zwischenablage", "Clipboard"), S.t("Text zwischen Handy und PC austauschen", "Exchange text between phone and PC"), Color.parseColor("#4FC3F7")) { Sheets.clipboard(act) })
             addView(iconRow(Ic.POWER, S.t("PC ein/aus", "PC power"), S.t("Herunterfahren oder neu starten", "Shut down or restart"), C.danger) { Sheets.power(act) })
             addView(iconRow(Ic.BELL, S.t("Test-Benachrichtigung", "Test notification"), S.t("Prüft, ob Meldungen vom PC ankommen", "Checks that messages from the PC arrive"), C.warning) {
@@ -84,6 +86,7 @@ class MoreScreen(act: MainActivity) : Screen(act) {
             RemoteClient.State.CONNECTING -> S.t("Verbinde …", "Connecting …")
             RemoteClient.State.OFFLINE -> if (app.pausedByPc) S.t("Vom PC getrennt", "Disconnected by the PC") else S.t("Nicht erreichbar", "Not reachable")
             RemoteClient.State.DENIED -> S.t("Nicht mehr gekoppelt", "No longer paired")
+            RemoteClient.State.CERT_CHANGED -> S.t("PC neu eingerichtet – neu koppeln", "PC set up again – pair again")
         }
         pcTitle.text = app.pcName()
         info.text = listOfNotNull(
@@ -93,7 +96,9 @@ class MoreScreen(act: MainActivity) : Screen(act) {
         rights.removeAllViews()
         val names = mapOf(
             "view" to S.t("Ansehen", "View"), "launch" to S.t("Starten", "Launch"), "downloads" to "Downloads",
-            "power" to S.t("Ein/Aus", "Power"), "clipboard" to S.t("Zwischenablage", "Clipboard"), "mirror" to S.t("Bildschirm", "Screen"),
+            "power" to S.t("Ein/Aus", "Power"), "clipboard" to S.t("Zwischenablage", "Clipboard"), "mirror" to S.t("Bildschirm teilen", "Share screen"),
+            "close" to S.t("Spiele schließen", "Close games"), "files" to S.t("Dateien", "Files"), "settings" to S.t("Module & Einstellungen", "Modules & settings"),
+            "screen" to S.t("PC-Bildschirm", "PC screen"),
         )
         for ((k, v) in names) {
             val on = client.permissions.contains(k)

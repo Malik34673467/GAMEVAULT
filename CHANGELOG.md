@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.9.0 – Mod-Manager 2.0, Minecraft, Handy als echte Erweiterung (2026-12-13)
+
+### Mods
+
+- **Mods per Drag & Drop** aus dem Explorer auf die Mods-Seite ziehen – Dateien, Ordner, ZIP, **7z** und **RAR**,
+  auch mehrere auf einmal. Oder „Mods importieren“.
+- **Automatische Spielerkennung** über Ordnerstruktur, Manifeste und Dateinamen, mit Trefferwahrscheinlichkeit:
+  - sicher erkannt → direkt zugeordnet, unsicher → du bestätigst, nicht erkannt → Bereich **„Nicht zugeordnet“**
+  - erkannt werden u. a. Cyberpunk 2077 (ArchiveXL/REDmod, redscript, RED4ext, CET), RDR2 (LML, Script Hook), GTA V,
+    Skyrim/Fallout/Starfield/Oblivion (Script Extender, Plugins), Stardew Valley (SMAPI), Thunderstore-/BepInEx-Pakete,
+    Factorio, RimWorld, tModLoader, Baldur's Gate 3, Elden Ring, The Witcher 3 und Minecraft
+- **Richtig platziert:** Bringt ein Archiv die Spielstruktur mit (z. B. `archive/pc/mod` + `r6/scripts`), landet jeder
+  Teil im passenden Mod-Ordner. Einzelne Dateien kommen direkt, alles andere in einen eigenen Ordner.
+- **Nichts wird überschrieben:** Gibt es eine Datei schon, wird die Mod nicht installiert. Bei Fehlern wird alles
+  Geschriebene zurückgenommen. Schutz vor Pfad-Tricks (Zip-Slip) und Archiv-Bomben.
+- **Versionen, Loader und Abhängigkeiten** jeder Mod; fehlende Abhängigkeiten (SMAPI, Fabric) werden markiert.
+- **Konflikte:** zwei aktive Mods mit derselben Datei oder dieselbe Mod doppelt.
+- **Steam-Abzeichen** jetzt auch in der Spielansicht (Stufe x/5, Folie, Datum).
+
+### Minecraft (neue Seite)
+
+- Erkennt **offiziellen Launcher (auch Store), Prism, PolyMC, MultiMC, CurseForge, Modrinth App, ATLauncher,
+  GDLauncher, LabyMod, NoRisk, Lunar, Feather, TLauncher** – plus eigene Ordner.
+- Profile mit Minecraft-Version, Loader (Fabric, Forge, NeoForge, Quilt) und Mod-Liste (aus den Mod-Dateien gelesen).
+- **Profil starten** (Prism, PolyMC, MultiMC, ATLauncher direkt; sonst öffnet sich der Launcher).
+- **Mods pro Profil** einzeln oder mehrere auf einmal an/aus (wie Prism/Modrinth: `.jar.disabled`), hinzufügen
+  (Jar, ZIP/7z/RAR), entfernen (wiederherstellbar). Warnung bei Mods für einen anderen Loader und bei Profilen,
+  die sich einen Mods-Ordner teilen. Fremde Launcher-Daten werden nur gelesen.
+
+### Handy (GAMEVAULT Remote)
+
+- **Spiele schließen** (erst höflich, Erzwingen nur nach Rückfrage), **PC sperren**, ganze Bibliothek mit Installationsstatus.
+- **Dateien** zwischen Handy und PC: senden, aus „Freigaben“ laden, vom PC aus ans Handy schicken – fortsetzbar nach
+  Abbrüchen (auch nach Neustart), mit SHA-256-Prüfung.
+- **PC-Module:** Statistik, Erfolge, Spielstände sichern, Automatisierungen ausführen (ohne „Befehl ausführen“),
+  Guardian-Prüfung, ausgewählte Einstellungen.
+- **PC-Bildschirm aufs Handy:** live, Qualität Mobil/Mittel/Hoch, Pause, Monitorwechsel, mit Mauszeiger. Die
+  Bildrate passt sich der Verbindung an. Am PC zeigt ein Banner mit „Beenden“, wer gerade zusieht.
+- **Handy mit der PC-Maus steuern**, während es seinen Bildschirm teilt: Klicken, Halten, Wischen, Scrollen, Zoomen,
+  Zurück/Home/Übersicht/Benachrichtigungen und Text. Jede Sitzung erlaubt der Handy-Besitzer, Rahmen und
+  „Beenden“-Knopf bleiben sichtbar.
+- **Unterwegs über mobile Daten** mit Tailscale: GAMEVAULT erkennt die Adresse selbst, das Handy merkt sie sich.
+- **PC neu eingerichtet?** Statt endlos zu versuchen sagt die App jetzt, dass neu gekoppelt werden muss
+  (Name und Rechte bleiben dank 0.8.2 erhalten).
+- **Neue Rechte** pro Gerät: Spiele schließen, Dateien, Module & Einstellungen, PC-Bildschirm.
+
 ## 0.8.2 – Samsung-Fixes: QR-Scanner und Handy bleibt gekoppelt (2026-12-13)
 
 ### QR-Kopplung (Kamera)

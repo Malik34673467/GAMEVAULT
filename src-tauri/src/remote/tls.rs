@@ -65,22 +65,49 @@ pub fn generate() -> Result<Identity, String> {
 }
 
 /// Private IPv4 addresses of this PC (the phone tries them in this order).
+/// Tailscale gives every device an address in 100.64.0.0/10 (reachable over mobile data).
+pub fn is_tailscale(a: &std::net::Ipv4Addr) -> bool {
+    let o = a.octets();
+    o[0] == 100 && (64..128).contains(&o[1])
+}
+
+/// The PC's Tailscale address, if Tailscale runs.
+pub fn tailscale_address() -> Option<String> {
+    local_addresses().into_iter().find(|a| {
+        a.parse::<std::net::Ipv4Addr>()
+            .map(|x| is_tailscale(&x))
+            .unwrap_or(false)
+    })
+}
+
 pub fn local_addresses() -> Vec<String> {
     let mut v: Vec<std::net::Ipv4Addr> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
         .filter(|i| !i.is_loopback())
         .filter_map(|i| match i.ip() {
-            std::net::IpAddr::V4(a) if a.is_private() => Some(a),
+            std::net::IpAddr::V4(a) if a.is_private() || is_tailscale(&a) => Some(a),
             _ => None,
         })
         .collect();
-    // Home networks (192.168.x.x) first, virtual adapters (often 172.x) last.
+    // Home networks (192.168.x.x) first, virtual adapters (often 172.x) after them,
+    // Tailscale last: the phone tries the WLAN first and uses Tailscale on the go.
     v.sort_by_key(|a| match a.octets()[0] {
+        _ if is_tailscale(a) => 3,
         192 => 0,
         10 => 1,
         _ => 2,
     });
     v.dedup();
     v.into_iter().map(|a| a.to_string()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tailscale_range() {
+        let t = |s: &str| super::is_tailscale(&s.parse().unwrap());
+        assert!(t("100.64.0.1") && t("100.101.12.7") && t("100.127.255.254"));
+        assert!(!t("100.63.0.1") && !t("100.128.0.1") && !t("192.168.178.20"));
+    }
 }

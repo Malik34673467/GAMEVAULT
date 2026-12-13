@@ -22,9 +22,12 @@ import {
   Wifi,
   Unplug,
   WifiOff,
+  FileUp,
+  Globe,
 } from "lucide-react";
 import { useLanguage, useT, type TKey } from "../i18n";
-import { api, hasBackend, onEvent, pickFile } from "../lib/api";
+import { api, hasBackend, onEvent, pickFile, pickPaths } from "../lib/api";
+import { TransfersPanel } from "../components/remote/TransfersPanel";
 import { cn, formatRelative } from "../lib/format";
 import { useNav } from "../stores/nav";
 import { useSettings } from "../stores/settings";
@@ -147,6 +150,12 @@ export function RemotePage() {
             </p>
           )}
           {running && status && status.addresses.length === 0 && <p className="mt-3 text-xs text-warning">{t("remote.noLan")}</p>}
+          {running && status && (
+            <p className={cn("mt-3 flex items-start gap-2 text-xs", status.tailscale ? "text-success" : "text-muted")}>
+              <Globe className="mt-px size-3.5 shrink-0" />
+              {status.tailscale ? t("remote.tailscaleOn", { ip: status.tailscale }) : t("remote.tailscaleOff")}
+            </p>
+          )}
         </div>
         <div className="space-y-2 rounded-xl border border-line bg-card p-5 text-xs leading-relaxed text-fg-2">
           <p className="flex items-center gap-2 text-sm font-medium text-fg">
@@ -190,6 +199,8 @@ export function RemotePage() {
           </div>
         )}
       </section>
+
+      {devices && devices.length > 0 && <TransfersPanel devices={devices} />}
 
       <section>
         <div className="mb-1 flex items-center justify-between">
@@ -499,6 +510,18 @@ function DeviceCard(props: {
               </Button>
               <Button size="sm" icon={<Send className="size-4" />} disabled={!d.online} title={d.online ? undefined : t("remote.needsOnline")} onClick={props.onSendText}>
                 {t("remote.sendText")}
+              </Button>
+              <Button
+                size="sm"
+                icon={<FileUp className="size-4" />}
+                disabled={!d.online || !d.permissions.includes("files")}
+                title={!d.permissions.includes("files") ? t("remote.files.needRight") : d.online ? undefined : t("remote.needsOnline")}
+                onClick={async () => {
+                  const paths = await pickPaths(false);
+                  if (paths.length) act(api.remoteSendFiles(d.id, paths), t("remote.files.sent", { n: paths.length, name: d.name }));
+                }}
+              >
+                {t("remote.files.send")}
               </Button>
               <Button size="sm" icon={<Unplug className="size-4" />} disabled={!d.online} title={d.online ? undefined : t("remote.needsOnline")} onClick={() => act(api.remoteDeviceDisconnect(d.id), t("remote.disconnected", { name: d.name }))}>
                 {t("remote.disconnect")}

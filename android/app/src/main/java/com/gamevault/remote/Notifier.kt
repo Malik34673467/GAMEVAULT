@@ -64,6 +64,8 @@ class Notifier(private val ctx: Context) {
 
     fun connectionBack() = nm.cancel(ID_LOST)
 
+    fun cancel(id: Int) = nm.cancel(id)
+
     fun disconnectedByPc() = show(
         S.t("Vom PC getrennt", "Disconnected by the PC"),
         S.t("Öffne die App, um wieder zu verbinden.", "Open the app to connect again."),
@@ -92,6 +94,25 @@ class Notifier(private val ctx: Context) {
             .setAutoCancel(true)
             .build()
         try { nm.notify(nextId++, n) } catch (_: SecurityException) {}
+    }
+
+    fun certChanged() = show(
+        S.t("PC neu eingerichtet", "PC set up again"),
+        S.t("Der PC hat ein neues Sicherheitszertifikat. Bitte in der App neu koppeln – Name und Rechte bleiben erhalten.", "The PC has a new security certificate. Please pair again in the app – name and rights stay."),
+        ID_LOST,
+    )
+
+    /** A file offered by the PC or a finished transfer. Tapping opens the app (or the file). */
+    fun file(title: String, body: String, id: Int, tap: PendingIntent? = null) {
+        val n = Notification.Builder(ctx, CH_ALERTS)
+            .setSmallIcon(R.drawable.ic_stat_gv)
+            .setColor(Color.parseColor("#8B6CFF"))
+            .setContentTitle(title)
+            .setContentText(body)
+            .setContentIntent(tap ?: openApp(ctx))
+            .setAutoCancel(true)
+            .build()
+        try { nm.notify(id, n) } catch (_: SecurityException) {}
     }
 
     fun unpaired() = show(

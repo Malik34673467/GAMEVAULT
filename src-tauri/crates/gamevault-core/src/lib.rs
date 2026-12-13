@@ -14,6 +14,7 @@ pub mod tracking;
 
 pub mod services {
     pub mod achievements;
+    pub mod archive;
     pub mod artwork;
     pub mod automation;
     pub mod backup;
@@ -28,16 +29,19 @@ pub mod services {
     pub mod library;
     pub mod media;
     pub mod mod_detect;
+    pub mod mod_import;
     pub mod notifications;
     pub mod platforms;
     pub mod provider;
     pub mod remote;
     pub mod roblox;
     pub mod saves_mods;
+    pub mod screen;
     pub mod settings;
     pub mod stats;
     pub mod steam;
     pub mod storage;
+    pub mod transfer;
 }
 
 pub use db::Database;

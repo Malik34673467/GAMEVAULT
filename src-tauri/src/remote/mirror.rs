@@ -226,6 +226,12 @@ pub fn end(app: &AppHandle, reason: &str) {
             super::broadcast_to(&s.device_id, "mirrorStop", &json!({ "reason": reason }));
         }
         let _ = app.emit("gv://mirror", json!({ "state": "ended", "reason": reason }));
+        // Control of the phone ends with the sharing.
+        super::extra::set_control(None);
+        let _ = app.emit(
+            "gv://remote-control",
+            json!({ "deviceId": s.device_id, "state": "stopped" }),
+        );
     }
 }
 

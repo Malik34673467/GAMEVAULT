@@ -6,6 +6,9 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use gamevault_core::integrations::steam;
 use gamevault_core::services::library;
+use gamevault_core::services::mod_import::{
+    self as mi, InboxItem, InstallReport, ModAnalysis, ModConflict,
+};
 use gamevault_core::services::saves_mods::{
     self as sm, FolderKind, GameFolder, GameWithFolders, ModEntry, SaveBackup,
 };
@@ -26,6 +29,10 @@ fn gamevault_docs(state: &AppState) -> PathBuf {
 
 pub fn saves_root(state: &AppState) -> PathBuf {
     gamevault_docs(state).join("Spielstände")
+}
+
+fn mod_inbox_root(state: &AppState) -> PathBuf {
+    gamevault_docs(state).join("Mod-Eingang")
 }
 
 fn removed_mods_root(state: &AppState) -> PathBuf {
@@ -295,6 +302,115 @@ pub async fn mods_install(
     state
         .with_db(move |db| sm::install_mods(db, game_id, folder_id, &sources))
         .await
+}
+
+/// One dropped or picked path: what GAMEVAULT found out about it (or why it could not be read).
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalyzedMod {
+    pub source: String,
+    pub analysis: Option<ModAnalysis>,
+    pub error: Option<String>,
+}
+
+/// Looks at dropped files: which game, which version, where they would go. Changes nothing.
+#[tauri::command]
+pub async fn mods_analyze(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> ApiResult<Vec<AnalyzedMod>> {
+    let paths: Vec<String> = paths.into_iter().take(100).collect();
+    let list = paths.clone();
+    let res = state.with_db(move |db| mi::analyze(db, &list)).await?;
+    Ok(paths
+        .into_iter()
+        .zip(res)
+        .map(|(source, r)| match r {
+            Ok(a) => AnalyzedMod {
+                source,
+                analysis: Some(a),
+                error: None,
+            },
+            Err(e) => AnalyzedMod {
+                source,
+                analysis: None,
+                error: Some(e),
+            },
+        })
+        .collect())
+}
+
+/// Installs one analysed mod into a game (never overwrites existing files).
+#[tauri::command]
+pub async fn mods_import(
+    state: State<'_, AppState>,
+    source: String,
+    game_id: i64,
+    folder_id: Option<i64>,
+) -> ApiResult<InstallReport> {
+    if game_running(&state, game_id) {
+        return Err(payload(
+            "validation",
+            Some("game_running"),
+            "close the game first",
+        ));
+    }
+    state
+        .with_db(move |db| mi::install(db, std::path::Path::new(&source), game_id, folder_id))
+        .await
+}
+
+/// Keeps copies of mods that belong to no known game ("Nicht zugeordnet").
+#[tauri::command]
+pub async fn mods_inbox_add(state: State<'_, AppState>, paths: Vec<String>) -> ApiResult<usize> {
+    let root = mod_inbox_root(&state);
+    state
+        .with_db(move |db| {
+            let mut n = 0;
+            for p in &paths {
+                mi::inbox_add(db, &root, std::path::Path::new(p))?;
+                n += 1;
+            }
+            Ok(n)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn mods_inbox_list(state: State<'_, AppState>) -> ApiResult<Vec<InboxItem>> {
+    state.with_db(mi::inbox_list).await
+}
+
+#[tauri::command]
+pub async fn mods_inbox_assign(
+    state: State<'_, AppState>,
+    id: i64,
+    game_id: i64,
+    folder_id: Option<i64>,
+) -> ApiResult<InstallReport> {
+    if game_running(&state, game_id) {
+        return Err(payload(
+            "validation",
+            Some("game_running"),
+            "close the game first",
+        ));
+    }
+    state
+        .with_db(move |db| mi::inbox_assign(db, id, game_id, folder_id))
+        .await
+}
+
+#[tauri::command]
+pub async fn mods_inbox_remove(state: State<'_, AppState>, id: i64) -> ApiResult<()> {
+    state.with_db(move |db| mi::inbox_remove(db, id)).await
+}
+
+#[tauri::command]
+pub async fn mods_conflicts(
+    state: State<'_, AppState>,
+    game_id: i64,
+) -> ApiResult<Vec<ModConflict>> {
+    state.with_db(move |db| mi::conflicts(db, game_id)).await
 }
 
 #[tauri::command]

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import {
+  Pickaxe,
   Archive,
   BarChart3,
   ShieldCheck,
@@ -40,6 +41,7 @@ const main: NavEntry[] = [
   { page: "achievements", label: "nav.achievements", icon: <Trophy /> },
   { page: "gallery", label: "nav.gallery", icon: <Images /> },
   { page: "mods", label: "nav.mods", icon: <Puzzle /> },
+  { page: "minecraft", label: "nav.minecraft", icon: <Pickaxe /> },
   { page: "backups", label: "nav.backups", icon: <Archive /> },
 ];
 

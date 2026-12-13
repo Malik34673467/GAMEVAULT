@@ -673,6 +673,13 @@ pub struct ModEntry {
     pub size_bytes: u64,
     pub modified_at: Option<String>,
     pub notes: Option<String>,
+    /// Read from the mod's own files (manifest, jar metadata) or its name.
+    pub version: Option<String>,
+    pub loader: Option<String>,
+    pub mod_id: Option<String>,
+    pub dependencies: Vec<String>,
+    /// Dependencies that are not installed (only where the ids can be compared).
+    pub missing_dependencies: Vec<String>,
 }
 
 fn dir_size(p: &Path) -> u64 {
@@ -723,7 +730,13 @@ pub fn list_mods(db: &Database, game_id: i64) -> CoreResult<Vec<ModEntry>> {
                 }
                 let meta = e.metadata().ok();
                 let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+                let info = crate::services::mod_import::inspect_installed(&e.path());
                 out.push(ModEntry {
+                    version: info.version,
+                    loader: info.loader,
+                    mod_id: info.mod_id,
+                    dependencies: info.dependencies,
+                    missing_dependencies: Vec::new(),
                     folder_id: f.id,
                     folder: f.path.clone(),
                     notes: notes.get(&name).cloned(),
@@ -741,6 +754,21 @@ pub fn list_mods(db: &Database, game_id: i64) -> CoreResult<Vec<ModEntry>> {
                         .map(|d| unix_to_iso(d.as_secs() as i64)),
                 });
             }
+        }
+    }
+    // Missing dependencies – only for loaders whose dependency ids are mod ids.
+    let ids: std::collections::HashSet<String> = out
+        .iter()
+        .filter_map(|m| m.mod_id.as_ref().map(|i| i.to_lowercase()))
+        .collect();
+    for m in &mut out {
+        if matches!(m.loader.as_deref(), Some("SMAPI" | "Fabric" | "Quilt")) {
+            m.missing_dependencies = m
+                .dependencies
+                .iter()
+                .filter(|d| !ids.contains(&d.to_lowercase()))
+                .cloned()
+                .collect();
         }
     }
     out.sort_by_key(|a| a.name.to_lowercase());

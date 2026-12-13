@@ -55,10 +55,33 @@
             android:screenOrientation="portrait"
             android:theme="@style/Theme.GameVault" />
 
+        <!-- The PC screen, full screen (turns with the phone). -->
+        <activity
+            android:name=".ScreenViewActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:screenOrientation="fullSensor"
+            android:theme="@style/Theme.GameVault" />
+
         <service
             android:name=".RemoteService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <!-- PC mouse/keyboard control (accessibility service, switched on by the user in the
+             Android settings; every session is allowed in the app and visibly marked). -->
+        <service
+            android:name=".control.GvControlService"
+            android:exported="true"
+            android:label="@string/control_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/gv_control" />
+        </service>
 
         <service
             android:name=".MirrorService"

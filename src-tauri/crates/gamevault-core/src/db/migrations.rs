@@ -70,6 +70,21 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "remote_device_identity",
         sql: include_str!("../../migrations/0011_remote_device_identity.sql"),
     },
+    Migration {
+        version: 12,
+        name: "mod_inbox",
+        sql: include_str!("../../migrations/0012_mod_inbox.sql"),
+    },
+    Migration {
+        version: 13,
+        name: "minecraft_dirs",
+        sql: include_str!("../../migrations/0013_minecraft_dirs.sql"),
+    },
+    Migration {
+        version: 14,
+        name: "remote_transfers",
+        sql: include_str!("../../migrations/0014_remote_transfers.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

@@ -1,3 +1,4 @@
+import type { TKey } from "../i18n";
 import type { ModEntry } from "../types/api";
 
 /** Loader families whose files have different names but belong together. */
@@ -37,6 +38,9 @@ export interface ModGroup {
   sizeBytes: number;
   notes: string | null;
   modifiedAt: string | null;
+  version: string | null;
+  loader: string | null;
+  missingDependencies: string[];
 }
 
 function displayName(parts: ModEntry[]): string {
@@ -67,7 +71,18 @@ export function groupMods(mods: ModEntry[]): ModGroup[] {
       sizeBytes: parts.reduce((s, p) => s + p.sizeBytes, 0),
       notes: parts.find((p) => p.notes)?.notes ?? null,
       modifiedAt: parts.map((p) => p.modifiedAt).filter((x): x is string => !!x).sort().at(-1) ?? null,
+      version: parts.find((p) => p.version)?.version ?? null,
+      loader: parts.find((p) => p.loader)?.loader ?? null,
+      missingDependencies: [...new Set(parts.flatMap((p) => p.missingDependencies ?? []))],
     });
   }
   return groups.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+}
+
+const MOD_ERRORS = ["mod_conflict", "no_mod_folder", "game_running", "archive_broken", "encrypted", "too_large", "too_many_entries", "empty"] as const;
+
+/** A readable text for mod install errors (falls back to the technical message). */
+export function modErrorText(e: unknown, t: (k: TKey) => string): string | null {
+  const reason = (e as { reason?: string })?.reason;
+  return MOD_ERRORS.find((r) => r === reason) ? t(`modImport.err.${reason as (typeof MOD_ERRORS)[number]}`) : null;
 }

@@ -56,6 +56,16 @@ class MirrorScreen(act: MainActivity) : Screen(act) {
         note = vbox()
         body.addView(note, lp(top = dp(10)))
 
+        // The other direction: the PC screen on this phone.
+        body.addView(section(S.t("PC-Bildschirm ansehen", "View the PC screen")))
+        body.addView(card {
+            addView(hint(S.t("Zeigt den Bildschirm des PCs live hier auf dem Handy – auch unterwegs (dann mit „Mobil“-Qualität). Der PC zeigt dabei an, dass zugesehen wird.", "Shows the PC's screen live on this phone – on the go too (then with 'Mobile' quality). The PC shows that someone is watching.")))
+            addView(button(S.t("PC-Bildschirm öffnen", "Open PC screen"), Style.PRIMARY) {
+                if (!client.can("screen")) toast(S.t("Dieses Handy darf den PC-Bildschirm nicht ansehen – am PC unter Remote das Recht „PC-Bildschirm ansehen“ geben.", "This phone may not view the PC screen – give it the 'View PC screen' right on the PC under Remote."))
+                else act.startActivity(android.content.Intent(act, com.gamevault.remote.ScreenViewActivity::class.java))
+            }, lp(top = dp(10)))
+        })
+
         body.addView(section(S.t("Qualität", "Quality")))
         body.addView(card {
             addView(text(S.t("Auflösung", "Resolution"), 13f, C.fg2))

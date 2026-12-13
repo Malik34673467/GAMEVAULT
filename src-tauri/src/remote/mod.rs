@@ -5,7 +5,9 @@
 //! Off by default. Every request checks the device's rights; critical actions
 //! (power) are confirmed on the phone and can be cancelled on the PC.
 
+mod extra;
 pub mod mirror;
+pub mod screen;
 pub mod server;
 pub mod tls;
 
@@ -335,6 +337,9 @@ impl Backend for TauriBackend {
                     "os": gamevault_core::sysinfo::System::long_os_version().ok() },
             "device": { "id": dev.id, "name": dev.name },
             "perms": dev.permissions,
+            // Current addresses (the phone adds new ones, e.g. Tailscale for mobile data).
+            "hosts": tls::local_addresses(),
+            "tailscale": tls::tailscale_address(),
         })
     }
 
@@ -353,6 +358,7 @@ impl Backend for TauriBackend {
     }
 
     fn on_disconnect(&self, dev: &AuthedDevice) {
+        screen::stop(&self.app, Some(&dev.id), "phone");
         if mirror::device() == Some(dev.id.clone()) {
             mirror::end(&self.app, "disconnected");
         }
@@ -464,8 +470,14 @@ fn handle(
         }
         "games" => {
             need(dev, "view")?;
-            let q: GameQuery =
-                serde_json::from_value(json!({ "installed": true })).map_err(|e| e.to_string())?;
+            // "all": also games that are not installed (with their install state).
+            let all = p.get("all").and_then(Value::as_bool).unwrap_or(false);
+            let q: GameQuery = serde_json::from_value(if all {
+                json!({})
+            } else {
+                json!({ "installed": true })
+            })
+            .map_err(|e| e.to_string())?;
             let running: Vec<i64> = state
                 .tracker
                 .lock()
@@ -482,6 +494,7 @@ fn handle(
                     "playtimeSeconds": g.playtime_seconds, "lastPlayedAt": g.last_played_at,
                     "hasCover": g.cover_path.is_some() || g.banner_path.is_some(),
                     "running": running.contains(&g.id), "favorite": g.is_favorite,
+                    "installed": g.is_installed,
                 }))
                 .collect::<Vec<_>>()))
         }
@@ -622,7 +635,9 @@ fn handle(
             );
             Ok(json!(true))
         }
-        _ => Err("unknown_method".into()),
+        _ => {
+            extra::handle(app, hub, dev, method, &p).unwrap_or_else(|| Err("unknown_method".into()))
+        }
     }
 }
 
@@ -719,6 +734,8 @@ pub struct RemoteStatus {
     pub fingerprint: Option<String>,
     pub addresses: Vec<String>,
     pub connected: Vec<String>,
+    /// The PC's Tailscale address (for connecting over mobile data), if Tailscale runs.
+    pub tailscale: Option<String>,
 }
 
 #[tauri::command]
@@ -730,7 +747,112 @@ pub fn remote_status() -> RemoteStatus {
         fingerprint: r.as_ref().map(|r| r.fingerprint.clone()),
         addresses: tls::local_addresses(),
         connected: r.as_ref().map(|r| r.hub.connected()).unwrap_or_default(),
+        tailscale: tls::tailscale_address(),
     }
+}
+
+/// Asks the sharing phone for control (`request`) or ends it (`stop`).
+#[tauri::command]
+pub fn remote_control(action: String) -> ApiResult<Option<String>> {
+    let dev = mirror::device().ok_or_else(|| {
+        payload(
+            "validation",
+            Some("not_mirroring"),
+            "no phone shares its screen",
+        )
+    })?;
+    let hub = hub().ok_or_else(|| payload("validation", Some("remote_off"), "remote is off"))?;
+    match action.as_str() {
+        "request" => {
+            hub.send_to(&dev, "control", &json!({ "action": "request" }));
+        }
+        "stop" => {
+            hub.send_to(&dev, "control", &json!({ "action": "stop" }));
+            extra::set_control(None);
+        }
+        _ => return Err(payload("validation", Some("invalid"), "unknown action")),
+    }
+    Ok(extra::control_state())
+}
+
+/// One mouse/keyboard event for the sharing phone (only while its owner allowed control).
+#[tauri::command]
+pub fn remote_control_input(event: Value) -> ApiResult<()> {
+    if extra::control_state().as_deref() != Some("allowed") {
+        return Err(payload(
+            "validation",
+            Some("control_off"),
+            "control not allowed",
+        ));
+    }
+    let dev = mirror::device()
+        .ok_or_else(|| payload("validation", Some("not_mirroring"), "no sharing"))?;
+    let mut e = extra::clean_input(&event)
+        .ok_or_else(|| payload("validation", Some("invalid"), "unknown input"))?;
+    e["action"] = json!("input");
+    if let Some(h) = hub() {
+        h.send_to(&dev, "control", &e);
+    }
+    Ok(())
+}
+
+/// Which phone watches the PC screen right now (for the banner).
+#[tauri::command]
+pub fn remote_screen_status() -> Option<Value> {
+    screen::viewer()
+        .map(|(id, name, secs)| json!({ "deviceId": id, "deviceName": name, "seconds": secs }))
+}
+
+/// Ends the PC screen view from the PC.
+#[tauri::command]
+pub fn remote_screen_stop(app: AppHandle) {
+    screen::stop(&app, None, "pc");
+}
+
+/// File transfers with phones (newest first).
+#[tauri::command]
+pub async fn remote_transfers(
+    state: State<'_, AppState>,
+) -> ApiResult<Vec<gamevault_core::services::transfer::Transfer>> {
+    state
+        .with_db(|db| gamevault_core::services::transfer::list(db, None))
+        .await
+}
+
+#[tauri::command]
+pub async fn remote_transfer_cancel(state: State<'_, AppState>, id: String) -> ApiResult<()> {
+    state
+        .with_db(move |db| gamevault_core::services::transfer::cancel(db, None, &id))
+        .await
+}
+
+/// Sends files the user picked on the PC to a phone (the phone downloads them).
+#[tauri::command]
+pub async fn remote_send_files(
+    app: AppHandle,
+    device_id: String,
+    paths: Vec<String>,
+) -> ApiResult<usize> {
+    tauri::async_runtime::spawn_blocking(move || extra::offer_files(&app, &device_id, &paths))
+        .await
+        .map_err(|e| payload("internal", None, e.to_string()))?
+        .map(|v| v.len())
+        .map_err(|e| {
+            let (code, reason) = e.split_once(':').unwrap_or(("internal", e.as_str()));
+            payload(code, Some(reason), e.clone())
+        })
+}
+
+/// Opens "Vom Handy" (received files) or "Freigaben" (what phones may download).
+#[tauri::command]
+pub fn remote_open_folder(app: AppHandle, which: String) -> ApiResult<()> {
+    let dir = match which.as_str() {
+        "inbox" => extra::inbox_dir(&app),
+        "share" => extra::share_dir(&app),
+        _ => return Err(payload("validation", Some("invalid"), "unknown folder")),
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| payload("io", None, e.to_string()))?;
+    crate::commands::open_path(&app, &dir.to_string_lossy())
 }
 
 /// Switches REMOTE on or off (and remembers it).
@@ -860,6 +982,11 @@ pub async fn remote_device_permissions(
         .await?;
     if let Some(h) = hub() {
         h.update_permissions(&id, &permissions);
+    }
+    if !permissions.iter().any(|p| p == "screen") {
+        if let Some(app) = APP.get() {
+            screen::stop(app, Some(&id), "permission");
+        }
     }
     if !permissions.iter().any(|p| p == "mirror") && mirror::device() == Some(id) {
         if let Some(app) = APP.get() {

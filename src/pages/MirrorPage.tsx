@@ -11,6 +11,7 @@ import { useNav } from "../stores/nav";
 import { toast } from "../stores/toast";
 import type { MirrorSession } from "../types/api";
 import { Button, IconButton } from "../components/ui/Button";
+import { ControlBar, usePhoneControl } from "../components/mirror/PhoneControl";
 
 const VOLUME_KEY = "gv.mirror.volume";
 const MUTE_KEY = "gv.mirror.muted";
@@ -58,6 +59,7 @@ export function MirrorPage() {
   const [audioState, setAudioState] = useState<"none" | "on" | "unsupported" | "broken">("none");
   const decoderRef = useRef<MirrorDecoder | null>(null);
   const supported = webCodecsAvailable();
+  const control = usePhoneControl(canvas, session != null);
 
   // Attach to the stream; re-attach when a new session starts.
   useEffect(() => {
@@ -168,6 +170,7 @@ export function MirrorPage() {
                 />
               </div>
             )}
+            <ControlBar c={control} />
             <Button icon={<Maximize2 className="size-4" />} onClick={toggleFull}>
               {t("mirror.fullscreen")}
             </Button>
@@ -223,6 +226,7 @@ export function MirrorPage() {
           </div>
         )}
       </div>
+      {session && control.on && <p className="-mt-2 text-xs text-accent-2">{t("mirror.control.hint")}</p>}
       {session && (
         <p className="text-xs text-muted">
           {t("mirror.privacy")} · {formatBytes(session.bytes, lang)}

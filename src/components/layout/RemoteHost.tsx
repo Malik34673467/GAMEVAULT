@@ -3,7 +3,7 @@
 // tells the user what a phone did.
 
 import { useEffect, useState } from "react";
-import { Power, Smartphone } from "lucide-react";
+import { MonitorUp, Power, Smartphone } from "lucide-react";
 import { useT } from "../../i18n";
 import { api, onEvent } from "../../lib/api";
 import { useNav } from "../../stores/nav";
@@ -25,6 +25,7 @@ export function RemoteHost() {
   const [requests, setRequests] = useState<PairRequest[]>([]);
   const [power, setPower] = useState<{ action: "shutdown" | "restart"; device: string; until: number } | null>(null);
   const [now, setNow] = useState(Date.now());
+  const [viewer, setViewer] = useState<string | null>(null);
 
   useEffect(() => {
     const stops = [
@@ -38,11 +39,17 @@ export function RemoteHost() {
       }),
       onEvent<{ kind: string; device: string; name?: string }>("gv://remote-action", (a) => {
         if (a.kind === "launchProgram") toast.info(t("remoteHost.launchedProgram", { device: a.device, name: a.name ?? "" }));
-        else toast.info(t("remoteHost.launchedGame", { device: a.device }));
+        else if (a.kind === "launchGame") toast.info(t("remoteHost.launchedGame", { device: a.device }));
       }),
       onEvent<{ device: string; chars: number }>("gv://remote-clipboard", (c) => toast.info(t("remoteHost.clipboard", { device: c.device, n: c.chars }))),
       onEvent<string>("gv://remote-error", () => toast.warning(t("remoteHost.startFailed"))),
+      onEvent<{ state: string; deviceName?: string }>("gv://screen-share", (e) => setViewer(e.state === "live" ? (e.deviceName ?? "?") : null)),
+      onEvent<{ kind: string; device: string; force?: boolean }>("gv://remote-action", (a) => {
+        if (a.kind === "closeGame") toast.info(t("remoteHost.closedGame", { device: a.device }));
+      }),
     ];
+    // A phone may already be watching (GAMEVAULT window reopened).
+    api.remoteScreenStatus().then((s) => setViewer(s?.deviceName ?? null)).catch(() => undefined);
     return () => stops.forEach((s) => void s.then((f) => f()));
   }, [navigate, t]);
 
@@ -69,6 +76,18 @@ export function RemoteHost() {
 
   return (
     <>
+      {viewer && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-[190] flex justify-center p-3">
+          <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-accent/50 bg-card px-4 py-2.5 shadow-2xl">
+            <span className="size-2 animate-pulse rounded-full bg-danger" />
+            <MonitorUp className="size-4 text-accent" />
+            <p className="text-sm">{t("remoteHost.screenViewer", { name: viewer })}</p>
+            <Button variant="danger" size="sm" onClick={() => api.remoteScreenStop().then(() => setViewer(null)).catch(toast.error)}>
+              {t("remoteHost.screenStop")}
+            </Button>
+          </div>
+        </div>
+      )}
       {power && (
         <div className="pointer-events-none fixed inset-x-0 top-0 z-[200] flex justify-center p-3">
           <div className="pointer-events-auto flex items-center gap-4 rounded-xl border border-danger/40 bg-card px-5 py-3 shadow-2xl">

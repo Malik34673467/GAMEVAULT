@@ -33,6 +33,9 @@ class App : Application() {
     var pausedByPc = false
         private set
     private var visible = 0
+    private var resumed: java.lang.ref.WeakReference<Activity>? = null
+    /** The activity in front, if any (for questions like "allow control?"). */
+    val resumedActivity: Activity? get() = resumed?.get()
     private var lastReported: Triple<Int, Boolean, String>? = null
     private var wasOnline = false
     private val lostCheck = Runnable {
@@ -54,12 +57,16 @@ class App : Application() {
         client.addListener(object : RemoteClient.Listener {
             override fun onState(state: RemoteClient.State) {
                 RemoteService.update(this@App)
+                RemoteControl.check()
                 when (state) {
                     RemoteClient.State.ONLINE -> {
                         main.removeCallbacks(lostCheck)
                         if (wasOnline) notifier.connectionBack()
                         wasOnline = true
                         client.connectedHost?.let { store.rememberHost(it) }
+                        // New addresses of the PC (e.g. Tailscale) are kept for the next time.
+                        store.addHosts(client.extraHosts)
+                        Transfers.resumeAll()
                         lastReported = null
                         reportDeviceInfo()
                     }
@@ -67,6 +74,7 @@ class App : Application() {
                     RemoteClient.State.OFFLINE, RemoteClient.State.CONNECTING ->
                         if (wasOnline) { main.removeCallbacks(lostCheck); main.postDelayed(lostCheck, 15_000) }
                     RemoteClient.State.DENIED -> notifier.unpaired()
+                    RemoteClient.State.CERT_CHANGED -> notifier.certChanged()
                 }
             }
 
@@ -79,10 +87,14 @@ class App : Application() {
                     "ring" -> Ringer.start(this@App, (data.asMap()["seconds"] as? Number)?.toInt() ?: 30)
                     "text" -> fromPcText(data.asMap())
                     "goodbye" -> goodbye(data.asMap().str("reason"))
+                    "fileOffer" -> Transfers.offered(data.asMap())
+                    "control" -> RemoteControl.fromPc(this@App, data.asMap())
                 }
             }
         })
         client.subscribe("notify", "status")
+        // Control from the PC ends together with screen sharing.
+        MirrorService.listeners.add { RemoteControl.check() }
 
         (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).registerDefaultNetworkCallback(
             object : ConnectivityManager.NetworkCallback() {
@@ -108,8 +120,8 @@ class App : Application() {
                 if (visible == 0 && !store.background) main.postDelayed(idleStop, 30_000)
             }
             override fun onActivityCreated(a: Activity, b: Bundle?) {}
-            override fun onActivityResumed(a: Activity) {}
-            override fun onActivityPaused(a: Activity) {}
+            override fun onActivityResumed(a: Activity) { resumed = java.lang.ref.WeakReference(a) }
+            override fun onActivityPaused(a: Activity) { if (resumed?.get() === a) resumed = null }
             override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
             override fun onActivityDestroyed(a: Activity) {}
         })
@@ -118,7 +130,7 @@ class App : Application() {
     fun connectIfPaired() {
         if (pausedByPc) return
         val c = store.credentials ?: return
-        if (client.state == RemoteClient.State.DENIED) return
+        if (client.state == RemoteClient.State.DENIED || client.state == RemoteClient.State.CERT_CHANGED) return
         client.start(c)
         if (store.background) RemoteService.start(this) else RemoteService.stop(this)
     }

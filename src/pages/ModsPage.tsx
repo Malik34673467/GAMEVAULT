@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   Check,
   ChevronDown,
+  Download,
   ChevronRight,
   FilePlus2,
   Folder,
@@ -20,7 +22,10 @@ import { cn, formatBytes } from "../lib/format";
 import { groupMods, type ModGroup } from "../lib/mods";
 import { useLibrary } from "../stores/library";
 import { toast } from "../stores/toast";
-import type { GameFolder, GameModSuggestions, GameWithFolders, ModEntry, ModSuggestion } from "../types/api";
+import type { GameFolder, GameModSuggestions, GameWithFolders, ModConflict, ModEntry, ModSuggestion } from "../types/api";
+import { useFileDrop } from "../lib/drop";
+import { ModImportDialog } from "../components/mods/ModImportDialog";
+import { ModInbox } from "../components/mods/ModInbox";
 import { FolderList } from "../components/insights/FolderList";
 import { GamePicker } from "../components/insights/GamePicker";
 import { Button } from "../components/ui/Button";
@@ -37,6 +42,14 @@ export function ModsPage() {
   const [scan, setScan] = useState<GameModSuggestions[] | null>(null);
   const [scanning, setScanning] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [importing, setImporting] = useState<string[] | null>(null);
+  const [inboxVersion, setInboxVersion] = useState(0);
+  const dragging = useFileDrop((paths) => setImporting(paths), importing == null);
+
+  const pickImport = async () => {
+    const paths = await pickPaths(false);
+    if (paths.length) setImporting(paths);
+  };
 
   const loadGames = useCallback(() => {
     api
@@ -87,10 +100,51 @@ export function ModsPage() {
           <h1 className="text-[26px] font-bold tracking-tight">{t("modsPage.title")}</h1>
           <p className="mt-1 text-sm text-fg-2">{t("modsPage.subtitle")}</p>
         </div>
-        <Button variant="primary" icon={<Radar className="size-4" />} loading={scanning} onClick={() => void scanAll()}>
-          {t("modsPage.detect.button")}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button icon={<Radar className="size-4" />} loading={scanning} onClick={() => void scanAll()}>
+            {t("modsPage.detect.button")}
+          </Button>
+          <Button variant="primary" icon={<Download className="size-4" />} onClick={() => void pickImport()}>
+            {t("modsPage.import")}
+          </Button>
+        </div>
       </header>
+
+      <p className="-mt-3 mb-5 flex items-center gap-2 rounded-lg border border-dashed border-line px-3 py-2 text-xs text-muted">
+        <Download className="size-3.5 shrink-0 text-accent" /> {t("modsPage.dropHint")}
+      </p>
+
+      {dragging && (
+        <div className="pointer-events-none fixed inset-0 z-[80] flex items-center justify-center bg-[var(--gv-overlay)] backdrop-blur-[2px]">
+          <div className="gv-pop-in rounded-2xl border-2 border-dashed border-accent bg-card/90 px-10 py-8 text-center shadow-gv">
+            <Download className="mx-auto size-9 text-accent" />
+            <p className="mt-3 text-lg font-semibold">{t("modsPage.dropTitle")}</p>
+            <p className="mt-1 text-xs text-fg-2">{t("modsPage.dropText")}</p>
+          </div>
+        </div>
+      )}
+
+      {importing && (
+        <ModImportDialog
+          paths={importing}
+          preferGameId={gameId}
+          onClose={() => setImporting(null)}
+          onDone={() => {
+            loadGames();
+            setRefresh((r) => r + 1);
+            setInboxVersion((v) => v + 1);
+          }}
+        />
+      )}
+
+      <ModInbox
+        version={inboxVersion}
+        onAssigned={(id) => {
+          loadGames();
+          if (id != null) setGameId(id);
+          setRefresh((r) => r + 1);
+        }}
+      />
 
       {scan && (
         <Modal
@@ -184,10 +238,13 @@ function GameMods({ gameId, onFoldersChanged, onTake }: { gameId: number; onFold
   const [notes, setNotes] = useState<ModGroup | null>(null);
   const [showFolders, setShowFolders] = useState(false);
   const [addTo, setAddTo] = useState(false);
+  const [conflicts, setConflicts] = useState<ModConflict[]>([]);
+  const [showConflicts, setShowConflicts] = useState(false);
 
   const reload = useCallback(() => {
     api.foldersList(gameId, "mods").then(setFolders).catch(() => setFolders([]));
     api.modsList(gameId).then(setMods).catch(() => setMods([]));
+    api.modsConflicts(gameId).then(setConflicts).catch(() => setConflicts([]));
   }, [gameId]);
 
   useEffect(() => {
@@ -313,6 +370,27 @@ function GameMods({ gameId, onFoldersChanged, onTake }: { gameId: number; onFold
           </div>
         )}
 
+        {conflicts.length > 0 && (
+          <div className="rounded-lg border border-warning/40 bg-warning/6 p-3">
+            <button type="button" className="flex w-full items-center gap-2 text-left text-[13px] font-medium" onClick={() => setShowConflicts(!showConflicts)}>
+              <AlertTriangle className="size-4 text-warning" />
+              <span className="flex-1">{t("modsPage.conflicts.title", { n: conflicts.length })}</span>
+              {showConflicts ? <ChevronDown className="size-4 text-muted" /> : <ChevronRight className="size-4 text-muted" />}
+            </button>
+            {showConflicts && (
+              <ul className="mt-2 max-h-64 space-y-1 overflow-y-auto">
+                {conflicts.map((c) => (
+                  <li key={c.kind + c.path} className="text-[12px]">
+                    <span className="font-mono text-fg-2">{c.kind === "duplicate" ? t("modsPage.conflicts.duplicate", { id: c.path }) : c.path}</span>
+                    <span className="text-muted"> — {c.mods.join(" · ")}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="mt-2 text-[11px] text-muted">{t("modsPage.conflicts.hint")}</p>
+          </div>
+        )}
+
         {showFolders && (
           <div className="rounded-lg border border-line bg-bg-2/50 p-4">
             <p className="mb-1 text-[13px] font-medium">{t("modsPage.folders")}</p>
@@ -388,9 +466,16 @@ function GameMods({ gameId, onFoldersChanged, onTake }: { gameId: number; onFold
                           {g.enabled === null && <span className="ml-2 text-[11px] font-normal text-warning">{t("modsPage.mixed")}</span>}
                         </span>
                         <span className="block truncate text-[11px] text-muted">
+                          {g.version && <span className="text-fg-2">v{g.version} · </span>}
+                          {g.loader && <span className="text-accent-2">{g.loader} · </span>}
                           {places.join(" · ")}
                           {g.notes && <span className="text-fg-2"> · {g.notes}</span>}
                         </span>
+                        {g.missingDependencies.length > 0 && (
+                          <span className="flex items-center gap-1 truncate text-[11px] text-warning" title={g.missingDependencies.join(", ")}>
+                            <AlertTriangle className="size-3 shrink-0" /> {t("modsPage.missingDeps", { list: g.missingDependencies.slice(0, 3).join(", ") })}
+                          </span>
+                        )}
                       </span>
                     </button>
                     {g.parts.length > 1 && (

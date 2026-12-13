@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">GAMEVAULT Remote</string>
+    <string name="control_label">GAMEVAULT-Steuerung</string>
+    <string name="control_summary">Erlaubt deinem PC, dieses Handy während der Bildschirmübertragung mit Maus und Tastatur zu bedienen – nur nach deiner Zustimmung in der App.</string>
+    <string name="control_description">GAMEVAULT Remote nutzt diese Bedienungshilfe nur, um Tippen, Wischen und Text vom gekoppelten PC auszuführen. Jede Sitzung musst du in der App erlauben; solange sie läuft, siehst du einen farbigen Rahmen und einen Beenden-Knopf. Es werden keine Bildschirminhalte oder Eingaben gelesen, gespeichert oder versendet. (Allows your paired PC to control this phone during screen sharing – only after you allow each session.)</string>
 </resources>

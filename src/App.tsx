@@ -29,6 +29,7 @@ const StatisticsPage = lazy(() => import("./pages/StatisticsPage").then((m) => (
 const AchievementsPage = lazy(() => import("./pages/AchievementsPage").then((m) => ({ default: m.AchievementsPage })));
 const GalleryPage = lazy(() => import("./pages/GalleryPage").then((m) => ({ default: m.GalleryPage })));
 const ModsPage = lazy(() => import("./pages/ModsPage").then((m) => ({ default: m.ModsPage })));
+const MinecraftPage = lazy(() => import("./pages/MinecraftPage").then((m) => ({ default: m.MinecraftPage })));
 const BackupsPage = lazy(() => import("./pages/BackupsPage").then((m) => ({ default: m.BackupsPage })));
 const HardwarePage = lazy(() => import("./pages/HardwarePage").then((m) => ({ default: m.HardwarePage })));
 const GuardianPage = lazy(() => import("./pages/GuardianPage").then((m) => ({ default: m.GuardianPage })));
@@ -211,6 +212,7 @@ function Shell() {
     case "achievements": page = <AchievementsPage />; break;
     case "gallery": page = <GalleryPage />; break;
     case "mods": page = <ModsPage />; break;
+    case "minecraft": page = <MinecraftPage />; break;
     case "backups": page = <BackupsPage />; break;
     case "hardware": page = <HardwarePage />; break;
     case "storage": page = <StoragePage />; break;

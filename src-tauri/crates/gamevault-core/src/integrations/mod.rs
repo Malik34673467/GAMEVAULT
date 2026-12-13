@@ -7,6 +7,7 @@ pub mod ea;
 pub mod epic;
 pub mod epic_catalog;
 pub mod gog;
+pub mod minecraft;
 pub mod registry;
 pub mod roblox;
 pub mod steam;

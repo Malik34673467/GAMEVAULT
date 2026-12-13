@@ -80,3 +80,19 @@ geführt, damit sie nicht mit den abgeschlossenen Phasen 1–9 verwechselt werde
 ## 4. Ablauf
 Jede Phase endet mit Tests, Fehlerbehebung, Prüfung der bestehenden Funktionen und einem Bericht im `CHANGELOG.md`.
 Erst danach beginnt die nächste Phase.
+
+## Erweiterung 0.9.0 – Mods, Minecraft, Handy als Erweiterung (Architektur)
+
+| Bereich | Neu | Wo |
+|---|---|---|
+| Archive | ZIP/7z/RAR lesen & entpacken, `safe_rel` gegen Zip-Slip, Größen-/Eintragslimits | `core/services/archive.rs` (`sevenz-rust2`, `unrar-ng`) |
+| Mod-Import | Erkennung (Struktur, Manifeste, Dateiname) mit Konfidenz, Platzierung nach Spielstruktur, Rollback, Eingang „Nicht zugeordnet“ (Kopie in `Dokumente\GAMEVAULT\Mod-Eingang`), Konflikte | `core/services/mod_import.rs`, Migration `0012` |
+| Minecraft | Launcher-/Profil-Erkennung (nur lesend), Mods pro Profil über `.jar.disabled`, Start per Launcher-Argumenten | `core/integrations/minecraft.rs`, `src/minecraft_cmds.rs`, Migration `0013` |
+| Abzeichen | Abzeichen pro Spiel aus dem Steam-Web-API-Abgleich | `core/services/achievements.rs::game_badges` |
+| Dateiübertragung | Upload/Download in Stücken, Stand in der DB (fortsetzbar), SHA-256, gerätegebunden, Freigabe-Ordner | `core/services/transfer.rs`, Migration `0014`, `src/remote/extra.rs` |
+| Handy-Module | Spiele schließen, sperren, Statistik, Erfolge, Spielstände, Regeln (ohne `RunCommand`), Guardian, Einstellungs-Allowlist | `src/remote/extra.rs` |
+| Handy steuern | Eingaben vom PC (Allowlist, Werte begrenzt) → Accessibility-Gesten am Handy, Erlaubnis pro Sitzung | `remote_control*`, Android `control/` |
+| PC-Bildschirm | GDI-Aufnahme, Skalierung, Änderungserkennung, JPEG, Flusskontrolle über Bestätigungen (max. 3 offen) | `core/services/screen.rs`, `src/remote/screen.rs` |
+| Unterwegs | Tailscale-Adressen (100.64/10) in Adressliste und `welcome.hosts`; Handy speichert neue Adressen | `src/remote/tls.rs`, Android `Store.addHosts` |
+
+Neue Rechte: `close`, `files`, `settings`, `screen`. Alle bestehenden Geräte behalten ihre Rechte; neue sind aus.

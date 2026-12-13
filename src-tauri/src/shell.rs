@@ -78,6 +78,13 @@ pub fn quit<R: Runtime>(app: &AppHandle<R>) {
 // ----- Notifications --------------------------------------------------------------
 
 /// Shows a Windows notification if the user allows this kind (`setting`).
+/// A Windows notification that cannot be switched off (e.g. "a phone sees your screen").
+pub fn notify_always(app: &AppHandle, title: &str, body: &str) {
+    if let Err(e) = app.notification().builder().title(title).body(body).show() {
+        log::info!("notification not shown: {e}");
+    }
+}
+
 pub fn notify(app: &AppHandle, setting: &str, title: &str, body: &str) {
     notify_as(app, setting, setting, title, body);
 }

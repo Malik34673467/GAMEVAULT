@@ -10,6 +10,14 @@ eigenen WLAN. Es gibt keinen Cloud-Dienst und kein Konto.
   die Qualität passt sich automatisch ans WLAN an
 - **Mehr:** Zwischenablage Handy ↔ PC, Benachrichtigungen pro Art ein/aus, Hintergrundverbindung, Entkoppeln
 - **Vom PC aus:** Handy klingeln lassen, Text/Link aufs Handy schicken, trennen; der PC sieht Akku und Versionen
+- **Seit 0.9.0:**
+  - Spiele schließen (erst höflich, Erzwingen nur nach Rückfrage), PC sperren, ganze Bibliothek mit Installationsstatus
+  - **Dateien** (Mehr → Dateien): an den PC senden und aus dem PC-Ordner „Freigaben“ laden – fortsetzbar, mit Prüfsumme
+  - **PC-Module** (Mehr → PC-Module): Statistik, Erfolge, Spielstände sichern, Automatisierungen ausführen,
+    Guardian-Prüfung, ausgewählte GAMEVAULT-Einstellungen
+  - **PC-Bildschirm ansehen** (Bildschirm → PC-Bildschirm öffnen), Qualität Mobil/Mittel/Hoch, Pause, Monitorwechsel
+  - **Handy mit der PC-Maus steuern**, während das Handy seinen Bildschirm teilt (siehe unten)
+  - **Unterwegs über mobile Daten** mit Tailscale (siehe unten)
 
 ## Installieren
 
@@ -26,6 +34,23 @@ Beim ersten Einschalten von Remote fragt die Windows-Firewall nach. Erlaube dort
 - Der Kopplungscode gilt 2 Minuten und nur für ein Gerät. Jede Kopplung musst du am PC bestätigen.
 - Neue Geräte dürfen erst nur **ansehen**. Weitere Rechte gibst du am PC pro Gerät frei.
 - Das Handy speichert sein Geheimnis mit einem Schlüssel aus dem Android-Keystore. Der PC speichert nur einen Hash davon.
+
+## Handy vom PC aus steuern (einmal einrichten)
+
+1. Android-Einstellungen → **Bedienungshilfen** → *Installierte Apps / Heruntergeladene Apps* → **GAMEVAULT-Steuerung** einschalten.
+   - Android 13 und neuer: Ist der Schalter ausgegraut, zuerst Einstellungen → Apps → GAMEVAULT Remote → ⋮ (oben rechts)
+     → **Eingeschränkte Einstellungen zulassen**, dann noch einmal.
+2. Bildschirm teilen starten, am PC auf **Handy steuern** klicken und am Handy **Erlauben** tippen.
+
+Jede Sitzung musst du am Handy neu erlauben. Solange sie läuft, sind ein lila Rahmen und ein **Beenden**-Knopf zu sehen.
+Sie endet auch, wenn das Teilen endet oder die Verbindung abbricht. Die Bedienungshilfe liest keine Inhalte anderer Apps
+und sendet nichts – sie führt nur Tippen, Wischen und Text vom PC aus.
+
+## Unterwegs (mobile Daten)
+
+Installiere [Tailscale](https://tailscale.com) auf PC und Handy und melde beide mit demselben Konto an. GAMEVAULT erkennt
+die Tailscale-Adresse des PCs selbst (Remote-Seite am PC: „Unterwegs erreichbar über Tailscale“) und das Handy nutzt sie,
+wenn das WLAN fehlt. Die Verbindung bleibt zusätzlich mit dem gekoppelten Zertifikat verschlüsselt.
 
 ## Signierschlüssel (einmalig, Pflicht für den APK-Build)
 
@@ -89,6 +114,8 @@ Benötigt werden JDK 17 und das Android SDK 35.
 Danach läuft der Netzwerk-Code der App auf einer normalen JVM dagegen: Kopplung, falsches
 Zertifikat, falscher Code, Anmeldung, Anfragen, Ereignisse, Rechte, Videoframes und UDP-Suche.
 Das Skript braucht `kotlinc`.
+
+`jvm-test/gestures.sh` prüft, wie Maus- und Tastatureingaben vom PC zu Fingergesten werden.
 
 `jvm-test/scan.sh` prüft den QR-Erkenner mit erzeugten Kamerabildern (normal, Zeilen-Padding,
 gedreht, invertiert, verrauscht, klein, leer) und misst die Zeit pro Bild.
