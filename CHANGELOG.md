@@ -67,7 +67,7 @@
 - **Geändert:** `automation.rs` + `automation_engine.rs` (Download-Auslöser/-Aktionen), `settings.rs`,
   `hardware.rs`, `pc_cmds.rs` (Temperatur/Absturz), `background.rs`, `shell.rs` (Meldungen auch ans Handy), `lib.rs`,
   `ipc_tests.rs`, `AutomationPage.tsx`, `SettingsPage.tsx`, `Sidebar.tsx`, `App.tsx`, `api.ts`, `types/api.ts`,
-  `stores/settings.ts`, `mockBackend.ts`, `i18n/de.ts`, `i18n/en.ts`, `.github/workflows/release.yml` (APK-Job)
+  `stores/settings.ts`, `mockBackend.ts`, `i18n/de.ts`, `i18n/en.ts`, `.github/workflows/android.yml` (neu: baut die APK nach jedem Release)
 - **Abhängigkeiten (PC):** tokio, tokio-rustls/rustls (ring), tokio-tungstenite, futures-util, rcgen, sha2, base64,
   if-addrs, qrcode, arboard; im Kern getrandom und base64. **Android:** nur zxing-android-embedded (QR-Scanner),
   sonst nur Android selbst (eigener schlanker WebSocket-Client mit Zertifikat-Pinning)
