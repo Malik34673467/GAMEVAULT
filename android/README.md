@@ -27,30 +27,56 @@ Beim ersten Einschalten von Remote fragt die Windows-Firewall nach. Erlaube dort
 - Neue Geräte dürfen erst nur **ansehen**. Weitere Rechte gibst du am PC pro Gerät frei.
 - Das Handy speichert sein Geheimnis mit einem Schlüssel aus dem Android-Keystore. Der PC speichert nur einen Hash davon.
 
-## Signierschlüssel (einmalig, für Updates ohne Neuinstallation)
+## Signierschlüssel (einmalig, Pflicht für den APK-Build)
 
-Fehlt ein eigener Schlüssel, signiert GitHub die APK bei jedem Build mit einem neuen
-Debug-Schlüssel. Die App funktioniert dann trotzdem, aber für jedes Update musst du sie
-erst deinstallieren und danach neu koppeln. So legst du einen festen Schlüssel an:
+Android installiert ein Update nur über die alte App, wenn beide mit **demselben Schlüssel**
+signiert sind. Ohne festen Schlüssel musste man die App für jedes Update deinstallieren – und
+dabei ging die Kopplung verloren. Deshalb baut GitHub die APK seit 0.8.2 **nur noch mit festem
+Schlüssel** (ohne bricht der Build mit einer Erklärung ab).
+
+Einmal in PowerShell im Projektordner ausführen:
 
 ```powershell
-# In einem Ordner AUSSERHALB des Projekts (der Schlüssel gehört nicht ins Repository!)
-keytool -genkeypair -v -keystore gamevault-remote.jks -alias gamevault -keyalg RSA -keysize 4096 -validity 10000
-[Convert]::ToBase64String([IO.File]::ReadAllBytes("gamevault-remote.jks")) | Set-Clipboard
+powershell -ExecutionPolicy Bypass -File android\create-signing-key.ps1
 ```
 
-`keytool` ist im JDK enthalten, das IntelliJ mitbringt (z. B. `C:\Program Files\JetBrains\...\jbr\bin\keytool.exe`).
+Das Skript
 
-Danach auf GitHub unter Repository → Settings → Secrets and variables → Actions diese vier Secrets anlegen:
+- sucht `keytool` (JDK von Android Studio/IntelliJ),
+- legt den Schlüssel **außerhalb des Projekts** an: `%USERPROFILE%\GAMEVAULT-Signierschluessel\`
+  (`gamevault-remote.jks` + `passwort.txt`) – ein vorhandener Schlüssel wird nie überschrieben,
+- trägt die vier GitHub-Secrets ein, wenn die GitHub-CLI (`gh`) angemeldet ist – sonst zeigt es
+  sie an, und du legst sie unter Repository → Settings → Secrets and variables → Actions an:
 
 | Secret | Inhalt |
 |---|---|
-| `ANDROID_KEYSTORE_BASE64` | der kopierte Base64-Text |
-| `ANDROID_KEYSTORE_PASSWORD` | Passwort des Keystores |
+| `ANDROID_KEYSTORE_BASE64` | Base64 der `.jks`-Datei (liegt in der Zwischenablage) |
+| `ANDROID_KEYSTORE_PASSWORD` | Passwort aus `passwort.txt` |
 | `ANDROID_KEY_ALIAS` | `gamevault` |
-| `ANDROID_KEY_PASSWORD` | Passwort des Schlüssels |
+| `ANDROID_KEY_PASSWORD` | Passwort aus `passwort.txt` |
 
-Bewahre die `.jks`-Datei und die Passwörter gut auf. Ohne sie lassen sich keine Updates mehr signieren.
+- schreibt den Schlüssel in `%USERPROFILE%\.gradle\gradle.properties`, damit auch Android Studio
+  mit ihm signiert (APKs aus Android Studio und von GitHub installieren dann übereinander).
+
+**Sichere den Ordner `GAMEVAULT-Signierschluessel`** (z. B. auf einem USB-Stick). Ohne ihn lassen sich
+keine Updates mehr signieren. Er gehört nie ins Repository und an niemanden.
+
+Beim Wechsel auf den festen Schlüssel muss die alte App **ein letztes Mal** deinstalliert werden.
+Danach bleiben Updates und Kopplung erhalten.
+
+## Handy wird wiedererkannt
+
+Das Handy schickt beim Koppeln eine feste Kennung (SHA-256 der Android-ID dieser App – die
+Android-ID selbst verlässt das Handy nie). Koppelst du dasselbe Handy erneut (z. B. nach einer
+Neuinstallation), übernimmt der PC den alten Eintrag mit Name, Rechten und Einstellungen und zeigt
+das im Bestätigungsfenster an, statt ein zweites Gerät anzulegen.
+
+## QR-Scanner
+
+Eigener Kamera-Bildschirm (Camera2 + ZXing-Kern) statt der alten Scanner-Bibliothek, die auf
+neueren Samsung-Handys nur ein schwarzes Bild zeigte. Mit Taschenlampe, klarer Fehlermeldung,
+„Kamera erlauben“ / „App-Einstellungen öffnen“ nach einer Ablehnung und „Ohne Kamera verbinden“
+(Code von Hand eingeben).
 
 ## Selbst bauen
 
@@ -63,3 +89,6 @@ Benötigt werden JDK 17 und das Android SDK 35.
 Danach läuft der Netzwerk-Code der App auf einer normalen JVM dagegen: Kopplung, falsches
 Zertifikat, falscher Code, Anmeldung, Anfragen, Ereignisse, Rechte, Videoframes und UDP-Suche.
 Das Skript braucht `kotlinc`.
+
+`jvm-test/scan.sh` prüft den QR-Erkenner mit erzeugten Kamerabildern (normal, Zeilen-Padding,
+gedreht, invertiert, verrauscht, klein, leer) und misst die Zeit pro Bild.

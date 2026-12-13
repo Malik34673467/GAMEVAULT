@@ -24,7 +24,7 @@ use gamevault_core::services::{hardware, launch, library, storage};
 
 use crate::background::settings_map;
 use crate::state::{payload, ApiResult, AppState};
-use server::{AuthedDevice, Backend, Hub, PairWaiters};
+use server::{AuthedDevice, Backend, Hub, PairWaiters, PairingPhone};
 
 struct Running {
     hub: Arc<Hub>,
@@ -245,6 +245,8 @@ struct PairRequest {
     name: String,
     model: Option<String>,
     ip: String,
+    /// Name of the existing entry this phone replaces (it was paired before).
+    replaces: Option<String>,
 }
 
 impl Backend for TauriBackend {
@@ -257,13 +259,7 @@ impl Backend for TauriBackend {
         Some(authed(d))
     }
 
-    fn pair_begin(
-        &self,
-        code: &str,
-        name: &str,
-        model: Option<&str>,
-        ip: &str,
-    ) -> Result<u64, String> {
+    fn pair_begin(&self, code: &str, phone: &PairingPhone, ip: &str) -> Result<u64, String> {
         {
             let mut p = PAIRING.lock().unwrap_or_else(|x| x.into_inner());
             let Some(c) = p.as_mut() else {
@@ -280,11 +276,28 @@ impl Backend for TauriBackend {
         }
         let (id, rx) = self.hub.new_pair_request();
         self.waiters.put(id, rx);
+        // Paired before (app reinstalled)? Then the user sees which entry it replaces.
+        let replaces = phone.hw.as_deref().and_then(|h| {
+            let db = self.app.state::<AppState>().db().ok()?;
+            core_remote::device_by_hw(&db, h)
+                .ok()
+                .flatten()
+                .map(|d| d.name)
+        });
         let req = PairRequest {
             request_id: id,
-            name: name.chars().filter(|c| !c.is_control()).take(60).collect(),
-            model: model.map(|m| m.chars().filter(|c| !c.is_control()).take(60).collect()),
+            name: phone
+                .name
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(60)
+                .collect(),
+            model: phone
+                .model
+                .as_deref()
+                .map(|m| m.chars().filter(|c| !c.is_control()).take(60).collect()),
             ip: ip.to_string(),
+            replaces,
         };
         let _ = self.app.emit("gv://remote-pair-request", req);
         Ok(id)
@@ -292,12 +305,24 @@ impl Backend for TauriBackend {
 
     fn pair_finish(
         &self,
-        name: &str,
-        model: Option<&str>,
+        phone: &PairingPhone,
         ip: &str,
     ) -> Result<(AuthedDevice, String), String> {
         let db = self.app.state::<AppState>().db().map_err(|e| e.code)?;
-        let (id, token) = core_remote::add_device(&db, name, model).map_err(|e| e.to_string())?;
+        let (id, token, reused) = core_remote::pair_device(
+            &db,
+            &phone.name,
+            phone.model.as_deref(),
+            phone.hw.as_deref(),
+        )
+        .map_err(|e| e.to_string())?;
+        if reused {
+            // The old app's connections use the old secret: end them.
+            if let Some(h) = hub() {
+                h.disconnect(&id);
+            }
+            refresh_muted(&db);
+        }
         let _ = core_remote::touch(&db, &id, ip);
         let d = core_remote::device(&db, &id).map_err(|e| e.to_string())?;
         let _ = self.app.emit("gv://remote-devices-changed", ());

@@ -107,7 +107,12 @@ export function RemoteHost() {
             <div className="text-sm">
               <p className="font-semibold">{current.name}</p>
               <p className="text-xs text-muted">{[current.model, current.ip].filter(Boolean).join(" · ")}</p>
-              <p className="mt-3 leading-relaxed text-fg-2">{t("remoteHost.pairText")}</p>
+              {current.replaces && (
+                <p className="mt-3 rounded-lg border border-accent/30 bg-accent/10 px-3 py-2 text-xs leading-relaxed text-fg">
+                  {t("remoteHost.knownPhone", { name: current.replaces })}
+                </p>
+              )}
+              <p className="mt-3 leading-relaxed text-fg-2">{current.replaces ? t("remoteHost.pairTextKnown") : t("remoteHost.pairText")}</p>
             </div>
           </div>
         )}

@@ -114,7 +114,10 @@ Spiele, die es nicht auf Steam gibt, echte Listen-Virtualisierung für sehr gro�
   mit H.264 (bei Windows 10/11 normal vorhanden). Es kann immer nur ein Handy gleichzeitig teilen.
 - **Absturz-Erkennung** stützt sich auf die Windows-Fehlerberichterstattung (WerFault). Spiele mit eigenem
   Absturz-Melder oder die sich einfach ohne Fehler schließen, werden nicht als Absturz erkannt.
-- **APK-Signatur:** Ohne eigenen Signierschlüssel in den GitHub-Secrets wird jede APK mit einem anderen Debug-Schlüssel
-  signiert – ein Update geht dann nur nach Deinstallieren (und neuem Koppeln). Anleitung in `android/README.md`.
+- **APK-Signatur:** Die APK wird nur mit festem Signierschlüssel gebaut (GitHub-Secrets, Anleitung in `android/README.md`).
+  Fehlen die Secrets, bricht der Android-Build ab. Beim ersten Wechsel auf den festen Schlüssel muss die alte App
+  einmal deinstalliert werden.
+- **QR-Scanner:** typgeprüft und die Erkennung auf dem PC mit erzeugten Kamerabildern getestet; auf echten Handys
+  (v. a. Samsung) noch nicht von mir geprüft. Klappt die Kamera nicht, geht „Ohne Kamera verbinden“ immer.
 - Die Android-App wurde hier typgeprüft und ihre Netzwerkschicht gegen den echten Server getestet; ein Build zur APK
   und der Test auf einem echten Handy passieren erst über GitHub Actions bzw. bei dir.

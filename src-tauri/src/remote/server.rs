@@ -41,24 +41,23 @@ impl AuthedDevice {
     }
 }
 
+/// What a phone says about itself when it pairs.
+#[derive(Debug, Clone, Default)]
+pub struct PairingPhone {
+    pub name: String,
+    pub model: Option<String>,
+    /// Fixed identity of the phone (hash), so a re-paired phone keeps its entry.
+    pub hw: Option<String>,
+}
+
 /// What the server needs from the app.
 pub trait Backend: Send + Sync + 'static {
     fn authenticate(&self, device: &str, token: &str, ip: &str) -> Option<AuthedDevice>;
     /// Checks the pairing code and asks the user. Returns a request id to wait for.
-    fn pair_begin(
-        &self,
-        code: &str,
-        name: &str,
-        model: Option<&str>,
-        ip: &str,
-    ) -> Result<u64, String>;
+    fn pair_begin(&self, code: &str, phone: &PairingPhone, ip: &str) -> Result<u64, String>;
     /// The user allowed it: store the device. Returns (device, secret token).
-    fn pair_finish(
-        &self,
-        name: &str,
-        model: Option<&str>,
-        ip: &str,
-    ) -> Result<(AuthedDevice, String), String>;
+    fn pair_finish(&self, phone: &PairingPhone, ip: &str)
+        -> Result<(AuthedDevice, String), String>;
     fn welcome(&self, dev: &AuthedDevice) -> Value;
     /// Runs a request (blocking is fine – it runs on a worker thread).
     fn handle(&self, dev: &AuthedDevice, method: &str, params: Value) -> Result<Value, String>;
@@ -350,9 +349,12 @@ async fn connection(
             }
         },
         "pair" => {
-            let name = s("name");
-            let model = msg.get("model").and_then(Value::as_str).map(str::to_string);
-            let req = match backend.pair_begin(&s("code"), &name, model.as_deref(), &ip) {
+            let phone = PairingPhone {
+                name: s("name"),
+                model: msg.get("model").and_then(Value::as_str).map(str::to_string),
+                hw: msg.get("hw").and_then(Value::as_str).map(str::to_string),
+            };
+            let req = match backend.pair_begin(&s("code"), &phone, &ip) {
                 Ok(r) => r,
                 Err(reason) => {
                     send(json!({ "t": "denied", "reason": reason })).await;
@@ -375,7 +377,7 @@ async fn connection(
                 let _ = writer.await;
                 return Err("pairing not allowed".into());
             }
-            let (d, token) = backend.pair_finish(&name, model.as_deref(), &ip)?;
+            let (d, token) = backend.pair_finish(&phone, &ip)?;
             send(
                 json!({ "t": "paired", "device": d.id, "token": token, "d": backend.welcome(&d) }),
             )
@@ -561,13 +563,7 @@ pub mod tests {
                 .find(|(d, t)| d.id == device && t == token)
                 .map(|x| x.0.clone())
         }
-        fn pair_begin(
-            &self,
-            code: &str,
-            _n: &str,
-            _m: Option<&str>,
-            _ip: &str,
-        ) -> Result<u64, String> {
+        fn pair_begin(&self, code: &str, _p: &PairingPhone, _ip: &str) -> Result<u64, String> {
             if code != "abc123" {
                 return Err("wrong_code".into());
             }
@@ -583,13 +579,17 @@ pub mod tests {
         }
         fn pair_finish(
             &self,
-            name: &str,
-            _m: Option<&str>,
+            p: &PairingPhone,
             _ip: &str,
         ) -> Result<(AuthedDevice, String), String> {
+            assert_eq!(
+                p.hw.as_deref(),
+                Some("cd".repeat(32).as_str()),
+                "identity reaches the backend"
+            );
             let d = AuthedDevice {
                 id: "dev1".into(),
-                name: name.into(),
+                name: p.name.clone(),
                 permissions: vec!["view".into()],
             };
             self.devices
@@ -697,7 +697,7 @@ pub mod tests {
         let mut ws = connect(port, &fp).await.unwrap();
         send(
             &mut ws,
-            json!({ "t": "pair", "code": "abc123", "name": "Pixel", "model": "Pixel 8" }),
+            json!({ "t": "pair", "code": "abc123", "name": "Pixel", "model": "Pixel 8", "hw": "cd".repeat(32) }),
         )
         .await;
         assert_eq!(recv(&mut ws).await["t"], "pairPending");

@@ -1,6 +1,6 @@
 [package]
 name = "gamevault-core"
-version = "0.8.1"
+version = "0.8.2"
 edition = "2021"
 description = "GAMEVAULT core services (database, library, settings) – independent of the UI layer"
 

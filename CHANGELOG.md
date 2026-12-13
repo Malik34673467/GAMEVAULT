@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.8.2 – Samsung-Fixes: QR-Scanner und Handy bleibt gekoppelt (2026-12-13)
+
+### QR-Kopplung (Kamera)
+
+- **Neuer QR-Scanner** mit eigenem Kamera-Bildschirm (Camera2) statt der alten Scanner-Bibliothek, die auf neueren
+  Samsung-Handys nur ein schwarzes Bild zeigte
+  - erkennt auch kleine, gedrehte, verrauschte und invertierte QR-Codes
+  - Taschenlampe, Autofokus
+  - klare Meldung, wenn die Kamera belegt, gesperrt oder gestört ist, mit „Neu versuchen“
+- **Kamera-Berechtigung richtig behandelt:** nach „Ablehnen“ gibt es „Kamera erlauben“ bzw. „App-Einstellungen öffnen“
+  statt eines stummen Abbruchs
+- „Ohne Kamera verbinden“ direkt im Scanner
+
+### Handy wird nach Updates nicht mehr vergessen
+
+- **Fester Signierschlüssel** für die APK: Updates installieren sich über die alte App, die Kopplung bleibt.
+  Neues Skript `android\create-signing-key.ps1` legt den Schlüssel an und trägt die GitHub-Secrets ein.
+  Ohne Schlüssel baut GitHub keine APK mehr (statt einer, die beim Update die Kopplung löscht)
+- **Der PC erkennt dasselbe Handy wieder** (feste, gehashte Geräte-Kennung): Neu koppeln übernimmt Name, Rechte
+  und Einstellungen, statt ein doppeltes Gerät anzulegen. Das Bestätigungsfenster sagt „bereits gekoppelt als …“
+- Die gespeicherte Kopplung wird sofort geschrieben, im Speicher gehalten und bei einem Lesefehler nicht mehr
+  stillschweigend verworfen – die App sagt, was los ist
+
 ## 0.8.1 – Ton beim Bildschirm teilen, neue Handy-App-Oberfläche, mehr Handy-Einstellungen (2026-12-13)
 
 ### Handy-App (GAMEVAULT Remote)

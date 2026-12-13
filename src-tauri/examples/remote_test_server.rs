@@ -7,7 +7,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gamevault_lib::remote::server::{self, AuthedDevice, Backend, Hub, PairWaiters};
+use gamevault_lib::remote::server::{self, AuthedDevice, Backend, Hub, PairWaiters, PairingPhone};
 use gamevault_lib::remote::tls;
 use serde_json::{json, Value};
 
@@ -17,6 +17,7 @@ struct Fake {
     code: String,
     devices: Mutex<Vec<(AuthedDevice, String)>>,
     frames: Mutex<(u64, u64)>,
+    hws: Mutex<std::collections::HashMap<String, String>>,
 }
 
 impl Backend for Fake {
@@ -26,7 +27,7 @@ impl Backend for Fake {
             .find(|(d, t)| d.id == device && t == token)
             .map(|x| x.0.clone())
     }
-    fn pair_begin(&self, code: &str, _n: &str, _m: Option<&str>, _ip: &str) -> Result<u64, String> {
+    fn pair_begin(&self, code: &str, _p: &PairingPhone, _ip: &str) -> Result<u64, String> {
         if code != self.code {
             return Err("wrong_code".into());
         }
@@ -39,22 +40,26 @@ impl Backend for Fake {
         });
         Ok(id)
     }
-    fn pair_finish(
-        &self,
-        name: &str,
-        _m: Option<&str>,
-        _ip: &str,
-    ) -> Result<(AuthedDevice, String), String> {
+    fn pair_finish(&self, p: &PairingPhone, _ip: &str) -> Result<(AuthedDevice, String), String> {
+        let mut list = self.devices.lock().unwrap();
+        // Same phone identity → same entry with a new secret (like the real app).
+        let known =
+            p.hw.as_ref()
+                .and_then(|h| self.hws.lock().unwrap().get(h).cloned());
+        let id = known
+            .clone()
+            .unwrap_or_else(|| format!("dev{}", list.len() + 1));
+        let token = format!("{:064x}", list.len() + 1);
+        list.retain(|(d, _)| d.id != id);
         let d = AuthedDevice {
-            id: format!("dev{}", self.devices.lock().unwrap().len() + 1),
-            name: name.into(),
+            id: id.clone(),
+            name: p.name.clone(),
             permissions: vec!["view".into(), "mirror".into()],
         };
-        let token = "ab".repeat(32);
-        self.devices
-            .lock()
-            .unwrap()
-            .push((d.clone(), token.clone()));
+        list.push((d.clone(), token.clone()));
+        if let Some(h) = &p.hw {
+            self.hws.lock().unwrap().insert(h.clone(), id);
+        }
         Ok((d, token))
     }
     fn welcome(&self, dev: &AuthedDevice) -> Value {
@@ -115,6 +120,7 @@ async fn main() {
         code,
         devices: Mutex::new(vec![]),
         frames: Mutex::new((0, 0)),
+        hws: Mutex::new(Default::default()),
     });
     let (_stop, rx) = tokio::sync::watch::channel(false);
     let reply = json!({ "v": 1, "port": port, "fp": fp, "pc": "TEST-PC" })

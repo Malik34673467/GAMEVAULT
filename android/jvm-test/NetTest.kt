@@ -39,8 +39,15 @@ fun main(args: Array<String>) {
 
     // Pairing
     var waited = false
-    val creds = RemoteClient.pair(info!!, "Pixel", "Pixel 8", PinnedTrustManager(fp)) { waited = true }
-    check(waited && creds.deviceId.isNotEmpty() && creds.token.length == 64 && creds.pcName == "TEST-PC", "paired after confirmation")
+    val phoneId = "ef".repeat(32)
+    val first = RemoteClient.pair(info!!, "Pixel", "Pixel 8", PinnedTrustManager(fp), phoneId) { waited = true }
+    check(waited && first.deviceId.isNotEmpty() && first.token.length == 64 && first.pcName == "TEST-PC", "paired after confirmation")
+
+    // App reinstalled → pairs again with the same phone identity: same entry, new secret.
+    val creds = RemoteClient.pair(info, "Pixel", "Pixel 8", PinnedTrustManager(fp), phoneId)
+    check(creds.deviceId == first.deviceId && creds.token != first.token, "same phone keeps its entry after re-pairing")
+    val other = RemoteClient.pair(info, "Tablet", null, PinnedTrustManager(fp), "01".repeat(32))
+    check(other.deviceId != creds.deviceId, "another phone gets its own entry")
 
     // Manual flow: record the fingerprint instead of pinning it
     val rec = PinnedTrustManager(null)

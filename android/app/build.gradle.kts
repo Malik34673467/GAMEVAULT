@@ -20,24 +20,43 @@ android {
         versionName = appVersion
     }
 
-    // Release signing from GitHub secrets (see android/README.md). Without them the
-    // build falls back to the debug key – installable, but updates need an uninstall.
-    val keystore = System.getenv("ANDROID_KEYSTORE")
+    // ONE fixed signing key for every build. Android installs an update over the old
+    // app only if both carry the same signature – otherwise the app has to be
+    // uninstalled first, and that deletes the pairing (the "phone forgotten after
+    // update" bug). The key comes from GitHub secrets (CI) or from
+    // ~/.gradle/gradle.properties (Android Studio, written by create-signing-key.ps1).
+    fun secret(env: String, prop: String): String? =
+        System.getenv(env)?.takeIf { it.isNotBlank() } ?: (project.findProperty(prop) as String?)?.takeIf { it.isNotBlank() }
+    val keystore = secret("ANDROID_KEYSTORE", "gamevaultKeystore")
+    val hasKey = keystore != null && file(keystore).exists()
+    val onCi = System.getenv("CI") == "true"
+    if (onCi && !hasKey) {
+        throw GradleException(
+            "No signing key: add the GitHub secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, " +
+                "ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD (see android/README.md). Without a fixed key every " +
+                "APK gets a new signature and phones lose their pairing on each update.",
+        )
+    }
     signingConfigs {
-        if (!keystore.isNullOrEmpty() && file(keystore).exists()) {
-            create("release") {
-                storeFile = file(keystore)
-                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
-                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+        if (hasKey) {
+            create("gamevault") {
+                storeFile = file(keystore!!)
+                storePassword = secret("ANDROID_KEYSTORE_PASSWORD", "gamevaultKeystorePassword")
+                keyAlias = secret("ANDROID_KEY_ALIAS", "gamevaultKeyAlias")
+                keyPassword = secret("ANDROID_KEY_PASSWORD", "gamevaultKeyPassword")
             }
         }
     }
 
     buildTypes {
+        // Debug builds (Android Studio ▶) use the same key, so they install over the
+        // GitHub APK and back without losing the pairing.
+        debug {
+            signingConfigs.findByName("gamevault")?.let { signingConfig = it }
+        }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("gamevault") ?: signingConfigs.getByName("debug")
         }
     }
 
@@ -51,6 +70,7 @@ android {
 }
 
 dependencies {
-    // QR code scanner (camera screen); everything else uses only the Android platform.
-    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    // QR code recognition only (pure Java). The camera screen is our own (Camera2),
+    // everything else uses only the Android platform.
+    implementation("com.google.zxing:core:3.5.3")
 }

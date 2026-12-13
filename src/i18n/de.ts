@@ -702,6 +702,8 @@ const de = {
     dropped: "{n}× Bilder übersprungen, um Verzögerung zu vermeiden",
   },
   remoteHost: {
+    knownPhone: "Dieses Handy war schon als „{name}“ gekoppelt (z. B. App neu installiert). Der alte Eintrag wird mit Name, Rechten und Einstellungen weiterverwendet.",
+    pairTextKnown: "Erlaube das nur, wenn du gerade selbst koppelst.",
     pairTitle: "Neues Gerät möchte sich koppeln",
     pairText: "Erlaube das nur, wenn du gerade selbst auf deinem Handy koppelst. Das Gerät darf danach zuerst nur zusehen.",
     allow: "Erlauben",

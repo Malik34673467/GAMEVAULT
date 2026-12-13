@@ -25,24 +25,46 @@ class Store(context: Context) {
 
     // ----- Pairing ----------------------------------------------------------------
 
+    /** Decrypted pairing, kept in memory (decrypting on every access is slow). */
+    @Volatile private var cached: Credentials? = null
+
+    /** Set when a stored pairing exists but could not be read (it is kept, never deleted). */
+    @Volatile var unreadable = false
+        private set
+
+    val hasStoredPairing: Boolean get() = prefs.contains("pairing")
+
     var credentials: Credentials?
         get() {
+            cached?.let { return it }
             val blob = prefs.getString("pairing", null) ?: return null
-            return try {
-                val m = Json.obj(decrypt(blob))
-                Credentials(
-                    deviceId = m.str("deviceId")!!,
-                    token = m.str("token")!!,
-                    fp = m.str("fp")!!,
-                    hosts = m["hosts"].asList().mapNotNull { it as? String },
-                    port = m.long("port")!!.toInt(),
-                    pcName = m.str("pcName") ?: "PC",
-                )
-            } catch (_: Exception) {
-                null
+            // The Keystore can be briefly busy (e.g. right after boot) – try twice.
+            for (attempt in 0 until 2) {
+                try {
+                    val m = Json.obj(decrypt(blob))
+                    val c = Credentials(
+                        deviceId = m.str("deviceId")!!,
+                        token = m.str("token")!!,
+                        fp = m.str("fp")!!,
+                        hosts = m["hosts"].asList().mapNotNull { it as? String },
+                        port = m.long("port")!!.toInt(),
+                        pcName = m.str("pcName") ?: "PC",
+                    )
+                    cached = c
+                    unreadable = false
+                    return c
+                } catch (e: Exception) {
+                    android.util.Log.w("GameVaultStore", "pairing could not be read (attempt ${attempt + 1})", e)
+                    if (attempt == 0) Thread.sleep(150)
+                }
             }
+            // Not silently "unpaired": the data stays, the app says what happened.
+            unreadable = true
+            return null
         }
         set(c) {
+            cached = c
+            unreadable = false
             if (c == null) {
                 prefs.edit().remove("pairing").apply()
                 return
@@ -53,8 +75,27 @@ class Store(context: Context) {
                     "hosts" to c.hosts, "port" to c.port, "pcName" to c.pcName,
                 ),
             )
-            prefs.edit().putString("pairing", encrypt(json)).apply()
+            // commit(): written before we go on – an app update right after pairing keeps it.
+            prefs.edit().putString("pairing", encrypt(json)).commit()
         }
+
+    /**
+     * Fixed identity of this phone for the PC (SHA-256, the raw ID never leaves the phone).
+     * Android keeps the ID for this app across updates and reinstalls (same signing key),
+     * so after a reinstall the PC reuses the old entry instead of adding a duplicate.
+     */
+    fun phoneIdentity(context: Context): String {
+        @android.annotation.SuppressLint("HardwareIds")
+        val androidId = android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID)
+        val base = androidId?.takeIf { it.isNotBlank() && it != "9774d56d682e549c" } ?: prefs.getString("installId", null) ?: run {
+            val r = java.util.UUID.randomUUID().toString()
+            prefs.edit().putString("installId", r).commit()
+            r
+        }
+        return java.security.MessageDigest.getInstance("SHA-256")
+            .digest("$base:gamevault-remote".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+    }
 
     /** Remembers the address that worked last, so the next start is fast. */
     fun rememberHost(host: String) {

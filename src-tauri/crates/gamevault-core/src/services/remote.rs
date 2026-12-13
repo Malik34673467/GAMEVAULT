@@ -248,6 +248,70 @@ pub fn rename_device(db: &Database, device_id: &str, name: &str) -> CoreResult<(
     Ok(())
 }
 
+/// A phone's fixed identity: 64 lowercase hex characters (SHA-256 made on the phone).
+pub fn valid_hw_id(hw: &str) -> bool {
+    hw.len() == 64
+        && hw
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The paired device with this phone identity, if any.
+pub fn device_by_hw(db: &Database, hw: &str) -> CoreResult<Option<Device>> {
+    if !valid_hw_id(hw) {
+        return Ok(None);
+    }
+    let conn = db.conn()?;
+    let id: Option<String> = conn
+        .query_row(
+            "SELECT id FROM remote_devices WHERE hw_id = ?1 ORDER BY created_at DESC LIMIT 1",
+            [hw],
+            |r| r.get(0),
+        )
+        .optional()?;
+    drop(conn);
+    match id {
+        Some(id) => Ok(Some(device(db, &id)?)),
+        None => Ok(None),
+    }
+}
+
+/// Pairs a phone. A phone that was paired before (same identity) keeps its entry –
+/// name, rights and settings – and only gets a new secret. Returns (id, token, reused).
+pub fn pair_device(
+    db: &Database,
+    name: &str,
+    model: Option<&str>,
+    hw: Option<&str>,
+) -> CoreResult<(String, String, bool)> {
+    let hw = hw.filter(|h| valid_hw_id(h));
+    if let Some(h) = hw {
+        if let Some(old) = device_by_hw(db, h)? {
+            let token = random_hex(32);
+            let model = model.map(|m| clean_name(m, 60));
+            let conn = db.conn()?;
+            conn.execute(
+                "UPDATE remote_devices SET token_hash = ?2, model = COALESCE(?3, model) WHERE id = ?1",
+                params![old.id, hash_token(&token), model],
+            )?;
+            // Older duplicates of the same phone are no longer needed.
+            conn.execute(
+                "DELETE FROM remote_devices WHERE hw_id = ?1 AND id <> ?2",
+                params![h, old.id],
+            )?;
+            return Ok((old.id, token, true));
+        }
+    }
+    let (id, token) = add_device(db, name, model)?;
+    if let Some(h) = hw {
+        db.conn()?.execute(
+            "UPDATE remote_devices SET hw_id = ?2 WHERE id = ?1",
+            params![id, h],
+        )?;
+    }
+    Ok((id, token, false))
+}
+
 pub fn set_settings(db: &Database, device_id: &str, settings: &DeviceSettings) -> CoreResult<()> {
     settings.validate()?;
     let n = db.conn()?.execute(
@@ -563,6 +627,49 @@ mod tests {
         assert!(d.info.updated_at.unwrap().ends_with('Z'));
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(20_435), (2025, 12, 13));
+    }
+
+    #[test]
+    fn same_phone_pairs_again_without_duplicates() {
+        let db = Database::open_in_memory().unwrap();
+        let hw = "ab".repeat(32);
+        let (id, t1, reused) = pair_device(&db, "Pixel", Some("Pixel 8"), Some(&hw)).unwrap();
+        assert!(!reused);
+        set_permissions(&db, &id, &["view".into(), "launch".into()]).unwrap();
+        rename_device(&db, &id, "Maliks Handy").unwrap();
+        set_settings(
+            &db,
+            &id,
+            &DeviceSettings {
+                notify: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        // App reinstalled: pairs again with the same identity.
+        let (id2, t2, reused) = pair_device(&db, "Galaxy", Some("SM-S921B"), Some(&hw)).unwrap();
+        assert!(reused);
+        assert_eq!(id2, id, "same entry");
+        assert_ne!(t1, t2);
+        assert!(
+            authenticate(&db, &id, &t1).unwrap().is_none(),
+            "old secret no longer works"
+        );
+        let d = authenticate(&db, &id, &t2).unwrap().unwrap();
+        assert_eq!(d.name, "Maliks Handy", "name kept");
+        assert!(d.can("launch"), "rights kept");
+        assert!(!d.settings.notify, "settings kept");
+        assert_eq!(d.model.as_deref(), Some("SM-S921B"));
+        assert_eq!(devices(&db).unwrap().len(), 1);
+
+        // Without (or with a broken) identity: always a new entry, as before.
+        let (id3, _, reused) = pair_device(&db, "Other", None, Some("not-a-hash")).unwrap();
+        assert!(!reused && id3 != id);
+        let (id4, _, reused) = pair_device(&db, "Other", None, None).unwrap();
+        assert!(!reused && id4 != id3);
+        assert_eq!(devices(&db).unwrap().len(), 3);
+        assert!(device_by_hw(&db, "nope").unwrap().is_none());
     }
 
     #[test]

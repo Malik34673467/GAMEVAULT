@@ -34,7 +34,7 @@ import com.gamevault.remote.ui.rounded
 import com.gamevault.remote.ui.lp
 import com.gamevault.remote.ui.text
 import com.gamevault.remote.ui.vbox
-import com.google.zxing.integration.android.IntentIntegrator
+import com.gamevault.remote.scan.ScanActivity
 
 class MainActivity : Activity() {
     lateinit var contentRoot: View
@@ -59,6 +59,16 @@ class MainActivity : Activity() {
         val link = intent?.data?.toString()
         if (app.store.credentials == null || (link != null && link.startsWith("gamevault://pair"))) {
             showPairing()
+            if (app.store.unreadable && link == null) {
+                // Never silently "unpaired": say what happened.
+                pairScreen?.setStatus(
+                    S.t(
+                        "Die gespeicherte Kopplung konnte nicht gelesen werden (Android-Schlüsselspeicher). Bitte einmal neu koppeln – der PC erkennt dieses Handy wieder und übernimmt Name und Rechte.",
+                        "The stored pairing could not be read (Android key store). Please pair once more – the PC recognises this phone and keeps its name and rights.",
+                    ),
+                    C.warning,
+                )
+            }
             link?.let { pairScreen?.pairWith(it) }
         } else {
             showMain()
@@ -205,12 +215,8 @@ class MainActivity : Activity() {
     // ----- QR, screen capture, permissions ------------------------------------------
 
     fun scanQr() {
-        IntentIntegrator(this)
-            .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
-            .setPrompt(S.t("QR-Code von der Remote-Seite am PC scannen", "Scan the QR code from the Remote page on the PC"))
-            .setBeepEnabled(false)
-            .setOrientationLocked(false)
-            .initiateScan()
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent(this, ScanActivity::class.java), REQ_SCAN)
     }
 
     fun requestScreenCapture() {
@@ -262,9 +268,12 @@ class MainActivity : Activity() {
             }
             return
         }
-        val r = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
-        if (r != null) {
-            r.contents?.let { pairScreen?.pairWith(it) }
+        if (requestCode == REQ_SCAN) {
+            val text = data?.getStringExtra(ScanActivity.EXTRA_TEXT)
+            when {
+                resultCode == RESULT_OK && text != null -> pairScreen?.pairWith(text)
+                data?.getBooleanExtra(ScanActivity.EXTRA_MANUAL, false) == true -> pairScreen?.showManual()
+            }
             return
         }
         @Suppress("DEPRECATION")
@@ -275,5 +284,6 @@ class MainActivity : Activity() {
         private const val REQ_CAPTURE = 41
         private const val REQ_NOTIFY = 42
         private const val REQ_AUDIO = 43
+        private const val REQ_SCAN = 44
     }
 }

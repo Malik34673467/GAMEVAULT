@@ -701,6 +701,8 @@ const en: Translations = {
     dropped: "{n}× frames skipped to avoid delay",
   },
   remoteHost: {
+    knownPhone: "This phone was already paired as \"{name}\" (e.g. app reinstalled). The old entry is reused with its name, rights and settings.",
+    pairTextKnown: "Only allow this if you are pairing right now.",
     pairTitle: "A new device wants to pair",
     pairText: "Only allow this if you are pairing your own phone right now. At first the device may only watch.",
     allow: "Allow",

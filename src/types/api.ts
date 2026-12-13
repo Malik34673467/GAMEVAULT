@@ -1214,6 +1214,8 @@ export interface PairRequest {
   name: string;
   model: string | null;
   ip: string;
+  /** Name of the existing entry: this phone was paired before (e.g. app reinstalled). */
+  replaces: string | null;
 }
 
 export interface RemoteProgram {

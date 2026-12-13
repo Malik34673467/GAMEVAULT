@@ -314,12 +314,13 @@ class RemoteClient(private val post: (Runnable) -> Unit) {
          * Pairs with a PC. Blocks until the user at the PC allowed or denied it
          * (up to ~100 s). [trust] pins the QR fingerprint, or records it (manual flow).
          */
-        fun pair(info: PairingInfo, name: String, model: String?, trust: PinnedTrustManager, onWaiting: () -> Unit = {}): Credentials {
+        fun pair(info: PairingInfo, name: String, model: String?, trust: PinnedTrustManager, hw: String? = null, onWaiting: () -> Unit = {}): Credentials {
             var last: Exception? = null
             for (host in info.hosts) {
                 val socket = try { WebSocket.connect(host, info.port, trust, 5000) } catch (e: Exception) { last = e; continue }
                 try {
-                    socket.sendText(Json.write(mapOf("t" to "pair", "code" to info.code.replace(" ", "").lowercase(), "name" to name, "model" to model)))
+                    // `hw`: fixed identity of this phone, so the PC reuses its old entry after a reinstall.
+                    socket.sendText(Json.write(mapOf("t" to "pair", "code" to info.code.replace(" ", "").lowercase(), "name" to name, "model" to model, "hw" to hw)))
                     while (true) {
                         val m = Json.obj((socket.receive() as? WebSocket.Msg.Text)?.text ?: continue)
                         when (m.str("t")) {

@@ -92,7 +92,7 @@ class PairScreen(private val act: MainActivity) {
         setStatus(S.t("Verbinde mit ${info.pc} …", "Connecting to ${info.pc} …"))
         Thread {
             try {
-                val creds = RemoteClient.pair(info, deviceName(), "${Build.MANUFACTURER} ${Build.MODEL}", trust) {
+                val creds = RemoteClient.pair(info, deviceName(), "${Build.MANUFACTURER} ${Build.MODEL}", trust, App.instance.store.phoneIdentity(act)) {
                     act.runOnUiThread { setStatus(S.t("Bitte jetzt am PC auf „Erlauben“ klicken …", "Now click \"Allow\" on the PC …"), C.accent2) }
                 }
                 act.runOnUiThread {
@@ -118,7 +118,7 @@ class PairScreen(private val act: MainActivity) {
 
     // ----- Without camera ------------------------------------------------------------
 
-    private fun showManual() {
+    fun showManual() {
         manualBox.removeAllViews()
         val found = act.vbox()
         manualBox.addView(act.card {
