@@ -102,7 +102,10 @@ abstract class Screen(val act: MainActivity) : RemoteClient.Listener {
     /** Sends a request; shows the error as a toast. */
     fun call(method: String, params: Map<String, Any?> = emptyMap(), onOk: (Any?) -> Unit = {}) {
         client.request(method, params) { r ->
-            if (r.ok) onOk(r.data) else toast(S.error(r.error))
+            if (r.ok) onOk(r.data) else {
+                client.noteFailure(method, r.error)
+                toast(S.error(r.error))
+            }
         }
     }
 

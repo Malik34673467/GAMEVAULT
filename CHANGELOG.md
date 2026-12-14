@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.3 – Handy: Tabs wieder sichtbar (2026-12-14)
+
+- **Behoben:** Beim Wechsel auf „Spiele“, „Downloads“, „Bildschirm“ oder „Mehr“ blieb die Seite leer – nur der Tab,
+  der beim Öffnen gezeigt wurde, war sichtbar. Tabs werden jetzt einmal aufgebaut und nur noch ein- und ausgeblendet
+  (schneller, behalten ihre Scroll-Position); eine Seite kann nie mehr unsichtbar hängen bleiben.
+- Fehlgeschlagene Anfragen an den PC stehen jetzt auch unter „Verbindung prüfen“.
+
 ## 0.9.2 – Fehlerbehebung Handy-Navigation (2026-12-14)
 
 - **Behoben:** Die neue Navigationsleiste der Handy-App zog sich über den ganzen Bildschirm und verdeckte alle

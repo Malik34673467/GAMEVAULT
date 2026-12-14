@@ -382,10 +382,16 @@ fun Context.iconRow(ic: Ic, title: String, sub: String?, color: Int = C.accent2,
 }
 
 fun View.fadeIn() {
+    animate().cancel()
     if (!Theme.animations) { alpha = 1f; translationY = 0f; return }
     alpha = 0f
     translationY = dp(12).toFloat()
-    animate().alpha(1f).translationY(0f).setDuration(220).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+    animate().alpha(1f).translationY(0f).setDuration(200)
+        .setInterpolator(android.view.animation.DecelerateInterpolator(2f))
+        .withEndAction { alpha = 1f; translationY = 0f }
+        .start()
+    // Never leave a page invisible, whatever happens to the animation.
+    postDelayed({ if (alpha < 1f) { animate().cancel(); alpha = 1f; translationY = 0f } }, 450)
 }
 
 /** Slightly shrinks while pressed (only with animations on). */

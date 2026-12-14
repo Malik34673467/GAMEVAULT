@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "gamevault"
-version = "0.9.2"
+version = "0.9.3"
 description = "GAMEVAULT – Your games. One place."
 edition = "2021"
 rust-version = "1.85"

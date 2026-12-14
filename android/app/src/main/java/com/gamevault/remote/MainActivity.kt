@@ -90,17 +90,23 @@ class MainActivity : Activity() {
     fun openPage(s: Screen) {
         if (screens.isEmpty()) return
         current?.hide()
+        page?.let { content.removeView(it.root) }
         page = s
         current = s
-        content.removeAllViews()
+        // Tabs stay in place (hidden); the page lies on top.
+        for (k in 0 until content.childCount) content.getChildAt(k).visibility = View.GONE
         content.addView(s.root, FrameLayout.LayoutParams(MATCH, MATCH))
+        s.root.visibility = View.VISIBLE
         s.show()
     }
 
     fun closePage() {
-        if (page == null) return
+        val p = page ?: return
+        p.hide()
+        content.removeView(p.root)
         page = null
-        selectTab(tab)
+        current = null
+        selectTab(tab, animate = false)
     }
 
     @Deprecated("Back handling of the platform")
@@ -301,17 +307,16 @@ class MainActivity : Activity() {
 
     fun selectTab(i: Int, animate: Boolean = true) {
         if (screens.isEmpty()) return
-        val from = tab
         tab = i
-        page = null
-        current?.hide()
+        if (current !== screens[i].third) current?.hide()
+        page?.let { content.removeView(it.root); page = null }
         val s = screens[i].third
         current = s
-        content.removeAllViews()
-        content.addView(s.root, FrameLayout.LayoutParams(MATCH, MATCH))
-        if (animate && from != i && com.gamevault.remote.ui.Theme.animations) {
-            s.root.translationX = dp(if (i > from) 24 else -24).toFloat()
-            s.root.animate().translationX(0f).setDuration(200).start()
+        // Every tab is added once and then only shown or hidden – nothing is rebuilt.
+        if (s.root.parent == null) content.addView(s.root, FrameLayout.LayoutParams(MATCH, MATCH))
+        for (k in 0 until content.childCount) {
+            val v = content.getChildAt(k)
+            v.visibility = if (v === s.root) View.VISIBLE else View.GONE
         }
         s.show()
         for (k in 0 until nav.childCount) {

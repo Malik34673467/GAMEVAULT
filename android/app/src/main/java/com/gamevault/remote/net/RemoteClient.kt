@@ -308,6 +308,9 @@ class RemoteClient(private val post: (Runnable) -> Unit) {
     @Volatile var lastProblem: String? = null
         private set
 
+    /** A request that failed (shown under "Verbindung prüfen"). */
+    fun noteFailure(method: String, error: String?) = log("req", "$method: ${error ?: "?"}")
+
     private fun log(host: String, what: String) {
         val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date())
         synchronized(diagLog) {
