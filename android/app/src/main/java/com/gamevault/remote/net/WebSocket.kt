@@ -73,12 +73,14 @@ class WebSocket private constructor(
         fun connect(host: String, port: Int, trust: PinnedTrustManager, timeoutMs: Int = 6000): WebSocket {
             val ctx = SSLContext.getInstance("TLS")
             ctx.init(null, arrayOf(trust), SecureRandom())
-            val raw = Socket()
+            // A plain TLS socket (not one layered over a connected Socket): on Android the
+            // layered kind can hold back writes while another thread waits in read().
+            val ssl = ctx.socketFactory.createSocket() as SSLSocket
+            val raw: Socket = ssl
             try {
-                raw.connect(InetSocketAddress(host, port), timeoutMs)
-                raw.tcpNoDelay = true
-                raw.soTimeout = timeoutMs
-                val ssl = ctx.socketFactory.createSocket(raw, host, port, true) as SSLSocket
+                ssl.connect(InetSocketAddress(host, port), timeoutMs)
+                ssl.tcpNoDelay = true
+                ssl.soTimeout = timeoutMs
                 ssl.startHandshake()
                 val input = BufferedInputStream(ssl.inputStream, 64 * 1024)
                 val output = ssl.outputStream

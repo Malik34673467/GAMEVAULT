@@ -243,7 +243,12 @@ class MainActivity : Activity() {
             openPage(com.gamevault.remote.ui.DiagnosticsScreen(this))
         }.apply { minHeight = dp(34) })
         banner.addView(button(S.t("Erneut", "Retry"), Style.GHOST) {
-            if (App.instance.pausedByPc) App.instance.resume() else {
+            if (App.instance.client.state == RemoteClient.State.CERT_CHANGED) {
+                App.instance.unpairNotice = "cert"
+                App.instance.lastPcName = App.instance.pcName()
+                App.instance.unpair()
+                showPairing()
+            } else if (App.instance.pausedByPc) App.instance.resume() else {
                 App.instance.connectIfPaired()
                 App.instance.client.kick()
             }

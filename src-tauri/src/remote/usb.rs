@@ -50,12 +50,20 @@ pub fn find_adb() -> Option<PathBuf> {
         }
     }
     if let Some(l) = std::env::var_os("LOCALAPPDATA") {
-        dirs.push(
-            PathBuf::from(l)
-                .join("Android")
-                .join("Sdk")
-                .join("platform-tools"),
-        );
+        let l = PathBuf::from(l);
+        dirs.push(l.join("Android").join("Sdk").join("platform-tools"));
+        // "winget install Google.PlatformTools"
+        dirs.push(l.join("Microsoft").join("WinGet").join("Links"));
+        if let Ok(rd) = std::fs::read_dir(l.join("Microsoft").join("WinGet").join("Packages")) {
+            for e in rd.flatten() {
+                if e.file_name()
+                    .to_string_lossy()
+                    .starts_with("Google.PlatformTools")
+                {
+                    dirs.push(e.path().join("platform-tools"));
+                }
+            }
+        }
     }
     if let Some(h) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
         let h = PathBuf::from(h);

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.4 – Handy: Ursache für leere Seiten und Verbindungsabbrüche behoben (2026-12-14)
+
+- **Behoben (seit 0.9.0):** Antworten des PCs wurden im Netzwerk-Hintergrund statt im Bildschirm-Teil der App
+  verarbeitet. Dadurch blieben Tabs, Laufwerke, Programme und Spielelisten leer, und die Verbindung brach etwa jede
+  Minute ab. Gefunden über das Protokoll und den Bildschirmaufbau direkt vom Handy; ein neuer Test prüft das.
+- Verbindung über eine einfache TLS-Verbindung (Senden wird nicht mehr durch gleichzeitiges Empfangen aufgehalten).
+- Ein geändertes PC-Zertifikat löst die Kopplung nicht mehr automatisch auf – „Erneut“ im Hinweis führt zum
+  Neu-Koppeln.
+- Die PC-App findet adb jetzt auch, wenn es mit `winget install Google.PlatformTools` installiert wurde.
+- `android\Handy-testen.bat`: per Doppelklick testen (installiert adb, tippt alle Tabs an, speichert Screenshots,
+  Bildschirmaufbau und Protokolle).
+
 ## 0.9.3 – Handy: Tabs wieder sichtbar (2026-12-14)
 
 - **Behoben:** Beim Wechsel auf „Spiele“, „Downloads“, „Bildschirm“ oder „Mehr“ blieb die Seite leer – nur der Tab,

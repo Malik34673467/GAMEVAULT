@@ -415,7 +415,9 @@ class RemoteClient(private val post: (Runnable) -> Unit) {
             "res" -> {
                 val id = m.long("id") ?: return
                 val r = Reply(m.bool("ok"), m["d"], m.str("err"))
-                syncIds.remove(id)?.let { pending.remove(id)?.invoke(r); return }
+                // Only blocking calls (file transfers) are answered here; everything else
+                // belongs to the UI thread. (Set.remove returns a Boolean – never null.)
+                if (syncIds.remove(id)) { pending.remove(id)?.invoke(r); return }
                 val cb = pending.remove(id) ?: return
                 post(Runnable { cb(r) })
             }

@@ -75,7 +75,8 @@ class App : Application() {
                     RemoteClient.State.OFFLINE, RemoteClient.State.CONNECTING ->
                         if (wasOnline) { main.removeCallbacks(lostCheck); main.postDelayed(lostCheck, 15_000) }
                     RemoteClient.State.DENIED -> unpairedBy("denied")
-                    RemoteClient.State.CERT_CHANGED -> unpairedBy("cert")
+                    // Keep the pairing: the banner offers "pair again" (a wrong guess must not unpair).
+                    RemoteClient.State.CERT_CHANGED -> notifier.certChanged()
                 }
             }
 

@@ -170,6 +170,23 @@ fun main(args: Array<String>) {
     c3.start(creds.copy(fp = "00".repeat(32), hosts = listOf("127.0.0.1")))
     check(certChanged.await(25, TimeUnit.SECONDS), "changed PC certificate is reported (not retried forever)")
 
+    // Answers must reach the UI thread (the app builds views in them), blocking calls not.
+    val ui = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "ui") }
+    val c4 = RemoteClient { r -> ui.execute(r) }
+    val c4online = CountDownLatch(1)
+    c4.addListener(object : RemoteClient.Listener {
+        override fun onState(state: RemoteClient.State) { if (state == RemoteClient.State.ONLINE) c4online.countDown() }
+    })
+    c4.start(creds.copy(hosts = listOf("127.0.0.1")))
+    check(c4online.await(10, TimeUnit.SECONDS), "second client online")
+    val onThread = java.util.concurrent.LinkedBlockingQueue<String>()
+    c4.request("status") { onThread.offer(Thread.currentThread().name) }
+    check(onThread.poll(10, TimeUnit.SECONDS) == "ui", "answers are delivered on the UI thread")
+    val syncReply = c4.call("status")
+    check(syncReply.ok, "blocking call still answered")
+    c4.stop()
+    ui.shutdown()
+
     client.stop()
     c2.stop()
     c3.stop()

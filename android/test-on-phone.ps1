@@ -33,6 +33,15 @@ if (-not (Test-Path $adb)) {
     if ($cmd) { $adb = $cmd.Source }
 }
 if (-not (Test-Path $adb)) {
+    # Installed with "winget install Google.PlatformTools" (PATH not refreshed yet).
+    $wl = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links\adb.exe"
+    if (Test-Path $wl) { $adb = $wl }
+    else {
+        $found = Get-ChildItem (Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Packages") -Recurse -Filter adb.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($found) { $adb = $found.FullName }
+    }
+}
+if (-not (Test-Path $adb)) {
     Say "adb nicht gefunden. In Android Studio: Tools > SDK Manager > SDK Tools > 'Android SDK Platform-Tools' installieren." Red
     exit 1
 }
@@ -94,6 +103,32 @@ Say "Nehme auf: $phoneLog" Green
 $lcArgs = @("logcat", "-v", "time")
 if ($appPid) { $lcArgs += @("--pid=$appPid") }
 $proc = Start-Process -FilePath $adb -ArgumentList $lcArgs -RedirectStandardOutput $phoneLog -NoNewWindow -PassThru
+
+# Taps every tab once and keeps a screenshot plus the view tree of the app
+# (every view with visibility, position and size).
+Start-Sleep -Seconds 6
+$size = (& $adb shell wm size) -join " "
+$sm = [regex]::Match($size, "(\d+)x(\d+)\s*$")
+$w = 1440; $h = 3120
+if ($sm.Success) { $w = [int]$sm.Groups[1].Value; $h = [int]$sm.Groups[2].Value }
+$tabs = @("Start", "Spiele", "Downloads", "Bildschirm", "Mehr")
+function Capture($name) {
+    & $adb shell dumpsys activity top | Out-File -Encoding utf8 (Join-Path $logs "views-$stamp-$name.txt")
+    & $adb shell screencap -p /sdcard/gv-shot.png
+    & $adb pull /sdcard/gv-shot.png (Join-Path $logs "screen-$stamp-$name.png") | Out-Null
+}
+Capture "0-open"
+for ($k = 0; $k -lt $tabs.Count; $k++) {
+    # Navigation bar: 5 equal parts, about 89 % down the screen.
+    $x = [int]($w * (0.035 + 0.93 * ($k + 0.5) / 5))
+    $y = [int]($h * 0.893)
+    & $adb shell input tap $x $y
+    Start-Sleep -Seconds 3
+    Capture ("" + ($k + 1) + "-" + $tabs[$k])
+    Say ("Tab " + $tabs[$k] + " aufgenommen")
+}
+& $adb shell input tap ([int]($w * 0.128)) ([int]($h * 0.893))
+
 if ($Seconds -gt 0) {
     Say "Benutze jetzt die App. Aufnahme laeuft $Seconds Sekunden ..."
     Start-Sleep -Seconds $Seconds
