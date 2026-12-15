@@ -32,6 +32,7 @@ pub mod services {
     pub mod mod_import;
     pub mod notifications;
     pub mod platforms;
+    pub mod power;
     pub mod provider;
     pub mod remote;
     pub mod roblox;

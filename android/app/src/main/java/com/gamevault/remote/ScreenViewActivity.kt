@@ -12,7 +12,6 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -34,16 +33,19 @@ import com.gamevault.remote.ui.text
 /** The PC screen, full screen. Tap shows the controls, double tap switches fit/fill. */
 class ScreenViewActivity : Activity(), RemoteClient.Listener {
     private val client get() = App.instance.client
-    private lateinit var image: ImageView
+    private lateinit var image: FrameView
     private lateinit var bar: LinearLayout
     private lateinit var info: TextView
     private lateinit var waiting: TextView
     private lateinit var stream: ScreenStream
     private lateinit var pauseBtn: TextView
-    /** Three buffers in turn: one shown, one waiting to be shown, one being decoded into. */
-    private val buffers = arrayOfNulls<Bitmap>(3)
-    private var next = 0
+    private lateinit var decoder: Decoder
     private var paused = false
+    /** Mobile data or on the go (tunnel): own quality setting that saves data. */
+    private var mobile = false
+    private var preset = "mid"
+    @Volatile private var lostConnection = false
+    @Volatile private var waitingShown = true
     private var monitors: List<Map<String, Any?>> = emptyList()
     private var monitor = 0L
     private var fill = false
@@ -62,12 +64,13 @@ class ScreenViewActivity : Activity(), RemoteClient.Listener {
     }
 
     private data class Preset(val id: String, val maxHeight: Int, val fps: Int, val quality: Int)
+    // From quality 85 on the PC keeps full colour resolution (sharp coloured text).
     private val presets = listOf(
-        Preset("low", 480, 12, 55),
-        Preset("mid", 720, 24, 70),
-        Preset("high", 1080, 30, 80),
-        Preset("smooth", 720, 60, 65),
-        Preset("ultra", 1080, 120, 62),
+        Preset("low", 540, 15, 62),
+        Preset("mid", 720, 30, 76),
+        Preset("high", 1080, 30, 88),
+        Preset("smooth", 720, 60, 74),
+        Preset("ultra", 900, 120, 68),
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -79,8 +82,11 @@ class ScreenViewActivity : Activity(), RemoteClient.Listener {
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        image = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+        image = FrameView(this)
         root.addView(image, FrameLayout.LayoutParams(-1, -1))
+        decoder = Decoder(image) {
+            if (waitingShown && !lostConnection) runOnUiThread { if (!lostConnection) { waiting.visibility = View.GONE; waitingShown = false } }
+        }
         waiting = text(S.t("Warte auf das erste Bild …", "Waiting for the first picture …"), 14f, C.fg2).apply { gravity = Gravity.CENTER }
         root.addView(waiting, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
@@ -88,8 +94,9 @@ class ScreenViewActivity : Activity(), RemoteClient.Listener {
         info = text("", 12f, C.fg2)
         pauseBtn = button(S.t("Pause", "Pause"), Style.SECONDARY) { setPaused(!paused) }
         val store = App.instance.store
-        val onTheGo = client.connectedHost?.startsWith("100.") == true
-        val start = store.screenPreset ?: if (onTheGo) "low" else "mid"
+        mobile = onMobileData()
+        val start = (if (mobile) store.screenPresetMobile ?: "low" else store.screenPreset ?: "mid").takeIf { id -> presets.any { it.id == id } } ?: "mid"
+        preset = start
         bar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(10), dp(14), dp(12))
@@ -104,7 +111,8 @@ class ScreenViewActivity : Activity(), RemoteClient.Listener {
                 listOf("low" to S.t("Mobil", "Mobile"), "mid" to S.t("Mittel", "Medium"), "high" to S.t("Scharf", "Sharp"), "smooth" to "60 fps", "ultra" to "120 fps"),
                 start,
             ) { id ->
-                store.screenPreset = id
+                if (mobile) store.screenPresetMobile = id else store.screenPreset = id
+                preset = id
                 presets.firstOrNull { it.id == id }?.let { p ->
                     client.request("screenSet", mapOf("maxHeight" to p.maxHeight, "fps" to p.fps, "quality" to p.quality)) {}
                 }
@@ -123,50 +131,47 @@ class ScreenViewActivity : Activity(), RemoteClient.Listener {
             override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean { if (bar.visibility == View.VISIBLE) hideBar.run() else showBar(); return true }
             override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
                 fill = !fill
-                image.scaleType = if (fill) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+                image.fill = fill
                 return true
             }
         })
         root.setOnTouchListener { _, ev -> detector.onTouchEvent(ev); true }
 
-        stream = ScreenStream(client) { _, w, h, data, off, len -> show(w, h, data, off, len) }
+        // Network thread: hand the picture to the decoder (newest wins) – never wait here.
+        stream = ScreenStream(client) { _, _, _, data, off, len -> decoder.offer(data, off, len) }
         stream.attach()
         client.addListener(this)
-        val p = presets.first { it.id == start }
-        client.request("screenStart", mapOf("maxHeight" to p.maxHeight, "fps" to p.fps, "quality" to p.quality)) { r ->
+        startStream(first = true)
+        showBar()
+        image.postDelayed(tickStats, 1000)
+    }
+
+    /** Asks the PC for the picture – at the start and again after a lost connection
+     *  (the PC then simply continues, without a new notice). */
+    private fun startStream(first: Boolean) {
+        val p = presets.first { it.id == preset }
+        val ask = mutableMapOf<String, Any?>("maxHeight" to p.maxHeight, "fps" to p.fps, "quality" to p.quality)
+        if (!first) ask["monitor"] = monitor
+        client.request("screenStart", ask) { r ->
+            if (isFinishing) return@request
             if (!r.ok) {
+                if (!first && r.error == "timeout") return@request
                 Toast.makeText(this, if (r.error == "windows_only") S.t("Bildschirm ansehen geht nur mit einem Windows-PC.", "Viewing the screen only works with a Windows PC.") else S.error(r.error), Toast.LENGTH_LONG).show()
                 finish()
                 return@request
             }
             monitors = r.data.asMap()["monitors"].asList().map { it.asMap() }
-            monitor = monitors.firstOrNull { it["primary"] == true }?.long("id") ?: 0
+            if (first) monitor = monitors.firstOrNull { it["primary"] == true }?.long("id") ?: 0
             bar.findViewWithTag<View>("monitor")?.visibility = if (monitors.size > 1) View.VISIBLE else View.GONE
+            if (paused || !hasWindowFocus() && !first) client.request("screenSet", mapOf("paused" to true)) {}
         }
-        showBar()
-        image.postDelayed(tickStats, 1000)
     }
 
-    private fun show(w: Int, h: Int, data: ByteArray, off: Int, len: Int) {
-        val i = next
-        next = (next + 1) % buffers.size
-        val reuse = buffers[i]?.takeIf { it.width == w && it.height == h && it.isMutable }
-        val opts = BitmapFactory.Options().apply {
-            inMutable = true
-            inBitmap = reuse
-            inPreferredConfig = Bitmap.Config.RGB_565
-        }
-        val bmp = try {
-            BitmapFactory.decodeByteArray(data, off, len, opts)
-        } catch (_: IllegalArgumentException) {
-            // Buffer did not fit (size changed) – decode into a new one.
-            BitmapFactory.decodeByteArray(data, off, len, BitmapFactory.Options().apply { inMutable = true; inPreferredConfig = Bitmap.Config.RGB_565 })
-        } ?: return
-        buffers[i] = bmp
-        image.post {
-            image.setImageBitmap(bmp)
-            if (waiting.visibility == View.VISIBLE) waiting.visibility = View.GONE
-        }
+    private fun onMobileData(): Boolean {
+        if (client.connectedHost?.startsWith("100.") == true) return true
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
     }
 
     private fun setPaused(p: Boolean) {
@@ -219,10 +224,25 @@ class ScreenViewActivity : Activity(), RemoteClient.Listener {
         }
     }
 
+    /** A lost connection does not end the view: it waits and continues by itself. */
     override fun onState(state: RemoteClient.State) {
-        if (state != RemoteClient.State.ONLINE) {
-            Toast.makeText(this, S.t("Verbindung zum PC verloren", "Connection to the PC lost"), Toast.LENGTH_SHORT).show()
-            finish()
+        when (state) {
+            RemoteClient.State.ONLINE -> if (lostConnection) {
+                lostConnection = false
+                waiting.text = S.t("Verbunden – Bild kommt …", "Connected – picture coming …")
+                startStream(first = false)
+            }
+            RemoteClient.State.DENIED, RemoteClient.State.CERT_CHANGED -> {
+                Toast.makeText(this, S.t("Dieses Handy ist nicht mehr mit dem PC gekoppelt.", "This phone is no longer paired with the PC."), Toast.LENGTH_LONG).show()
+                finish()
+            }
+            else -> if (!lostConnection) {
+                lostConnection = true
+                waitingShown = true
+                waiting.text = S.t("Verbindung unterbrochen – verbinde neu …\nDie Übertragung geht von selbst weiter.", "Connection lost – reconnecting …\nViewing continues by itself.")
+                waiting.visibility = View.VISIBLE
+                client.kick()
+            }
         }
     }
 
@@ -243,7 +263,94 @@ class ScreenViewActivity : Activity(), RemoteClient.Listener {
             client.removeListener(this)
             client.request("screenStop") {}
             image.removeCallbacks(tickStats)
+            decoder.quit()
         }
         super.onDestroy()
+    }
+}
+
+/** Draws the newest PC picture: fit (whole screen) or fill (cropped), smooth scaling. */
+class FrameView(ctx: android.content.Context) : View(ctx) {
+    private val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val dst = android.graphics.RectF()
+    private val lock = Any()
+    /** Shown now / waiting to be shown – the decoder never writes into these two. */
+    private var shown: Bitmap? = null
+    private var pending: Bitmap? = null
+    private var scheduled = false
+    var fill = false
+        set(v) { field = v; invalidate() }
+
+    fun isBusy(b: Bitmap) = synchronized(lock) { b === shown || b === pending }
+
+    /** From the decoder thread. */
+    fun post(b: Bitmap) {
+        val ask = synchronized(lock) { pending = b; !scheduled.also { scheduled = true } }
+        if (ask) postInvalidateOnAnimation()
+    }
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        val b = synchronized(lock) {
+            scheduled = false
+            pending?.let { shown = it; pending = null }
+            shown
+        } ?: return
+        val vw = width.toFloat(); val vh = height.toFloat()
+        val s = if (fill) maxOf(vw / b.width, vh / b.height) else minOf(vw / b.width, vh / b.height)
+        val w = b.width * s; val h = b.height * s
+        dst.set((vw - w) / 2, (vh - h) / 2, (vw + w) / 2, (vh + h) / 2)
+        canvas.drawBitmap(b, null, dst, paint)
+    }
+}
+
+/**
+ * Decodes JPEG pictures on its own thread. Only the newest waiting picture is decoded
+ * (a slow moment skips pictures instead of building up delay); full colour (no banding).
+ */
+class Decoder(private val view: FrameView, private val onFrame: () -> Unit) {
+    private val lock = Object()
+    private var data: ByteArray? = null
+    private var off = 0
+    private var len = 0
+    @Volatile private var running = true
+    private val buffers = arrayOfNulls<Bitmap>(3)
+    private val thread = Thread({ loop() }, "gv-screen-decode").apply { priority = Thread.MAX_PRIORITY - 1; start() }
+
+    fun offer(d: ByteArray, o: Int, l: Int) = synchronized(lock) { data = d; off = o; len = l; lock.notify() }
+
+    fun quit() { running = false; synchronized(lock) { lock.notify() } }
+
+    private fun loop() {
+        while (running) {
+            val (d, o, l) = synchronized(lock) {
+                while (running && data == null) lock.wait()
+                val t = Triple(data, off, len); data = null; t
+            }
+            if (d == null || !running) continue
+            val bmp = decode(d, o, l) ?: continue
+            view.post(bmp)
+            onFrame()
+        }
+    }
+
+    private fun decode(d: ByteArray, o: Int, l: Int): Bitmap? {
+        // Size of the picture (from the JPEG header) to reuse a matching free buffer.
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(d, o, l, bounds)
+        if (bounds.outWidth <= 0) return null
+        val slot = buffers.indices.firstOrNull { val b = buffers[it]; b == null || !view.isBusy(b) } ?: return null
+        val reuse = buffers[slot]?.takeIf { it.width == bounds.outWidth && it.height == bounds.outHeight && it.isMutable }
+        val opts = BitmapFactory.Options().apply {
+            inMutable = true
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inBitmap = reuse
+        }
+        val bmp = try {
+            BitmapFactory.decodeByteArray(d, o, l, opts)
+        } catch (_: IllegalArgumentException) {
+            BitmapFactory.decodeByteArray(d, o, l, BitmapFactory.Options().apply { inMutable = true; inPreferredConfig = Bitmap.Config.ARGB_8888 })
+        } ?: return null
+        buffers[slot] = bmp
+        return bmp
     }
 }

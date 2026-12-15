@@ -525,6 +525,7 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
     return (a.path as string | null) ?? null;
   },
   appearance_set_background: (a) => { settings.uiBackground = (a.path as string | null) ?? null; return settings.uiBackground; },
+  remote_tailscale: () => true,
   remote_usb_status: () => ({ adb: "C:\\Users\\Demo\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe", devices: [{ serial: "R5CT1234ABC", model: "SM S918B", state: "device", reversed: true }], problem: null }),
   remote_screen_stop: () => null,
   remote_transfers: () => [],

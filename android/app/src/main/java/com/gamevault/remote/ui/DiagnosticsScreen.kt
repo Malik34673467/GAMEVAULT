@@ -115,6 +115,10 @@ class DiagnosticsScreen(act: MainActivity) : Screen(act) {
             })
         }
         if (known.isEmpty()) hosts.addView(act.hint(S.t("Noch keine Adressen – bitte koppeln.", "No addresses yet – please pair.")))
+        if (known.none { isTailscale(it) }) hosts.addView(act.hint(S.t(
+            "Unterwegs über mobile Daten: Tailscale auf PC und Handy mit demselben Konto einrichten (Anleitung am PC unter Remote → „Unterwegs“) und einmal zu Hause verbinden.",
+            "On the go over mobile data: set up Tailscale on PC and phone with the same account (guide on the PC under Remote → \"On the go\") and connect once at home.",
+        )).apply { setTextColor(if (onMobileData()) C.warning else C.muted) }, lp(top = act.dp(8)))
         val lines = client.diagnostics()
         log.text = if (lines.isEmpty()) S.t("Noch keine Versuche.", "No attempts yet.") else lines.takeLast(30).reversed().joinToString("\n")
     }
@@ -128,6 +132,12 @@ class DiagnosticsScreen(act: MainActivity) : Screen(act) {
         }
         (act.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("GAMEVAULT", text))
         toast(S.t("Kopiert", "Copied"))
+    }
+
+    private fun onMobileData(): Boolean {
+        val cm = act.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) && !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
     }
 
     private fun isTailscale(h: String): Boolean {

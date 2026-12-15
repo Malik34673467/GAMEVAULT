@@ -62,9 +62,46 @@ class MirrorService : Service() {
     @Volatile private var targetKbps = 6000
     @Volatile var withAudio = false
         private set
+    /** What was asked at the start – asked again after a reconnect. */
+    private var lastAsk: Map<String, Any?>? = null
+    /** Codec set-up packets, sent again after a reconnect (a restarted PC needs them). */
+    @Volatile private var videoConfig: ByteArray? = null
+    @Volatile private var audioConfig: ByteArray? = null
+    /** Since when the PC is not reachable (0 = connected). Sharing waits, it does not stop. */
+    @Volatile var offlineSince = 0L
+        private set
     private val stateListener = object : RemoteClient.Listener {
         override fun onState(state: RemoteClient.State) {
-            if (state != RemoteClient.State.ONLINE) { stoppedByPc = true; finish() }
+            when (state) {
+                RemoteClient.State.ONLINE -> if (active && offlineSince != 0L) resume()
+                RemoteClient.State.DENIED, RemoteClient.State.CERT_CHANGED -> { stoppedByPc = true; finish() }
+                else -> if (active && offlineSince == 0L) {
+                    val mark = SystemClock.elapsedRealtime()
+                    offlineSince = mark
+                    // Gone for long (PC off): end the sharing after all.
+                    App.instance.main.postDelayed({ if (active && offlineSince == mark) { stoppedByPc = true; finish() } }, OFFLINE_GRACE_MS)
+                    listeners.forEach { it() }
+                }
+            }
+        }
+    }
+
+    /** Back online: tell the PC again, resend the set-up, start with a key frame. */
+    private fun resume() {
+        val ask = lastAsk ?: return
+        App.instance.client.request("mirrorStart", ask) { r ->
+            if (!active) return@request
+            if (!r.ok) {
+                Toast.makeText(this, S.error(r.error), Toast.LENGTH_LONG).show()
+                stoppedByPc = true
+                finish()
+                return@request
+            }
+            offlineSince = 0L
+            videoConfig?.let { App.instance.client.sendBinary(it) }
+            audioConfig?.let { App.instance.client.sendBinary(it) }
+            keyRequested = true
+            listeners.forEach { it() }
         }
     }
 
@@ -101,6 +138,8 @@ class MirrorService : Service() {
         val audio = audioFormat(store.mirrorAudio)
         val ask = mutableMapOf<String, Any?>("width" to w, "height" to h, "fps" to store.mirrorFps, "bitrateKbps" to store.mirrorBitrate)
         if (audio != null) ask["audio"] = mapOf("codec" to audio.first, "sampleRate" to SAMPLE_RATE, "channels" to 2)
+        lastAsk = ask
+        offlineSince = 0L
         App.instance.client.addListener(stateListener)
         App.instance.client.request("mirrorStart", ask) { r ->
             if (!r.ok) {
@@ -206,7 +245,10 @@ class MirrorService : Service() {
                             if (!waitForKey) { waitForKey = true; keyRequested = true }
                         } else {
                             if (key) waitForKey = false
-                            client.sendBinary(packet(if (config) 1 else if (key) 2 else 0, info.presentationTimeUs, buf, info))
+                            val pkt = packet(if (config) 1 else if (key) 2 else 0, info.presentationTimeUs, buf, info)
+                            if (config) videoConfig = pkt
+                            // Not connected right now: continue with a key frame when back.
+                            if (!client.sendBinary(pkt) && !config) waitForKey = true
                         }
                     }
                 } finally {
@@ -321,7 +363,9 @@ class MirrorService : Service() {
                         val skip = config && name == "opus"
                         // Sound is small – it is only dropped when the line is badly congested.
                         if (!skip && client.binaryBacklog() < HARD_LIMIT) {
-                            client.sendBinary(packet(4 or (if (config) 1 else 0), info.presentationTimeUs, ob, info))
+                            val pkt = packet(4 or (if (config) 1 else 0), info.presentationTimeUs, ob, info)
+                            if (config) audioConfig = pkt
+                            client.sendBinary(pkt)
                         }
                     }
                     enc.releaseOutputBuffer(outIdx, false)
@@ -405,12 +449,16 @@ class MirrorService : Service() {
         /** Over this, frames are skipped until the next key frame. */
         private const val HARD_LIMIT = 2_000_000L
         private const val SAMPLE_RATE = 48_000
+        /** PC not reachable this long: the sharing ends after all. */
+        private const val OFFLINE_GRACE_MS = 10 * 60 * 1000L
         /** 20 ms of 16-bit stereo – one Opus frame. */
         private const val FRAME_BYTES = SAMPLE_RATE / 50 * 4
         @Volatile private var instance: MirrorService? = null
         val listeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
 
         val running: Boolean get() = instance?.active == true
+        /** Sharing waits for the PC (connection lost for the moment). */
+        val waiting: Boolean get() = (instance?.offlineSince ?: 0L) != 0L
         val audioOn: Boolean get() = instance?.withAudio == true
 
         fun start(ctx: Context, resultCode: Int, data: Intent) {

@@ -54,6 +54,7 @@ class App : Application() {
         com.gamevault.remote.ui.Theme.load(this)
         store = Store(this)
         notifier = Notifier(this)
+        UpdateJob.schedule(this)
         client = RemoteClient { r -> main.post(r) }
         client.addListener(object : RemoteClient.Listener {
             override fun onState(state: RemoteClient.State) {

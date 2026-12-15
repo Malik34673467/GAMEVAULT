@@ -6,7 +6,9 @@
 //! the built-in image decoder. The price is a higher data rate, which the sender keeps in
 //! check with resolution, quality, frame rate and the phone's acknowledgements.
 //!
-//! Capturing uses the classic Windows GDI copy (BitBlt) incl. the mouse pointer. Games in
+//! Capturing uses the Windows GDI copy (BitBlt) incl. the mouse pointer; scaling and
+//! JPEG use SIMD. On the PC side capturing runs in parallel to scaling and encoding.
+//! Games in
 //! exclusive full-screen mode or DRM-protected video may show up black.
 
 use serde::Serialize;
@@ -62,80 +64,112 @@ pub fn target_size(w: u32, h: u32, max_h: u32) -> (u32, u32) {
     (nw.max(2) & !1, max_h & !1)
 }
 
-/// Scales BGRA down to RGB. Each output pixel averages a 2×2 block around its source
-/// position – sharp enough for text, fast enough for 30 pictures per second.
-pub fn scale_to_rgb(f: &Frame, max_h: u32) -> (u32, u32, Vec<u8>) {
-    let (ow, oh) = target_size(f.width, f.height, max_h);
-    let mut out = vec![0u8; (ow * oh * 3) as usize];
-    if ow == 0 || oh == 0 || f.bgra.len() < (f.width * f.height * 4) as usize {
-        return (0, 0, Vec::new());
+/// Scales BGRA pictures (reusable – keeps its buffers between pictures). Uses a real
+/// filter over all source pixels (SIMD), so text stays readable and nothing flickers when
+/// a big monitor is shrunk a lot.
+pub struct Scaler {
+    resizer: fast_image_resize::Resizer,
+}
+
+impl Default for Scaler {
+    fn default() -> Self {
+        Self::new()
     }
-    let sw = f.width as usize;
-    let sx = f.width as f32 / ow as f32;
-    let sy = f.height as f32 / oh as f32;
-    let maxx = f.width as usize - 1;
-    let maxy = f.height as usize - 1;
-    for y in 0..oh as usize {
-        let y0 = ((y as f32 + 0.25) * sy) as usize;
-        let y1 = (((y as f32 + 0.75) * sy) as usize).min(maxy);
-        let y0 = y0.min(maxy);
-        let row = y * ow as usize * 3;
-        for x in 0..ow as usize {
-            let x0 = (((x as f32 + 0.25) * sx) as usize).min(maxx);
-            let x1 = (((x as f32 + 0.75) * sx) as usize).min(maxx);
-            let p = |xx: usize, yy: usize| (yy * sw + xx) * 4;
-            let (a, b, c, d) = (p(x0, y0), p(x1, y0), p(x0, y1), p(x1, y1));
-            let px = &f.bgra;
-            let o = row + x * 3;
-            for (ch, src) in [(0usize, 2usize), (1, 1), (2, 0)] {
-                let sum = px[a + src] as u32
-                    + px[b + src] as u32
-                    + px[c + src] as u32
-                    + px[d + src] as u32;
-                out[o + ch] = ((sum + 2) / 4) as u8;
-            }
+}
+
+impl Scaler {
+    pub fn new() -> Self {
+        Scaler {
+            resizer: fast_image_resize::Resizer::new(),
         }
     }
-    (ow, oh, out)
+
+    /// Scales to at most `max_h` × `percent` % high; returns `(width, height, bgra)`.
+    pub fn scale(&mut self, f: &Frame, max_h: u32, percent: u8) -> (u32, u32, Vec<u8>) {
+        use fast_image_resize as fr;
+        let limit = (max_h as u64 * percent.clamp(25, 100) as u64 / 100) as u32;
+        let (ow, oh) = target_size(f.width, f.height, limit);
+        if ow == 0 || oh == 0 || f.bgra.len() < (f.width * f.height * 4) as usize {
+            return (0, 0, Vec::new());
+        }
+        if (ow, oh) == (f.width, f.height) {
+            return (ow, oh, f.bgra[..(ow * oh * 4) as usize].to_vec());
+        }
+        let Ok(src) = fr::images::ImageRef::new(f.width, f.height, &f.bgra, fr::PixelType::U8x4)
+        else {
+            return (0, 0, Vec::new());
+        };
+        let mut dst = fr::images::Image::new(ow, oh, fr::PixelType::U8x4);
+        let opt = fr::ResizeOptions::new()
+            .resize_alg(fr::ResizeAlg::Convolution(fr::FilterType::Bilinear));
+        if self.resizer.resize(&src, &mut dst, &opt).is_err() {
+            return (0, 0, Vec::new());
+        }
+        (ow, oh, dst.into_vec())
+    }
+}
+
+/// One-off scaling (tests, single pictures).
+pub fn scale_bgra(f: &Frame, max_h: u32) -> (u32, u32, Vec<u8>) {
+    Scaler::new().scale(f, max_h, 100)
 }
 
 /// Cheap fingerprint of a picture (every 7th byte) – equal fingerprint = nothing changed.
-pub fn fingerprint(rgb: &[u8]) -> u64 {
+pub fn fingerprint(px: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in rgb.iter().step_by(7) {
+    for b in px.iter().step_by(7) {
         h ^= *b as u64;
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
-    h ^ rgb.len() as u64
+    h ^ px.len() as u64
 }
 
-pub fn encode_jpeg(w: u32, h: u32, rgb: &[u8], quality: u8) -> Result<Vec<u8>, String> {
-    let mut out = Vec::with_capacity(rgb.len() / 8);
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(20, 95))
-        .encode(rgb, w, h, image::ExtendedColorType::Rgb8)
+/// JPEG straight from BGRA (no colour conversion pass). From quality 85 on the colours
+/// keep full resolution (4:4:4) – sharper coloured text; below that 4:2:0 (half the data).
+pub fn encode_jpeg(w: u32, h: u32, bgra: &[u8], quality: u8) -> Result<Vec<u8>, String> {
+    if w == 0 || h == 0 || w > u16::MAX as u32 || h > u16::MAX as u32 {
+        return Err("size".into());
+    }
+    let q = quality.clamp(20, 95);
+    let mut out = Vec::with_capacity(bgra.len() / 12);
+    let mut enc = jpeg_encoder::Encoder::new(&mut out, q);
+    enc.set_sampling_factor(if q >= 85 {
+        jpeg_encoder::SamplingFactor::F_1_1
+    } else {
+        jpeg_encoder::SamplingFactor::F_2_2
+    });
+    enc.encode(bgra, w as u16, h as u16, jpeg_encoder::ColorType::Bgra)
         .map_err(|e| e.to_string())?;
     Ok(out)
 }
 
-/// Keeps the data rate in check: quality goes down while the phone falls behind and
-/// slowly back up when it keeps pace.
+/// Keeps the data rate in check while the phone (or the network) falls behind: first a
+/// little less JPEG quality, then a smaller picture – instead of a mushy picture. When the
+/// phone keeps pace again, size comes back first, then quality.
 #[derive(Debug, Clone)]
 pub struct Pace {
     pub target_quality: u8,
     pub quality: u8,
+    /// Picture height in percent of the chosen maximum.
+    pub scale: u8,
     blocked: u32,
     sent: u32,
 }
 
 impl Pace {
     pub fn new(quality: u8) -> Self {
-        let q = quality.clamp(30, 90);
+        let q = quality.clamp(30, 92);
         Pace {
             target_quality: q,
             quality: q,
+            scale: 100,
             blocked: 0,
             sent: 0,
         }
+    }
+
+    fn floor(&self) -> u8 {
+        self.target_quality.saturating_sub(15).max(40)
     }
 
     /// One tick: `waiting` = the phone has not acknowledged enough pictures yet.
@@ -148,9 +182,17 @@ impl Pace {
         let n = self.blocked + self.sent;
         if n >= 30 {
             if self.blocked * 2 > n {
-                self.quality = self.quality.saturating_sub(10).max(30);
-            } else if self.blocked == 0 && self.quality < self.target_quality {
-                self.quality = (self.quality + 5).min(self.target_quality);
+                if self.quality > self.floor() {
+                    self.quality = self.quality.saturating_sub(5).max(self.floor());
+                } else {
+                    self.scale = self.scale.saturating_sub(15).max(55);
+                }
+            } else if self.blocked == 0 {
+                if self.scale < 100 {
+                    self.scale = (self.scale + 15).min(100);
+                } else if self.quality < self.target_quality {
+                    self.quality = (self.quality + 5).min(self.target_quality);
+                }
             }
             self.blocked = 0;
             self.sent = 0;
@@ -168,8 +210,8 @@ mod gdi {
     use windows_sys::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EnumDisplayMonitors,
         GdiFlush, GetDC, GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
-        BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, HMONITOR, MONITORINFO,
-        MONITORINFOEXW, SRCCOPY,
+        BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, HMONITOR, MONITORINFO, MONITORINFOEXW,
+        SRCCOPY,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         DrawIconEx, GetCursorInfo, GetIconInfo, CURSORINFO, CURSOR_SHOWING, DI_NORMAL, ICONINFO,
@@ -324,7 +366,9 @@ mod gdi {
                     self.screen,
                     self.x,
                     self.y,
-                    SRCCOPY | CAPTUREBLT,
+                    // No CAPTUREBLT: with the desktop compositor it is not needed, and it
+                    // made every copy several times slower and the mouse pointer flicker.
+                    SRCCOPY,
                 ) == 0
                 {
                     return Err("capture_failed".into());
@@ -422,11 +466,35 @@ mod tests {
             200,
             |x, _| if x < 200 { [255, 0, 0] } else { [0, 0, 255] },
         );
-        let (w, h, rgb) = scale_to_rgb(&f, 144);
+        let (w, h, px) = scale_bgra(&f, 144);
         assert_eq!((w, h), (288, 144));
-        assert_eq!(&rgb[0..3], &[255, 0, 0], "left is red (BGRA → RGB)");
-        let last = rgb.len() - 3;
-        assert_eq!(&rgb[last..], &[0, 0, 255], "right is blue");
+        assert_eq!(&px[0..3], &[0, 0, 255], "left is red (BGRA order)");
+        let last = px.len() - 4;
+        assert_eq!(&px[last..last + 3], &[255, 0, 0], "right is blue");
+        // Smaller step of the pace (85 %).
+        let (w, h, _) = Scaler::new().scale(&f, 200, 85);
+        assert_eq!((w, h), (340, 170));
+        // Same size: copied as it is.
+        let (w, h, px) = Scaler::new().scale(&f, 1080, 100);
+        assert_eq!((w, h, px.len()), (400, 200, 400 * 200 * 4));
+    }
+
+    #[test]
+    fn fine_text_survives_strong_shrinking() {
+        // 1-pixel black/white stripes, shrunk to a third: must become even grey,
+        // not random stripes (which would flicker and look mushy on the phone).
+        let f = frame(
+            1200,
+            600,
+            |x, _| if x % 2 == 0 { [0, 0, 0] } else { [255; 3] },
+        );
+        let (_, _, px) = scale_bgra(&f, 200);
+        let greys: Vec<u8> = px.chunks(4).take(300).map(|p| p[1]).collect();
+        assert!(
+            greys.iter().all(|g| (100..=155).contains(g)),
+            "{:?}",
+            &greys[..10]
+        );
     }
 
     #[test]
@@ -437,19 +505,28 @@ mod tests {
         for i in (0..c.bgra.len()).step_by(4).take(2000) {
             c.bgra[i] = 200;
         }
-        let fa = fingerprint(&scale_to_rgb(&a, 180).2);
-        assert_eq!(fa, fingerprint(&scale_to_rgb(&b, 180).2));
-        assert_ne!(fa, fingerprint(&scale_to_rgb(&c, 180).2));
+        let fa = fingerprint(&scale_bgra(&a, 180).2);
+        assert_eq!(fa, fingerprint(&scale_bgra(&b, 180).2));
+        assert_ne!(fa, fingerprint(&scale_bgra(&c, 180).2));
     }
 
     #[test]
     fn jpeg_and_packet() {
         let f = frame(640, 360, |x, y| [(x / 3) as u8, (y / 2) as u8, 128]);
-        let (w, h, rgb) = scale_to_rgb(&f, 360);
-        let jpg = encode_jpeg(w, h, &rgb, 70).unwrap();
-        assert_eq!(&jpg[..2], &[0xFF, 0xD8], "JPEG start marker");
-        let decoded = image::load_from_memory(&jpg).unwrap();
-        assert_eq!((decoded.width(), decoded.height()), (640, 360));
+        let (w, h, px) = scale_bgra(&f, 360);
+        for q in [60, 90] {
+            let jpg = encode_jpeg(w, h, &px, q).unwrap();
+            assert_eq!(&jpg[..2], &[0xFF, 0xD8], "JPEG start marker");
+            let decoded = image::load_from_memory(&jpg).unwrap().to_rgb8();
+            assert_eq!((decoded.width(), decoded.height()), (640, 360));
+            // Colours survive (BGRA read correctly): pixel (300, 100) = (100, 50, 128).
+            let p = decoded.get_pixel(300, 100).0;
+            assert!(
+                p[0].abs_diff(100) < 12 && p[1].abs_diff(50) < 12 && p[2].abs_diff(128) < 12,
+                "{p:?}"
+            );
+        }
+        let jpg = encode_jpeg(w, h, &px, 70).unwrap();
         let p = frame_packet(258, 640, 360, &jpg);
         assert_eq!(p[0], FRAME_SCREEN);
         assert_eq!(u32::from_be_bytes([p[1], p[2], p[3], p[4]]), 258);
@@ -460,13 +537,35 @@ mod tests {
     #[test]
     fn pace_follows_the_phone() {
         let mut p = Pace::new(75);
-        for _ in 0..30 {
-            p.tick(true);
+        let behind = |p: &mut Pace| (0..30).for_each(|_| p.tick(true));
+        let fine = |p: &mut Pace| (0..30).for_each(|_| p.tick(false));
+        behind(&mut p);
+        assert_eq!(
+            (p.quality, p.scale),
+            (70, 100),
+            "falling behind → a bit less quality first"
+        );
+        for _ in 0..3 {
+            behind(&mut p);
         }
-        assert_eq!(p.quality, 65, "falling behind → lower quality");
-        for _ in 0..90 {
-            p.tick(false);
+        assert_eq!(
+            (p.quality, p.scale),
+            (60, 85),
+            "quality floor reached → smaller picture"
+        );
+        for _ in 0..10 {
+            behind(&mut p);
         }
-        assert_eq!(p.quality, 75, "keeping pace → back to the chosen quality");
+        assert_eq!((p.quality, p.scale), (60, 55), "never below 55 %");
+        fine(&mut p);
+        assert_eq!(
+            (p.quality, p.scale),
+            (60, 70),
+            "keeping pace → size comes back first"
+        );
+        for _ in 0..10 {
+            fine(&mut p);
+        }
+        assert_eq!((p.quality, p.scale), (75, 100), "then the chosen quality");
     }
 }

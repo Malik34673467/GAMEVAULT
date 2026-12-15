@@ -64,7 +64,7 @@ object Updater {
 
     /** Checks GitHub (at most every 6 hours unless [force]). [done] runs on the UI thread. */
     fun check(ctx: Context, force: Boolean = false, done: (Release?) -> Unit = {}) {
-        if (phase == Phase.CHECKING || phase == Phase.DOWNLOADING || phase == Phase.INSTALLING) return
+        if (phase == Phase.CHECKING || phase == Phase.DOWNLOADING || phase == Phase.INSTALLING) { App.instance.main.post { done(latest) }; return }
         if (!force && System.currentTimeMillis() - lastCheck < CHECK_EVERY_MS && latest != null) { done(latest); return }
         set(Phase.CHECKING, null)
         Thread {
@@ -243,6 +243,44 @@ object Updater {
         PackageInstaller.STATUS_FAILURE_INVALID -> S.t("Die Datei ist beschädigt. Bitte erneut herunterladen.", "The file is damaged. Please download it again.")
         PackageInstaller.STATUS_FAILURE_STORAGE -> S.t("Nicht genug Speicherplatz auf dem Handy.", "Not enough storage on the phone.")
         else -> S.t("Installation fehlgeschlagen.", "Install failed.")
+    }
+}
+
+/**
+ * Looks for a new app version in the background about twice a day – also when the app is
+ * closed and no PC is connected (it asks GitHub directly) – and shows a notification.
+ */
+class UpdateJob : android.app.job.JobService() {
+    override fun onStartJob(params: android.app.job.JobParameters): Boolean {
+        Updater.check(this, force = true) { rel ->
+            if (rel?.apkUrl != null && Updater.updateAvailable(this)) {
+                val prefs = getSharedPreferences("gamevault", MODE_PRIVATE)
+                if (prefs.getString("update.notified", null) != rel.version) {
+                    prefs.edit().putString("update.notified", rel.version).apply()
+                    App.instance.notifier.update(rel.version)
+                }
+            }
+            jobFinished(params, false)
+        }
+        return true
+    }
+
+    override fun onStopJob(params: android.app.job.JobParameters) = true
+
+    companion object {
+        private const val JOB_ID = 4711
+
+        /** Registers the twice-daily check once (survives restarts of the phone). */
+        fun schedule(ctx: Context) {
+            val js = ctx.getSystemService(android.app.job.JobScheduler::class.java) ?: return
+            if (js.getPendingJob(JOB_ID) != null) return
+            val job = android.app.job.JobInfo.Builder(JOB_ID, android.content.ComponentName(ctx, UpdateJob::class.java))
+                .setRequiredNetworkType(android.app.job.JobInfo.NETWORK_TYPE_ANY)
+                .setPeriodic(12 * 60 * 60 * 1000L)
+                .setPersisted(true)
+                .build()
+            try { js.schedule(job) } catch (_: Exception) {}
+        }
     }
 }
 

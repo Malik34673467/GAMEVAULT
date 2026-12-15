@@ -116,7 +116,7 @@ object Sheets {
                 }
                 AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setTitle(items[which] + "?")
-                    .setMessage(S.t("Nicht gespeicherte Arbeit am PC geht verloren. Der PC wartet 30 Sekunden – so lange kannst du hier oder am PC abbrechen.", "Unsaved work on the PC will be lost. The PC waits 30 seconds – you can cancel here or on the PC until then."))
+                    .setMessage(S.t("Der PC wartet 30 Sekunden – so lange kannst du hier oder am PC abbrechen. 5 Sekunden vorher werden alle Programme normal geschlossen (Spiele und Launcher können noch speichern), danach beendet Windows den Rest. Nicht gespeicherte Arbeit kann verloren gehen.", "The PC waits 30 seconds – you can cancel here or on the PC until then. 5 seconds before, all programs are closed normally (games and launchers can still save), then Windows ends the rest. Unsaved work may be lost."))
                     .setPositiveButton(items[which]) { _, _ ->
                         client.request("power", mapOf("action" to action)) { r ->
                             toast(act, if (r.ok) S.t("In 30 Sekunden …", "In 30 seconds …") else S.error(r.error))

@@ -58,13 +58,13 @@ fn b64() -> base64::engine::GeneralPurpose {
 }
 
 #[cfg(windows)]
-fn quiet(cmd: &mut std::process::Command) -> &mut std::process::Command {
+pub(super) fn quiet(cmd: &mut std::process::Command) -> &mut std::process::Command {
     use std::os::windows::process::CommandExt;
     cmd.creation_flags(0x0800_0000)
 }
 
 #[cfg(not(windows))]
-fn quiet(cmd: &mut std::process::Command) -> &mut std::process::Command {
+pub(super) fn quiet(cmd: &mut std::process::Command) -> &mut std::process::Command {
     cmd
 }
 

@@ -27,6 +27,9 @@ class Notifier(private val ctx: Context) {
             },
         )
         nm.createNotificationChannel(
+            NotificationChannel(CH_UPDATES, S.t("App-Updates", "App updates"), NotificationManager.IMPORTANCE_DEFAULT),
+        )
+        nm.createNotificationChannel(
             NotificationChannel(CH_MIRROR, S.t("Bildschirm teilen", "Screen sharing"), NotificationManager.IMPORTANCE_LOW),
         )
     }
@@ -121,6 +124,24 @@ class Notifier(private val ctx: Context) {
         ID_LOST,
     )
 
+    /** New app version – tapping opens "Updates" (no PC needed). */
+    fun update(version: String) {
+        val tap = PendingIntent.getActivity(
+            ctx, 7,
+            Intent(ctx, MainActivity::class.java).putExtra("open", "update").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = Notification.Builder(ctx, CH_UPDATES)
+            .setSmallIcon(R.drawable.ic_stat_gv)
+            .setColor(Color.parseColor("#8B6CFF"))
+            .setContentTitle(S.t("GAMEVAULT Remote $version ist da", "GAMEVAULT Remote $version is available"))
+            .setContentText(S.t("Tippen, um direkt in der App zu aktualisieren.", "Tap to update right in the app."))
+            .setContentIntent(tap)
+            .setAutoCancel(true)
+            .build()
+        try { nm.notify(ID_UPDATE, n) } catch (_: SecurityException) {}
+    }
+
     private fun show(title: String, body: String, id: Int) {
         val n = Notification.Builder(ctx, CH_ALERTS)
             .setSmallIcon(R.drawable.ic_stat_gv)
@@ -138,9 +159,11 @@ class Notifier(private val ctx: Context) {
         const val CH_ALERTS = "alerts"
         const val CH_CONNECTION = "connection"
         const val CH_MIRROR = "mirror"
+        const val CH_UPDATES = "updates"
         const val ID_SERVICE = 1
         const val ID_MIRROR = 2
         const val ID_LOST = 3
+        const val ID_UPDATE = 4
 
         val GROUPS = listOf(
             Group("downloadDone", "Download fertig", "Download finished"),

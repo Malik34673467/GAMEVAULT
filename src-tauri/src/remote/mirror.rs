@@ -61,7 +61,12 @@ struct Session {
     config: Option<Vec<u8>>,
     audio: Option<Audio>,
     audio_config: Option<Vec<u8>>,
+    /// Since when the phone's connection is gone (None = connected).
+    offline: Option<Instant>,
 }
+
+/// Lost connection: the sharing waits this long for the phone to come back.
+const OFFLINE_GRACE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 struct State {
     session: Option<Session>,
@@ -158,6 +163,22 @@ pub fn start(
             channels: num(a, "channels", 1, 2, 2),
         })
     });
+    let answer = json!({
+        "accepted": true, "width": width, "height": height, "fps": fps,
+        "bitrateKbps": bitrate_kbps, "audio": audio.is_some(),
+    });
+    // The same phone again after a reconnect, same picture: just continue (the viewer
+    // keeps its decoder; the phone sends a fresh key frame).
+    if let Some(cur) = st.session.as_mut() {
+        if cur.device_id == dev.id
+            && (cur.width, cur.height, cur.fps) == (width, height, fps)
+            && cur.audio.as_ref().map(|a| &a.codec) == audio.as_ref().map(|a| &a.codec)
+        {
+            cur.offline = None;
+            log::info!("mirror: {} continues", dev.name);
+            return Ok(answer);
+        }
+    }
     let s = Session {
         device_id: dev.id.clone(),
         device_name: dev.name.clone(),
@@ -171,15 +192,52 @@ pub fn start(
         config: None,
         audio: audio.clone(),
         audio_config: None,
+        offline: None,
     };
     let v = view(&s);
     st.session = Some(s);
     drop(st);
     let _ = app.emit("gv://mirror", json!({ "state": "live", "session": v }));
-    Ok(json!({
-        "accepted": true, "width": width, "height": height, "fps": fps,
-        "bitrateKbps": bitrate_kbps, "audio": audio.is_some(),
-    }))
+    Ok(answer)
+}
+
+/// The sharing phone lost its connection: keep the session for a while.
+pub fn phone_offline(app: &AppHandle, device_id: &str) {
+    let since = {
+        let mut st = STATE.lock().unwrap_or_else(|p| p.into_inner());
+        match st.session.as_mut() {
+            Some(s) if s.device_id == device_id && s.offline.is_none() => {
+                let now = Instant::now();
+                s.offline = Some(now);
+                now
+            }
+            _ => return,
+        }
+    };
+    log::info!("mirror: phone disconnected – waiting for it to come back");
+    let (app, device) = (app.clone(), device_id.to_string());
+    let _ = std::thread::Builder::new()
+        .name("gv-mirror-grace".into())
+        .spawn(move || {
+            std::thread::sleep(OFFLINE_GRACE);
+            let still = STATE
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .session
+                .as_ref()
+                .map(|s| s.device_id == device && s.offline == Some(since))
+                .unwrap_or(false);
+            if still {
+                end(&app, "disconnected");
+            }
+        });
+}
+
+pub fn phone_online(device_id: &str) {
+    let mut st = STATE.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(s) = st.session.as_mut().filter(|s| s.device_id == device_id) {
+        s.offline = None;
+    }
 }
 
 /// A frame from the phone.

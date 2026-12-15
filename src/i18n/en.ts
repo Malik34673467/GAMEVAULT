@@ -627,8 +627,20 @@ const en: Translations = {
     },
   },
   remote: {
-    tailscaleOn: "Reachable on the go via Tailscale: {ip} – the phone uses this address by itself when there is no Wi-Fi.",
-    tailscaleOff: "On the go (mobile data): install Tailscale on PC and phone and sign both in with the same account – GAMEVAULT detects it automatically.",
+    tailscale: {
+      title: "On the go (mobile data)",
+      on: "Ready: the phone reaches the PC via Tailscale ({ip}) – also over mobile data and at home without Wi-Fi.",
+      off: "Not set up yet – with Tailscale the connection works from anywhere.",
+      download: "Get Tailscale",
+      firewall: "Allow in firewall",
+      firewallDone: "Allowed: connections from your Tailscale network now get through.",
+      firewallFailed: "Not allowed (cancelled or no admin rights).",
+      step1: "Install Tailscale on the PC and sign in (free).",
+      step2: "Install the Tailscale app on the phone (Play Store) and sign in with the same account.",
+      step3: "Connect GAMEVAULT Remote once at home – the phone remembers the Tailscale address.",
+      step4: "Press \"Allow in firewall\" here (once, Windows asks for admin rights).",
+      note: "Tailscale only connects your own devices, encrypted – no port in the router, the PC stays invisible on the internet. On the go the phone automatically uses a data-saving picture quality.",
+    },
     usb: {
       needsRemote: "Becomes active as soon as Remote runs.",
       title: "Via USB cable",

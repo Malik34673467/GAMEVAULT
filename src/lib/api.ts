@@ -243,6 +243,7 @@ export const api = {
   appearanceSetImage: (slot: string, path: string | null) => call<string | null>("appearance_set_image", { slot, path }),
   appearanceSetBackground: (path: string | null) => call<string | null>("appearance_set_background", { path }),
   remoteUsbStatus: () => call<import("../types/api").UsbStatus>("remote_usb_status"),
+  remoteTailscale: (action: "download" | "firewall") => call<boolean>("remote_tailscale", { action }),
   remoteScreenStatus: () => call<{ deviceId: string; deviceName: string; seconds: number } | null>("remote_screen_status"),
   remoteScreenStop: () => call<void>("remote_screen_stop"),
   remoteTransferCancel: (id: string) => call<void>("remote_transfer_cancel", { id }),

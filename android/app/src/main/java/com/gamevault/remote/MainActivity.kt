@@ -84,6 +84,11 @@ class MainActivity : Activity() {
         when (i?.getStringExtra("open")) {
             "files" -> openPage(com.gamevault.remote.ui.FilesScreen(this))
             "control" -> RemoteControl.askFromActivity(this)
+            "update" -> {
+                getSystemService(android.app.NotificationManager::class.java)?.cancel(Notifier.ID_UPDATE)
+                if (pairScreen == null) openPage(com.gamevault.remote.ui.UpdateScreen(this))
+                else Updater.check(this) { if (Updater.updateAvailable(this)) Updater.downloadAndInstall(this) }
+            }
         }
     }
 
@@ -131,7 +136,7 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getStringExtra("open") != null && screens.isNotEmpty()) { openFromIntent(intent); return }
+        if (intent.getStringExtra("open") == "update" || intent.getStringExtra("open") != null && screens.isNotEmpty()) { openFromIntent(intent); return }
         val link = intent.data?.toString() ?: return
         if (link.startsWith("gamevault://pair")) {
             showPairing()
@@ -156,7 +161,8 @@ class MainActivity : Activity() {
     /** Looks for a new app version (at most every 6 hours) and offers it once per version. */
     private fun offerUpdate() {
         Updater.check(this) { rel ->
-            if (rel?.apkUrl == null || isFinishing || pairScreen != null || !Updater.updateAvailable(this)) return@check
+            // Also before pairing / without a PC: updates come straight from GitHub.
+            if (rel?.apkUrl == null || isFinishing || !Updater.updateAvailable(this)) return@check
             val prefs = getSharedPreferences("gamevault", MODE_PRIVATE)
             if (prefs.getString("update.offered", null) == rel.version) return@check
             prefs.edit().putString("update.offered", rel.version).apply()
@@ -164,7 +170,7 @@ class MainActivity : Activity() {
                 .setTitle(S.t("Update ${rel.version} verfügbar", "Update ${rel.version} available"))
                 .setMessage(S.t("Jetzt direkt in der App installieren? Die Kopplung mit dem PC bleibt erhalten.", "Install it right in the app now? The pairing with the PC is kept."))
                 .setPositiveButton(S.t("Aktualisieren", "Update")) { _, _ ->
-                    openPage(com.gamevault.remote.ui.UpdateScreen(this))
+                    if (pairScreen == null) openPage(com.gamevault.remote.ui.UpdateScreen(this))
                     Updater.downloadAndInstall(this)
                 }
                 .setNegativeButton(S.t("Später", "Later"), null)

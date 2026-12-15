@@ -119,6 +119,11 @@ class Store(context: Context) {
         get() = prefs.getString("screenPreset", null)
         set(v) = prefs.edit().putString("screenPreset", v).apply()
 
+    /** The same, but for mobile data / on the go (saves data volume). */
+    var screenPresetMobile: String?
+        get() = prefs.getString("screenPreset.mobile", null)
+        set(v) = prefs.edit().putString("screenPreset.mobile", v).apply()
+
     var background: Boolean
         get() = prefs.getBoolean("background", true)
         set(v) = prefs.edit().putBoolean("background", v).apply()

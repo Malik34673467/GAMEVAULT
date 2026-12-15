@@ -235,6 +235,7 @@ pub fn run() {
             remote::remote_control,
             remote::remote_screen_status,
             remote::remote_usb_status,
+            remote::remote_tailscale,
             commands::appearance_set_background,
             commands::appearance_set_image,
             remote::remote_screen_stop,

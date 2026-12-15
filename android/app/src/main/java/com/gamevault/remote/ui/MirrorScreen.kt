@@ -140,7 +140,7 @@ class MirrorScreen(act: MainActivity) : Screen(act) {
         when {
             live -> {
                 state.text = S.t("Live auf ${App.instance.pcName()}", "Live on ${App.instance.pcName()}")
-                sub.text = if (MirrorService.audioOn) S.t("Bild und Ton · tippen zum Beenden", "Picture and sound · tap to stop") else S.t("Nur Bild · tippen zum Beenden", "Picture only · tap to stop")
+                sub.text = if (MirrorService.waiting) S.t("Verbindung weg – geht von selbst weiter, sobald der PC wieder da ist", "Connection lost – continues by itself when the PC is back") else if (MirrorService.audioOn) S.t("Bild und Ton · tippen zum Beenden", "Picture and sound · tap to stop") else S.t("Nur Bild · tippen zum Beenden", "Picture only · tap to stop")
             }
             !online -> { state.text = S.t("Nicht verbunden", "Not connected"); sub.text = S.t("Verbinde dich zuerst mit dem PC.", "Connect to the PC first.") }
             !client.can("mirror") -> {

@@ -23,12 +23,12 @@ import {
   Unplug,
   WifiOff,
   FileUp,
-  Globe,
 } from "lucide-react";
 import { useLanguage, useT, type TKey } from "../i18n";
 import { api, hasBackend, onEvent, pickFile, pickPaths } from "../lib/api";
 import { TransfersPanel } from "../components/remote/TransfersPanel";
 import { UsbCard } from "../components/remote/UsbCard";
+import { TailscaleCard } from "../components/remote/TailscaleCard";
 import { cn, formatRelative } from "../lib/format";
 import { useNav } from "../stores/nav";
 import { useSettings } from "../stores/settings";
@@ -151,12 +151,6 @@ export function RemotePage() {
             </p>
           )}
           {running && status && status.addresses.length === 0 && <p className="mt-3 text-xs text-warning">{t("remote.noLan")}</p>}
-          {running && status && (
-            <p className={cn("mt-3 flex items-start gap-2 text-xs", status.tailscale ? "text-success" : "text-muted")}>
-              <Globe className="mt-px size-3.5 shrink-0" />
-              {status.tailscale ? t("remote.tailscaleOn", { ip: status.tailscale }) : t("remote.tailscaleOff")}
-            </p>
-          )}
         </div>
         <div className="space-y-2 rounded-xl border border-line bg-card p-5 text-xs leading-relaxed text-fg-2">
           <p className="flex items-center gap-2 text-sm font-medium text-fg">
@@ -169,6 +163,7 @@ export function RemotePage() {
       </section>
 
       <UsbCard running={running} />
+      <TailscaleCard running={running} ip={status?.tailscale ?? null} />
 
       <section>
         <div className="mb-3 flex items-center justify-between">

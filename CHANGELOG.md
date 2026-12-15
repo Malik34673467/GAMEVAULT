@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.9.7 – Unterwegs verbinden, flüssigere Bildübertragung, Update-Hinweis ohne PC (2026-12-15)
+
+- **PC-Bildschirm auf dem Handy deutlich flüssiger und schärfer:** Aufnahme und Kodieren laufen jetzt parallel,
+  Skalieren mit SIMD und echtem Filter (Schrift bleibt lesbar, kein Flimmern), ein etwa 2,5× schnellerer
+  JPEG-Encoder mit ~35 % kleineren Bildern, ohne das bremsende CAPTUREBLT (Mauszeiger flackert nicht mehr). Das Handy
+  dekodiert in einem eigenen Thread, zeigt immer das neueste Bild und in voller Farbtiefe (vorher RGB 565 →
+  Farbstufen). Bei schwacher Verbindung wird erst leicht die Qualität, dann die Größe reduziert statt alles matschig.
+  Ab Qualität 85 volle Farbauflösung (scharfe farbige Schrift). Neue Stufen: Mobil, Mittel, Scharf, 60 fps, 120 fps.
+- **Übertragung bleibt an:** PC-Bildschirm ansehen und Handy-Bildschirm teilen enden nicht mehr bei einem
+  Verbindungsabbruch (WLAN-Wechsel, mobile Daten). Beide warten bis zu 10 Minuten und laufen von selbst weiter –
+  bis du sie beendest oder ein Gerät ausgeht.
+- **Unterwegs über mobile Daten (Tailscale):** neue Karte „Unterwegs“ unter Remote mit Anleitung, Download-Knopf und
+  „Firewall freigeben“ (nur für das Tailscale-Netz 100.64.0.0/10 und den Remote-Port). Das Handy wählt über mobile
+  Daten automatisch eine eigene, sparsame Bildqualität und zeigt unter „Verbindung prüfen“, ob Tailscale fehlt.
+- **Herunterfahren/Neustart vom Handy:** 5 Sekunden vor dem Ausschalten bittet GAMEVAULT alle offenen Programme
+  (und Launcher im Tray wie Steam, Epic, Discord), sich normal zu schließen – so können sie noch speichern. Danach
+  beendet Windows den Rest. Wurde das Ausschalten inzwischen abgebrochen, bleibt alles offen.
+- **Update-Hinweis ohne PC:** Das Handy prüft etwa zweimal am Tag im Hintergrund bei GitHub und schickt eine
+  Benachrichtigung, wenn eine neue Version da ist – auch wenn die App zu ist und kein PC verbunden ist.
+
 ## 0.9.5 – Handy: Updates direkt in der App (2026-12-15)
 
 - **Neu: Updates direkt in der Handy-App** (Mehr → Updates). Die App fragt beim Start höchstens alle 6 Stunden

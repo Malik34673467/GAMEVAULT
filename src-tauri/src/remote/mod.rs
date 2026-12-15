@@ -391,14 +391,18 @@ impl Backend for TauriBackend {
         }
     }
 
-    fn on_connect(&self, _dev: &AuthedDevice) {
+    fn on_connect(&self, dev: &AuthedDevice) {
+        screen::phone_online(&dev.id);
+        mirror::phone_online(&dev.id);
         let _ = self.app.emit("gv://remote-devices-changed", ());
     }
 
     fn on_disconnect(&self, dev: &AuthedDevice) {
-        screen::stop(&self.app, Some(&dev.id), "phone");
-        if mirror::device() == Some(dev.id.clone()) {
-            mirror::end(&self.app, "disconnected");
+        // A lost connection only pauses the screen view; the phone continues when back.
+        // (An old connection closing late while a new one runs changes nothing.)
+        if !self.hub.connected().contains(&dev.id) {
+            screen::phone_offline(&dev.id);
+            mirror::phone_offline(&self.app, &dev.id);
         }
         let _ = self.app.emit("gv://remote-devices-changed", ());
     }
@@ -702,6 +706,47 @@ fn shutdown_cmd(_args: &[&str]) -> Result<(), String> {
 
 pub const POWER_DELAY: u32 = 30;
 
+/// Counts shutdown requests and cancels: the "close programs" step only runs for the
+/// newest request that was not cancelled.
+static POWER_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// 5 s before the shutdown: ask all programs to close normally (they can still save),
+/// then let Windows finish. Only if the shutdown is really still pending.
+fn close_apps_before(action: &str, comment: String) {
+    use gamevault_core::services::power;
+    use std::sync::atomic::Ordering;
+    let gen = POWER_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let flag = if action == "shutdown" { "/s" } else { "/r" };
+    let _ = std::thread::Builder::new()
+        .name("gv-power-close".into())
+        .spawn(move || {
+            std::thread::sleep(Duration::from_secs(
+                (POWER_DELAY - power::CLOSE_BEFORE_SECS) as u64,
+            ));
+            if POWER_GEN.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            // "shutdown /a" only succeeds while a shutdown is pending – cancelled in
+            // Windows meanwhile → leave the programs alone.
+            if shutdown_cmd(&["/a"]).is_err() {
+                log::info!("power: no shutdown pending any more – programs stay open");
+                return;
+            }
+            let pids = gamevault_core::tracking::ProcessSource::new()
+                .map(|mut s| power::apps_to_close(&s.snapshot(), std::process::id()))
+                .unwrap_or_default();
+            log::info!("power: asking {} programs to close", pids.len());
+            for args in power::taskkill_batches(&pids) {
+                let _ = extra::quiet(std::process::Command::new("taskkill").args(&args)).status();
+            }
+            let left = power::CLOSE_BEFORE_SECS.to_string();
+            // Windows ends whatever is still open (a delay > 0 implies "force").
+            if shutdown_cmd(&[flag, "/t", &left, "/c", &comment]).is_err() {
+                let _ = shutdown_cmd(&[flag, "/t", "1"]);
+            }
+        });
+}
+
 /// Shutdown/restart after 30 s (cancellable on the PC and the phone).
 fn power(app: &AppHandle, action: &str, by: &str) -> Result<Value, String> {
     let de = crate::shell::is_german(app);
@@ -711,6 +756,7 @@ fn power(app: &AppHandle, action: &str, by: &str) -> Result<Value, String> {
         "shutdown" | "restart" => {
             let flag = if action == "shutdown" { "/s" } else { "/r" };
             shutdown_cmd(&[flag, "/t", &delay, "/c", &comment])?;
+            close_apps_before(action, comment.clone());
             let _ = app.emit(
                 "gv://power-pending",
                 json!({ "action": action, "seconds": POWER_DELAY, "device": by }),
@@ -718,11 +764,11 @@ fn power(app: &AppHandle, action: &str, by: &str) -> Result<Value, String> {
             let (t, b) = match (action, de) {
                 ("shutdown", true) => (
                     "PC fährt herunter",
-                    format!("In {POWER_DELAY} Sekunden – ausgelöst von {by}."),
+                    format!("In {POWER_DELAY} Sekunden – ausgelöst von {by}. 5 Sekunden vorher werden alle Programme geschlossen."),
                 ),
                 ("shutdown", false) => (
                     "PC is shutting down",
-                    format!("In {POWER_DELAY} seconds – started by {by}."),
+                    format!("In {POWER_DELAY} seconds – started by {by}. All programs are closed 5 seconds before."),
                 ),
                 (_, true) => (
                     "PC startet neu",
@@ -745,6 +791,7 @@ fn power(app: &AppHandle, action: &str, by: &str) -> Result<Value, String> {
             Ok(json!({ "action": action, "seconds": POWER_DELAY }))
         }
         "cancel" => {
+            POWER_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             shutdown_cmd(&["/a"])?;
             let _ = app.emit("gv://power-pending", json!({ "action": "cancel" }));
             notify(
@@ -845,6 +892,66 @@ pub fn remote_screen_status() -> Option<Value> {
 #[tauri::command]
 pub fn remote_usb_status() -> usb::UsbStatus {
     usb::status()
+}
+
+/// Help for "on the go" (mobile data via Tailscale): `download` opens the Tailscale
+/// download page, `firewall` lets connections from the Tailscale network through the
+/// Windows firewall (only addresses 100.64.0.0/10, only the Remote port; Windows asks
+/// for admin rights).
+#[tauri::command]
+pub fn remote_tailscale(app: AppHandle, action: String) -> ApiResult<bool> {
+    use tauri_plugin_opener::OpenerExt;
+    match action.as_str() {
+        "download" => app
+            .opener()
+            .open_url("https://tailscale.com/download/windows", None::<&str>)
+            .map(|_| true)
+            .map_err(|e| payload("io", None, e.to_string())),
+        "firewall" => {
+            let port = RUNNING
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_ref()
+                .map(|r| r.port)
+                .unwrap_or(DEFAULT_PORT);
+            tailscale_firewall(port).map_err(|e| payload("io", Some("firewall"), e))?;
+            Ok(true)
+        }
+        _ => Err(payload("validation", Some("action"), "unknown action")),
+    }
+}
+
+/// The netsh call for [`remote_tailscale`] (pure text, tested).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn firewall_args(port: u16) -> String {
+    let rule = "name=GAMEVAULT-Remote-Tailscale";
+    format!(
+        "/c netsh advfirewall firewall delete rule {rule} & netsh advfirewall firewall add rule {rule} dir=in action=allow protocol=TCP localport={port} remoteip=100.64.0.0/10 profile=any"
+    )
+}
+
+#[cfg(windows)]
+fn tailscale_firewall(port: u16) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let ps = format!(
+        "Start-Process -FilePath cmd.exe -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList '{}'",
+        firewall_args(port)
+    );
+    let st = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", ps.as_str()])
+        .creation_flags(0x0800_0000)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if st.success() {
+        Ok(())
+    } else {
+        Err("cancelled".into())
+    }
+}
+
+#[cfg(not(windows))]
+fn tailscale_firewall(_port: u16) -> Result<(), String> {
+    Err("windows_only".into())
 }
 
 /// Ends the PC screen view from the PC.
@@ -1177,4 +1284,19 @@ pub fn remote_send_test(app: AppHandle) {
             "Test from the PC – notifications arrive."
         },
     );
+}
+
+#[cfg(test)]
+mod tailscale_tests {
+    #[test]
+    fn tailscale_firewall_rule_is_narrow() {
+        let a = super::firewall_args(47820);
+        assert!(a.contains("localport=47820"));
+        assert!(a.contains("remoteip=100.64.0.0/10"));
+        assert!(a.contains("protocol=TCP"));
+        assert!(
+            !a.contains('\''),
+            "no quotes that would break the PowerShell call"
+        );
+    }
 }

@@ -628,8 +628,20 @@ const de = {
     },
   },
   remote: {
-    tailscaleOn: "Unterwegs erreichbar über Tailscale: {ip} – das Handy nutzt diese Adresse automatisch, wenn das WLAN fehlt.",
-    tailscaleOff: "Unterwegs (mobile Daten): installiere Tailscale auf PC und Handy und melde beide mit demselben Konto an – GAMEVAULT erkennt das automatisch.",
+    tailscale: {
+      title: "Unterwegs (mobile Daten)",
+      on: "Bereit: Das Handy erreicht den PC über Tailscale ({ip}) – auch über mobile Daten und zu Hause ohne WLAN.",
+      off: "Noch nicht eingerichtet – mit Tailscale geht die Verbindung von überall.",
+      download: "Tailscale holen",
+      firewall: "Firewall freigeben",
+      firewallDone: "Freigegeben: Verbindungen aus deinem Tailscale-Netz kommen jetzt durch.",
+      firewallFailed: "Nicht freigegeben (abgebrochen oder keine Admin-Rechte).",
+      step1: "Tailscale auf dem PC installieren und anmelden (kostenlos).",
+      step2: "Die Tailscale-App aufs Handy (Play Store) und mit demselben Konto anmelden.",
+      step3: "Einmal zu Hause mit GAMEVAULT Remote verbinden – das Handy merkt sich die Tailscale-Adresse.",
+      step4: "Hier „Firewall freigeben“ drücken (einmalig, Windows fragt nach Admin-Rechten).",
+      note: "Tailscale verbindet nur deine eigenen Geräte verschlüsselt miteinander – kein Port im Router, der PC bleibt im Internet unsichtbar. Unterwegs nutzt das Handy automatisch sparsamere Bildqualität.",
+    },
     usb: {
       needsRemote: "Wird aktiv, sobald Remote läuft.",
       title: "Per USB-Kabel",
