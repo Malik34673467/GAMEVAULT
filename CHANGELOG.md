@@ -9,6 +9,10 @@
 - Ein geändertes PC-Zertifikat löst die Kopplung nicht mehr automatisch auf – „Erneut“ im Hinweis führt zum
   Neu-Koppeln.
 - Die PC-App findet adb jetzt auch, wenn es mit `winget install Google.PlatformTools` installiert wurde.
+- **Neu: Updates direkt in der Handy-App** (Mehr → Updates). Die App fragt beim Start höchstens alle 6 Stunden
+  bei GitHub nach einer neuen Version, lädt die APK und installiert sie über Android – ohne Deinstallieren, die
+  Kopplung bleibt. Vorher prüft sie Schlüssel und Version und nennt statt „App nicht installiert“ den echten Grund
+  (anderer Schlüssel, ältere Version, Play Protect/Auto Blocker, zu wenig Speicher).
 - `android\Handy-testen.bat`: per Doppelklick testen (installiert adb, tippt alle Tabs an, speichert Screenshots,
   Bildschirmaufbau und Protokolle).
 

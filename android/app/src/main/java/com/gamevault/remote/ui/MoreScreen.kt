@@ -39,6 +39,7 @@ class MoreScreen(act: MainActivity) : Screen(act) {
         body.addView(section(S.t("App", "App")))
         body.addView(card {
             addView(iconRow(Ic.STAR, S.t("Design", "Design"), S.t("Farben, Hell/Dunkel/AMOLED, Größen, Hintergrundbild, Animationen", "Colours, light/dark/AMOLED, sizes, background image, animations"), C.accent2) { act.openPage(DesignScreen(act)) })
+            addView(iconRow(Ic.DOWNLOAD, S.t("Updates", "Updates"), S.t("Neue Versionen direkt hier installieren – ohne Deinstallieren", "Install new versions right here – no uninstalling"), C.success) { act.openPage(UpdateScreen(act)) })
             addView(iconRow(Ic.WIFI, S.t("Verbindung prüfen", "Check connection"), S.t("Adressen, USB-Kabel, letzte Verbindungsversuche", "Addresses, USB cable, last connection attempts"), C.info) { act.openPage(DiagnosticsScreen(act)) })
         })
 

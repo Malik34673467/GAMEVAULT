@@ -150,6 +150,26 @@ class MainActivity : Activity() {
         if (App.instance.store.credentials == null && pairScreen == null) { showPairing(); return }
         App.instance.client.kick()
         current?.show()
+        offerUpdate()
+    }
+
+    /** Looks for a new app version (at most every 6 hours) and offers it once per version. */
+    private fun offerUpdate() {
+        Updater.check(this) { rel ->
+            if (rel?.apkUrl == null || isFinishing || pairScreen != null || !Updater.updateAvailable(this)) return@check
+            val prefs = getSharedPreferences("gamevault", MODE_PRIVATE)
+            if (prefs.getString("update.offered", null) == rel.version) return@check
+            prefs.edit().putString("update.offered", rel.version).apply()
+            android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(S.t("Update ${rel.version} verfügbar", "Update ${rel.version} available"))
+                .setMessage(S.t("Jetzt direkt in der App installieren? Die Kopplung mit dem PC bleibt erhalten.", "Install it right in the app now? The pairing with the PC is kept."))
+                .setPositiveButton(S.t("Aktualisieren", "Update")) { _, _ ->
+                    openPage(com.gamevault.remote.ui.UpdateScreen(this))
+                    Updater.downloadAndInstall(this)
+                }
+                .setNegativeButton(S.t("Später", "Later"), null)
+                .show()
+        }
     }
 
     override fun onPause() {
