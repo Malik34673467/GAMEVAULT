@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { STATUS_COLOR, STATUSES } from "../lib/status";
 import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
@@ -51,6 +52,7 @@ export function LibraryPage() {
     filters.platforms.length > 0 ||
     filters.genreIds.length > 0 ||
     filters.tagIds.length > 0 ||
+    filters.statuses.length > 0 ||
     filters.playtime !== "any";
 
   return (
@@ -229,7 +231,8 @@ function Toolbar() {
     return () => clearTimeout(timer);
   }, [search, filters.search, setFilters]);
 
-  const filterCount = filters.platforms.length + filters.genreIds.length + filters.tagIds.length + (filters.playtime !== "any" ? 1 : 0);
+  const filterCount =
+    filters.platforms.length + filters.genreIds.length + filters.tagIds.length + filters.statuses.length + (filters.playtime !== "any" ? 1 : 0);
   const changeSort = (field: SortField, dir = sort.dir) =>
     setSetting("librarySort", { field, dir }).then(reload).catch(toast.error);
 
@@ -362,6 +365,15 @@ function FilterPanel({ onClose }: { onClose: () => void }) {
           </Chip>
         )),
       )}
+      {section(
+        t("library.status"),
+        STATUSES.map((st) => (
+          <Chip key={st} active={filters.statuses.includes(st)} onClick={() => setFilters({ statuses: toggle(filters.statuses, st) })}>
+            <span className="mr-1.5 inline-block size-1.5 rounded-full align-middle" style={{ background: STATUS_COLOR[st] }} />
+            {t(`completion.${st}`)}
+          </Chip>
+        )),
+      )}
       {genres.length > 0 &&
         section(
           t("library.genre"),
@@ -411,6 +423,7 @@ function ActiveFilters() {
     const g = tags.find((x) => x.id === id);
     if (g) chips.push({ label: `#${g.name}`, remove: () => setFilters({ tagIds: filters.tagIds.filter((x) => x !== id) }) });
   }
+  for (const st of filters.statuses) chips.push({ label: t(`completion.${st}`), remove: () => setFilters({ statuses: filters.statuses.filter((x) => x !== st) }) });
   if (filters.playtime !== "any") chips.push({ label: t("library.playtime"), remove: () => setFilters({ playtime: "any" }) });
 
   return (

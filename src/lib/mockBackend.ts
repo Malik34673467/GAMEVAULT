@@ -26,6 +26,7 @@ const settings: Record<string, unknown> = {
   cardSize: "medium",
   librarySort: { field: "title", dir: "asc" },
   showPlaytimeOnCards: true,
+  showStatusOnCards: true,
   showPlatformOnCards: true,
   lastPage: { page: "home" },
   profileName: "Player",

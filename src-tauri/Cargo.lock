@@ -1411,7 +1411,7 @@ dependencies = [
 
 [[package]]
 name = "gamevault"
-version = "0.9.7"
+version = "0.9.8"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -1446,7 +1446,7 @@ dependencies = [
 
 [[package]]
 name = "gamevault-core"
-version = "0.9.7"
+version = "0.9.8"
 dependencies = [
  "base64 0.22.1",
  "fast_image_resize",

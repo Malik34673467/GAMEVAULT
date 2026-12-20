@@ -357,6 +357,9 @@ function ProfileView({ p, lang, onChanged }: { p: MinecraftProfile; lang: Langua
       </div>
 
       <div className="space-y-4 p-5">
+        {p.launchDirect && (p.client === "norisk" || p.client === "modrinth") && (
+          <p className="text-[11.5px] text-muted">{t(p.client === "norisk" ? "minecraft.noriskDirect" : "minecraft.modrinthDirect")}</p>
+        )}
         {!p.launchDirect && p.preselect && <p className="text-[11.5px] text-muted">{t("minecraft.preselectHint", { name: p.name })}</p>}
         {!p.launchDirect && !p.preselect && p.launchable && <p className="text-[11.5px] text-muted">{t("minecraft.launcherOnly", { launcher: p.launcher, name: p.name })}</p>}
         {!p.launchable && <p className="text-[11.5px] text-muted">{t("minecraft.noLauncher")}</p>}

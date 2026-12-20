@@ -82,6 +82,9 @@ pub struct McProfile {
     /// Where the launcher keeps its profile list and the key of this profile.
     #[serde(skip)]
     pub preselect_key: Option<(PathBuf, String)>,
+    /// Arguments that start exactly this profile with the client's exe.
+    #[serde(skip)]
+    pub launch_args: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -440,14 +443,38 @@ fn modrinth(root: &Path, out: &mut Vec<Draft>) {
     if !profiles.is_dir() {
         return;
     }
-    let mut details: HashMap<String, ModrinthRow> = HashMap::new();
+    // path (lower case) -> (instance id, details)
+    let mut details: HashMap<String, (Option<String>, ModrinthRow)> = HashMap::new();
     let db = root.join("app.db");
     if db.is_file() {
         if let Ok(conn) = rusqlite::Connection::open_with_flags(
             &db,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         ) {
-            if let Ok(mut st) = conn.prepare("SELECT path, name, game_version, mod_loader, mod_loader_version, last_played FROM profiles") {
+            // App 0.16+ (mid 2026): `instances` with their own id + the active content set.
+            let new = conn.prepare(
+                "SELECT i.id, i.path, i.name, c.game_version, c.loader, c.loader_version, i.last_played \
+                 FROM instances i LEFT JOIN instance_content_sets c ON c.id = i.applied_content_set_id",
+            );
+            if let Ok(mut st) = new {
+                let rows = st.query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(1)?,
+                        (
+                            r.get::<_, String>(0).ok(),
+                            (r.get(2).ok(), r.get(3).ok(), r.get(4).ok(), r.get(5).ok(), r.get(6).ok()),
+                        ),
+                    ))
+                });
+                if let Ok(rows) = rows {
+                    for (path, info) in rows.flatten() {
+                        details.insert(path.to_lowercase(), info);
+                    }
+                }
+            } else if let Ok(mut st) = conn.prepare(
+                "SELECT path, name, game_version, mod_loader, mod_loader_version, last_played FROM profiles",
+            ) {
+                // Older versions: the folder name is the id.
                 let rows = st.query_map([], |r| {
                     Ok((
                         r.get::<_, String>(0)?,
@@ -456,7 +483,7 @@ fn modrinth(root: &Path, out: &mut Vec<Draft>) {
                 });
                 if let Ok(rows) = rows {
                     for (path, info) in rows.flatten() {
-                        details.insert(path.to_lowercase(), info);
+                        details.insert(path.to_lowercase(), (None, info));
                     }
                 }
             }
@@ -476,7 +503,17 @@ fn modrinth(root: &Path, out: &mut Vec<Draft>) {
                 d.loader = s(meta, "loader").map(|l| capital_loader(&l));
             }
         }
-        if let Some((name, gv, loader, lv, last)) = details.get(&folder.to_lowercase()) {
+        let found = details.get(&folder.to_lowercase());
+        // Modrinth App 0.15+: `modrinth://launch/instance/<id>` starts exactly this instance
+        // (the same link its own desktop shortcuts use).
+        let id = found
+            .and_then(|(id, _)| id.clone())
+            .unwrap_or_else(|| folder.clone());
+        d.launch_args = Some(vec![format!(
+            "modrinth://launch/instance/{}",
+            url_segment(&id)
+        )]);
+        if let Some((_, (name, gv, loader, lv, last))) = found {
             if let Some(n) = name {
                 d.name = n.clone();
             }
@@ -499,6 +536,18 @@ fn modrinth(root: &Path, out: &mut Vec<Draft>) {
         }
         out.push(d);
     }
+}
+
+/// Percent-encodes one URL path segment (everything except letters, digits and `-._~`).
+fn url_segment(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 fn capital_loader(l: &str) -> String {
@@ -672,6 +721,9 @@ fn norisk(root: &Path, out: &mut Vec<Draft>) {
         };
         d.mods_dir = Some(Some(game_dir.join("custom_mods")));
         d.managed_mods = managed.get(&id).copied().unwrap_or(0);
+        // NoRisk launcher 0.6.22+: `launch --profile <id>` starts exactly this profile
+        // (also when the launcher is already open). Older versions just open.
+        d.launch_args = Some(vec!["launch".into(), "--profile".into(), id.clone()]);
         out.push(d);
     }
 }
@@ -1237,6 +1289,7 @@ pub fn scan(env: &McEnv) -> McOverview {
                 managed_mods: d.managed_mods,
                 preselect: d.preselect_key.is_some() && launchable_for(d.client, has_exe, env),
                 preselect_key: d.preselect_key,
+                launch_args: d.launch_args,
             }
         })
         .collect();
@@ -1299,6 +1352,9 @@ pub fn launch_command(env: &McEnv, p: &McProfile) -> CoreResult<(PathBuf, Vec<St
     let exes = client_exes(env);
     if let Some(exe) = exes.get(p.client.as_str()) {
         if p.launch_direct {
+            if let Some(args) = &p.launch_args {
+                return Ok((exe.clone(), args.clone()));
+            }
             // Same arguments the scan prepared (instance folder or name).
             let folder = Path::new(&p.game_dir)
                 .parent()
@@ -1786,6 +1842,14 @@ mod tests {
             )
             .unwrap();
         }
+        // The NoRisk launcher itself (per-user install).
+        fs::create_dir_all(e.local_appdata.join("NoRiskClient")).unwrap();
+        fs::write(
+            e.local_appdata
+                .join("NoRiskClient/noriskclient-launcher-v3.exe"),
+            b"MZ",
+        )
+        .unwrap();
         // LabyMod 4 with a mod pack and a plain version.
         let dot = e.appdata.join(".minecraft");
         let laby = dot.join("labymod-neo");
@@ -1828,6 +1892,10 @@ mod tests {
         assert_eq!((nr1.mods, nr1.managed_mods), (1, 2));
         assert!(nr1.last_played.as_deref().unwrap().starts_with("2026-12"));
         assert_eq!(by("Hide And Seek").group.as_deref(), Some("SERVER"));
+        assert!(nr1.launch_direct, "NoRisk profiles start directly");
+        let (exe, args) = launch_command(&e, nr1).unwrap();
+        assert!(exe.ends_with("noriskclient-launcher-v3.exe"));
+        assert_eq!(args, ["launch", "--profile", "p1"]);
         let mods = list_mods(nr1).unwrap();
         assert_eq!(mods.len(), 3);
         let sodium = mods.iter().find(|m| m.file == "sodium.jar").unwrap();
@@ -1862,6 +1930,50 @@ mod tests {
                 o.clients.iter().any(|c| c.key == key),
                 "{key} client listed"
             );
+        }
+    }
+
+    #[test]
+    fn modrinth_instances_start_directly() {
+        for new_schema in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let e = env(tmp.path());
+            let root = e.appdata.join("ModrinthApp");
+            fs::create_dir_all(root.join("profiles/Fabulously Optimized/mods")).unwrap();
+            fs::create_dir_all(e.local_appdata.join("Modrinth App")).unwrap();
+            fs::write(e.local_appdata.join("Modrinth App/Modrinth App.exe"), b"MZ").unwrap();
+            let c = rusqlite::Connection::open(root.join("app.db")).unwrap();
+            if new_schema {
+                c.execute_batch(
+                    "CREATE TABLE instances (id TEXT, path TEXT, name TEXT, applied_content_set_id TEXT, last_played INTEGER);
+                     CREATE TABLE instance_content_sets (id TEXT, instance_id TEXT, game_version TEXT, loader TEXT, loader_version TEXT);
+                     INSERT INTO instances VALUES ('legacy:Fabulously Optimized', 'Fabulously Optimized', 'FO 26.4', 's1', 1797186636);
+                     INSERT INTO instance_content_sets VALUES ('s1', 'legacy:Fabulously Optimized', '26.4', 'fabric', '0.19.5');",
+                )
+                .unwrap();
+            } else {
+                c.execute_batch(
+                    "CREATE TABLE profiles (path TEXT, name TEXT, game_version TEXT, mod_loader TEXT, mod_loader_version TEXT, last_played INTEGER);
+                     INSERT INTO profiles VALUES ('Fabulously Optimized', 'FO 26.4', '26.4', 'fabric', '0.19.5', 1797186636);",
+                )
+                .unwrap();
+            }
+            drop(c);
+            let o = scan(&e);
+            let p = o.profiles.iter().find(|p| p.client == "modrinth").unwrap();
+            assert_eq!(
+                (p.name.as_str(), p.version.as_deref(), p.loader.as_deref()),
+                ("FO 26.4", Some("26.4"), Some("Fabric"))
+            );
+            assert!(p.launch_direct);
+            let (exe, args) = launch_command(&e, p).unwrap();
+            assert!(exe.ends_with("Modrinth App.exe"));
+            let want = if new_schema {
+                "modrinth://launch/instance/legacy%3AFabulously%20Optimized"
+            } else {
+                "modrinth://launch/instance/Fabulously%20Optimized"
+            };
+            assert_eq!(args, [want]);
         }
     }
 

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.9.8 – Mehr Spiel-Status, Galerie beim Spiel, Minecraft-Profile direkt starten (2026-12-20)
+
+- **Neue Spiel-Status:** „Noch nicht abgeschlossen“ und „Abschließen nicht möglich“ (z. B. Multiplayer- oder
+  Endlosspiele). Die bisherigen heißen jetzt „Will ich noch spielen“, „Noch am Spielen“, „Abgeschlossen“ und
+  „Abgebrochen“. Bestehende Status bleiben erhalten (Datenbank-Migration 15).
+- **Status in der Bibliothek:** Jedes Spiel zeigt seinen Status als farbiges Abzeichen auf dem Cover. Ein Klick darauf
+  ändert ihn direkt; Spiele ohne Status zeigen das Abzeichen beim Darüberfahren. Neuer Filter „Status“ und eine
+  Einstellung „Status auf Karten anzeigen“.
+- **Galerie beim Spiel:** Screenshots und Videos aus der Galerie erscheinen beim jeweiligen Spiel – als Vorschau in der
+  Übersicht und im neuen Reiter „Galerie“ (mit Vollbild-Ansicht).
+- **Minecraft – Profile direkt starten:** „Profil starten“ startet genau dieses Profil bei **NoRisk** (Launcher ab
+  0.6.22, über seinen Startbefehl), **Modrinth** (App ab 0.15, über den Instanz-Link, den auch ihre Desktop-Verknüpfungen
+  nutzen) sowie wie bisher Prism, MultiMC und ATLauncher. Modrinth wird jetzt auch im neuen Datenformat der App
+  (seit Mitte 2026) richtig gelesen. LabyMod, Lunar, Badlion und CurseForge bieten keinen Start eines bestimmten
+  Profils von außen – dort öffnet GAMEVAULT den Launcher; beim offiziellen Launcher ist das Profil schon ausgewählt.
+- **Tailscale-Anleitung ausführlicher:** sieben Schritte mit Erklärungen (erledigte werden abgehakt) und ein Bereich
+  „Wenn es nicht klappt“.
+
 ## 0.9.7 – Unterwegs verbinden, flüssigere Bildübertragung, Update-Hinweis ohne PC (2026-12-15)
 
 - **PC-Bildschirm auf dem Handy deutlich flüssiger und schärfer:** Aufnahme und Kodieren laufen jetzt parallel,

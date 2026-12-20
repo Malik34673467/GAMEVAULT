@@ -29,6 +29,9 @@ import { useNav } from "../stores/nav";
 import { useSettings } from "../stores/settings";
 import { toast } from "../stores/toast";
 import type { CompletionStatus, Dlc, GameDetails, GameSummary } from "../types/api";
+import { STATUSES } from "../lib/status";
+import { StatusPill } from "../components/games/StatusPill";
+import { GameGallery } from "../components/games/GameGallery";
 import { GameCard } from "../components/games/GameCard";
 import { GameCover } from "../components/games/GameCover";
 const StatsTab = lazy(() => import("../components/games/StatsTab").then((m) => ({ default: m.StatsTab })));
@@ -39,7 +42,7 @@ import { Button, IconButton } from "../components/ui/Button";
 import { Badge, EmptyState, Skeleton } from "../components/ui/Feedback";
 import { Select, TextArea } from "../components/ui/Form";
 
-type Tab = "overview" | "stats" | "achievements" | "dlcs" | "personal";
+type Tab = "overview" | "gallery" | "stats" | "achievements" | "dlcs" | "personal";
 
 export function GameDetailsPage({ gameId }: { gameId: number }) {
   const t = useT();
@@ -80,7 +83,7 @@ export function GameDetailsPage({ gameId }: { gameId: number }) {
       <Header game={game} />
       <div className="px-8">
         <div role="tablist" className="mb-7 flex gap-6 border-b border-line">
-          {(["overview", "stats", "achievements", "dlcs", "personal"] as Tab[]).map((id) => (
+          {(["overview", "gallery", "stats", "achievements", "dlcs", "personal"] as Tab[]).map((id) => (
             <button
               key={id}
               role="tab"
@@ -96,7 +99,8 @@ export function GameDetailsPage({ gameId }: { gameId: number }) {
             </button>
           ))}
         </div>
-        {tab === "overview" && <Overview game={game} />}
+        {tab === "overview" && <Overview game={game} onGallery={() => setTab("gallery")} />}
+        {tab === "gallery" && <GameGallery gameId={game.id} />}
         {tab === "stats" && (
           <Suspense fallback={null}>
             <StatsTab game={game} onChange={setGame} />
@@ -173,7 +177,7 @@ function Header({ game }: { game: GameDetails }) {
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <Badge>{t(`platforms.${game.platformId}`)}</Badge>
             <Badge tone={game.isInstalled ? "success" : "neutral"}>{game.isInstalled ? t("status.installed") : t("status.notInstalled")}</Badge>
-            {game.completionStatus !== "none" && <Badge tone="accent">{t(`completion.${game.completionStatus}`)}</Badge>}
+            {game.completionStatus !== "none" && <StatusPill status={game.completionStatus} />}
             {running && (
               <Badge tone="success">
                 <span className="size-1.5 animate-pulse rounded-full bg-success" />
@@ -366,7 +370,7 @@ function RobloxExperiences({ appId }: { appId: number }) {
   );
 }
 
-function Overview({ game }: { game: GameDetails }) {
+function Overview({ game, onGallery }: { game: GameDetails; onGallery: () => void }) {
   const t = useT();
   const lang = useLanguage();
   const collections = useLibrary((s) => s.collections);
@@ -389,6 +393,7 @@ function Overview({ game }: { game: GameDetails }) {
             <p className="text-sm text-muted">{t("game.noDescription")}</p>
           )}
         </section>
+        <GameGallery gameId={game.id} preview onShowAll={onGallery} />
         <section>
           <h2 className="mb-3 text-[15px] font-semibold">{t("game.collectionsTitle")}</h2>
           <div className="flex flex-wrap gap-2">
@@ -490,7 +495,7 @@ function Personal({ game, onChange }: { game: GameDetails; onChange: (g: GameDet
     void save({ tags: [...game.tags, tag] });
   };
 
-  const statuses: CompletionStatus[] = ["none", "backlog", "playing", "completed", "abandoned"];
+  const statuses: CompletionStatus[] = STATUSES;
 
   return (
     <div className="grid max-w-5xl grid-cols-1 gap-8 pb-10 lg:grid-cols-2">

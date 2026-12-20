@@ -577,6 +577,9 @@ function LibraryCategory() {
       <Row label={t("settings.showPlaytime")}>
         <Toggle label={t("settings.showPlaytime")} checked={values.showPlaytimeOnCards} onChange={(v) => set("showPlaytimeOnCards", v)} />
       </Row>
+      <Row label={t("settings.showStatus")}>
+        <Toggle label={t("settings.showStatus")} checked={values.showStatusOnCards} onChange={(v) => set("showStatusOnCards", v)} />
+      </Row>
       <Row label={t("settings.showPlatform")}>
         <Toggle label={t("settings.showPlatform")} checked={values.showPlatformOnCards} onChange={(v) => set("showPlatformOnCards", v)} />
       </Row>

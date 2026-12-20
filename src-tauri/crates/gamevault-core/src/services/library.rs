@@ -174,6 +174,13 @@ pub fn query_games(db: &Database, q: &GameQuery) -> CoreResult<Vec<GameSummary>>
         );
         args.push(V::Integer(*tag));
     }
+    if !q.statuses.is_empty() {
+        where_parts.push(format!(
+            "completion_status IN ({})",
+            vec!["?"; q.statuses.len()].join(",")
+        ));
+        args.extend(q.statuses.iter().map(|s| V::Text(s.as_str().to_string())));
+    }
     if let Some(c) = q.collection_id {
         where_parts.push("EXISTS (SELECT 1 FROM collection_games x WHERE x.game_id = lib.id AND x.collection_id = ?)".into());
         args.push(V::Integer(c));
@@ -1089,6 +1096,49 @@ pub(crate) mod tests {
         ));
         let check = check_executable(&db, &exe).unwrap();
         assert_eq!(check.existing_game_id, Some(first.summary.id));
+    }
+
+    #[test]
+    fn filters_by_status() {
+        let db = Database::open_in_memory().unwrap();
+        let a = add_manual_game(&db, input("Minecraft"), false).unwrap();
+        let b = add_manual_game(&db, input("Hades"), false).unwrap();
+        add_manual_game(&db, input("Celeste"), false).unwrap();
+        for (g, st) in [
+            (&a, CompletionStatus::Endless),
+            (&b, CompletionStatus::Unfinished),
+        ] {
+            update_personal(
+                &db,
+                g.summary.id,
+                PersonalUpdate {
+                    completion_status: Some(st),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        let titles = |statuses: Vec<CompletionStatus>| -> Vec<String> {
+            query_games(
+                &db,
+                &GameQuery {
+                    statuses,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .into_iter()
+            .map(|g| g.title)
+            .collect()
+        };
+        assert_eq!(titles(vec![CompletionStatus::Endless]), vec!["Minecraft"]);
+        assert_eq!(
+            titles(vec![CompletionStatus::Unfinished, CompletionStatus::None]),
+            vec!["Celeste", "Hades"]
+        );
+        assert_eq!(titles(vec![]).len(), 3);
+        let g = get_game(&db, a.summary.id).unwrap();
+        assert_eq!(g.summary.completion_status, CompletionStatus::Endless);
     }
 
     #[test]

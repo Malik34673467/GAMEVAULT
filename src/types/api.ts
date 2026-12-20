@@ -24,7 +24,7 @@ export interface NamedItem {
   gameCount: number;
 }
 
-export type CompletionStatus = "none" | "backlog" | "playing" | "completed" | "abandoned";
+export type CompletionStatus = "none" | "backlog" | "playing" | "unfinished" | "completed" | "endless" | "abandoned";
 
 export interface GameSummary {
   id: number;
@@ -120,6 +120,7 @@ export interface GameQuery {
   limit?: number | null;
   /** Roblox experiences only appear under the Roblox app. */
   groupRoblox?: boolean;
+  statuses?: CompletionStatus[];
 }
 
 export interface MostPlayed {
@@ -239,6 +240,7 @@ export interface Settings {
   cardSize: CardSize;
   librarySort: { field: SortField; dir: SortDir };
   showPlaytimeOnCards: boolean;
+  showStatusOnCards: boolean;
   showPlatformOnCards: boolean;
   lastPage: PageState;
   profileName: string;

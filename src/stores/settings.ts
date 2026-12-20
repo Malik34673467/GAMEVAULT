@@ -12,6 +12,7 @@ export const DEFAULT_SETTINGS: Settings = {
   cardSize: "medium",
   librarySort: { field: "title", dir: "asc" },
   showPlaytimeOnCards: true,
+  showStatusOnCards: true,
   showPlatformOnCards: true,
   lastPage: { page: "home" },
   profileName: "Player",

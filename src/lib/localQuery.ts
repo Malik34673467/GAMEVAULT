@@ -50,6 +50,7 @@ export function localQuery(games: GameDetails[], q: GameQuery, now = Date.now())
     if (q.recentlyPlayed && !(g.lastPlayedAt && now - Date.parse(g.lastPlayedAt) <= 14 * DAY)) return false;
     if (q.recentlyAdded && now - Date.parse(g.addedAt) > 14 * DAY) return false;
     if (q.platforms?.length && !q.platforms.includes(g.platformId)) return false;
+    if (q.statuses?.length && !q.statuses.includes(g.completionStatus)) return false;
     for (const id of q.genreIds ?? []) {
       const n = nameOf(genres, id);
       if (!g.genres.some((x) => x.toLowerCase() === n)) return false;

@@ -68,7 +68,7 @@ function useThumb(item: MediaItem) {
   return { ref, src };
 }
 
-function Thumb({ item, className }: { item: MediaItem; className?: string }) {
+export function Thumb({ item, className }: { item: MediaItem; className?: string }) {
   const { ref, src } = useThumb(item);
   const [failed, setFailed] = useState(false);
   return (
@@ -350,7 +350,7 @@ export function GalleryPage() {
   );
 }
 
-function Viewer(props: {
+export function Viewer(props: {
   items: MediaItem[];
   index: number;
   onIndex: (i: number) => void;

@@ -9,6 +9,7 @@ import { useSettings } from "../../stores/settings";
 import { useIsRunning } from "../../stores/tracking";
 import type { GameSummary } from "../../types/api";
 import { GameCover } from "./GameCover";
+import { openStatusMenu, StatusPill } from "./StatusPill";
 
 export const GameCard = memo(function GameCard({ game, collectionId }: { game: GameSummary; collectionId?: number | null }) {
   const t = useT();
@@ -16,6 +17,7 @@ export const GameCard = memo(function GameCard({ game, collectionId }: { game: G
   const navigate = useNav((s) => s.navigate);
   const showPlaytime = useSettings((s) => s.values.showPlaytimeOnCards);
   const showPlatform = useSettings((s) => s.values.showPlatformOnCards);
+  const showStatus = useSettings((s) => s.values.showStatusOnCards);
   const running = useIsRunning(game.id);
 
   return (
@@ -67,6 +69,20 @@ export const GameCard = memo(function GameCard({ game, collectionId }: { game: G
           >
             <Download className="size-4.5" />
           </button>
+        )}
+        {showStatus && (
+          <div
+            className={cn(
+              "absolute top-2 left-2 max-w-[calc(100%-3.5rem)] transition-opacity duration-150",
+              game.completionStatus === "none" && "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
+            )}
+          >
+            <StatusPill
+              status={game.completionStatus}
+              title={t("completion.change")}
+              onClick={(e) => openStatusMenu(e, game.id, game.completionStatus)}
+            />
+          </div>
         )}
         <button
           type="button"

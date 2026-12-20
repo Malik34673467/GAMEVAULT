@@ -85,6 +85,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "remote_transfers",
         sql: include_str!("../../migrations/0014_remote_transfers.sql"),
     },
+    Migration {
+        version: 15,
+        name: "more_statuses",
+        sql: include_str!("../../migrations/0015_more_statuses.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {
@@ -221,6 +226,47 @@ mod tests {
              INSERT INTO challenges(game_id, title, kind, target_minutes) VALUES (1, 'Escape', 'playtime', 600);",
         )
         .unwrap();
+    }
+
+    #[test]
+    fn new_statuses_keep_personal_data() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate_with(&mut conn, &MIGRATIONS[..14]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO games(title, sort_title, platform_id) VALUES ('Hades', 'hades', 'manual');
+             INSERT INTO game_personal(game_id, is_favorite, rating, notes, completion_status, tracking_enabled)
+               VALUES (1, 1, 9, 'Hydra down', 'playing', 0);",
+        )
+        .unwrap();
+        assert!(conn
+            .execute("UPDATE game_personal SET completion_status = 'endless'", [])
+            .is_err());
+        migrate(&mut conn).unwrap();
+        let row: (i64, i64, String, String, i64) = conn
+            .query_row(
+                "SELECT is_favorite, rating, notes, completion_status, tracking_enabled FROM game_personal WHERE game_id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (1, 9, "Hydra down".into(), "playing".into(), 0));
+        for s in ["unfinished", "endless", "backlog"] {
+            conn.execute("UPDATE game_personal SET completion_status = ?1", [s])
+                .unwrap();
+        }
+        assert!(conn
+            .execute(
+                "UPDATE game_personal SET completion_status = 'nonsense'",
+                []
+            )
+            .is_err());
+        // Deleting the game still removes its personal values.
+        conn.execute_batch("PRAGMA foreign_keys = ON; DELETE FROM games WHERE id = 1;")
+            .unwrap();
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM game_personal", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Globe, ShieldCheck, Download } from "lucide-react";
-import { useT } from "../../i18n";
+import { CheckCircle2, ChevronDown, Download, Globe, ShieldCheck } from "lucide-react";
+import { useT, type TKey } from "../../i18n";
 import { api } from "../../lib/api";
 import { cn } from "../../lib/format";
 import { toast } from "../../stores/toast";
@@ -11,6 +11,9 @@ import { Button } from "../ui/Button";
  * (and at home without Wi-Fi). Tailscale builds an encrypted private network between the
  * two – no port in the router, the PC stays invisible on the internet.
  */
+const STEPS = [1, 2, 3, 4, 5, 6, 7] as const;
+const HELP = [1, 2, 3, 4, 5, 6] as const;
+
 export function TailscaleCard({ running, ip }: { running: boolean; ip: string | null }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
@@ -44,13 +47,41 @@ export function TailscaleCard({ running, ip }: { running: boolean; ip: string | 
           </Button>
         )}
       </div>
-      <ol className="mt-3 list-decimal space-y-1 pl-5 text-xs leading-relaxed text-fg-2">
-        <li>{t("remote.tailscale.step1")}</li>
-        <li>{t("remote.tailscale.step2")}</li>
-        <li>{t("remote.tailscale.step3")}</li>
-        <li>{t("remote.tailscale.step4")}</li>
+      <ol className="mt-4 space-y-2.5">
+        {STEPS.map((n) => {
+          const done = !!ip && (n === 1 || n === 2 || n === 4);
+          return (
+            <li key={n} className="flex gap-3">
+              <span
+                className={cn(
+                  "mt-px flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold",
+                  done ? "bg-success/15 text-success" : "bg-elevated text-fg-2",
+                )}
+              >
+                {done ? <CheckCircle2 className="size-3.5" /> : n}
+              </span>
+              <div className="min-w-0">
+                <p className="text-[12.5px] font-medium">{t(`remote.tailscale.s${n}t` as TKey)}</p>
+                <p className="text-xs leading-relaxed text-fg-2">{t(`remote.tailscale.s${n}d` as TKey)}</p>
+              </div>
+            </li>
+          );
+        })}
       </ol>
-      <p className="mt-2 text-[11px] text-muted">{t("remote.tailscale.note")}</p>
+      <details className="group mt-4 rounded-lg border border-line bg-elevated/40 px-3 py-2">
+        <summary className="flex cursor-pointer list-none items-center gap-2 text-xs font-medium">
+          <ChevronDown className="size-3.5 transition-transform group-open:rotate-180" />
+          {t("remote.tailscale.helpTitle")}
+        </summary>
+        <ul className="mt-2 space-y-1.5 pb-1 text-xs leading-relaxed text-fg-2">
+          {HELP.map((n) => (
+            <li key={n}>
+              <span className="font-medium text-fg">{t(`remote.tailscale.h${n}t` as TKey)}</span> {t(`remote.tailscale.h${n}d` as TKey)}
+            </li>
+          ))}
+        </ul>
+      </details>
+      <p className="mt-3 text-[11px] text-muted">{t("remote.tailscale.note")}</p>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { data } from "../lib/data";
-import type { Collection, GameQuery, GameSummary, NamedItem, PlatformId } from "../types/api";
+import type { Collection, GameQuery, GameSummary, NamedItem, PlatformId, CompletionStatus } from "../types/api";
 import { useSettings } from "./settings";
 
 export type LibraryView =
@@ -20,9 +20,10 @@ export interface LibraryFilters {
   genreIds: number[];
   tagIds: number[];
   playtime: PlaytimeRange;
+  statuses: CompletionStatus[];
 }
 
-export const EMPTY_FILTERS: LibraryFilters = { search: "", platforms: [], genreIds: [], tagIds: [], playtime: "any" };
+export const EMPTY_FILTERS: LibraryFilters = { search: "", platforms: [], genreIds: [], tagIds: [], playtime: "any", statuses: [] };
 
 interface LibraryState {
   view: LibraryView;
@@ -51,6 +52,7 @@ export function buildQuery(view: LibraryView, f: LibraryFilters): GameQuery {
     platforms: f.platforms,
     genreIds: f.genreIds,
     tagIds: f.tagIds,
+    statuses: f.statuses,
     sort: sort.field,
     sortDir: sort.dir,
   };

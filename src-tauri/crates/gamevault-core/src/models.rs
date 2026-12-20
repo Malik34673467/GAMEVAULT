@@ -32,9 +32,15 @@ pub struct NamedItem {
 pub enum CompletionStatus {
     #[default]
     None,
+    /// "Will ich noch spielen".
     Backlog,
+    /// "Noch am Spielen".
     Playing,
+    /// "Noch nicht abgeschlossen" – started, put aside, not finished yet.
+    Unfinished,
     Completed,
+    /// "Abschließen nicht möglich" – endless / multiplayer games without an end.
+    Endless,
     Abandoned,
 }
 
@@ -44,7 +50,9 @@ impl CompletionStatus {
             CompletionStatus::None => "none",
             CompletionStatus::Backlog => "backlog",
             CompletionStatus::Playing => "playing",
+            CompletionStatus::Unfinished => "unfinished",
             CompletionStatus::Completed => "completed",
+            CompletionStatus::Endless => "endless",
             CompletionStatus::Abandoned => "abandoned",
         }
     }
@@ -53,7 +61,9 @@ impl CompletionStatus {
         match s {
             "backlog" => CompletionStatus::Backlog,
             "playing" => CompletionStatus::Playing,
+            "unfinished" => CompletionStatus::Unfinished,
             "completed" => CompletionStatus::Completed,
+            "endless" => CompletionStatus::Endless,
             "abandoned" => CompletionStatus::Abandoned,
             _ => CompletionStatus::None,
         }
@@ -223,6 +233,9 @@ pub struct GameQuery {
     /// Shows Roblox experiences only under the Roblox app (unless searched or filtered for Roblox).
     #[serde(default)]
     pub group_roblox: bool,
+    /// Only games with one of these statuses (empty = all).
+    #[serde(default)]
+    pub statuses: Vec<CompletionStatus>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

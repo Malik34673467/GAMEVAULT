@@ -122,6 +122,7 @@ fn validate(key: &str, value: &Value) -> CoreResult<()> {
         | "sidebarCollapsed"
         | "demoMode"
         | "showPlaytimeOnCards"
+        | "showStatusOnCards"
         | "showPlatformOnCards"
         | "setupCompleted"
         | "trackingEnabled"
@@ -297,6 +298,7 @@ pub fn defaults() -> Map<String, Value> {
         "cardSize": "medium",
         "librarySort": { "field": "title", "dir": "asc" },
         "showPlaytimeOnCards": true,
+        "showStatusOnCards": true,
         "showPlatformOnCards": true,
         "lastPage": { "page": "home" },
         "profileName": "Player",
