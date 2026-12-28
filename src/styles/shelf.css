@@ -1,0 +1,114 @@
+/* The library as a 3D shelf. Each box: spine to the front, cover on its right side. */
+.gv-shelf-row {
+  position: relative;
+  margin-bottom: 26px;
+  background: linear-gradient(180deg, color-mix(in oklab, var(--gv-bg-2-solid) 70%, transparent), color-mix(in oklab, var(--gv-bg-2-solid) 96%, black));
+  border-radius: 10px 10px 0 0;
+  box-shadow: inset 0 14px 30px -14px rgb(0 0 0 / 0.55), inset 14px 0 24px -18px rgb(0 0 0 / 0.5), inset -14px 0 24px -18px rgb(0 0 0 / 0.5);
+}
+.gv-shelf-boxes {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: calc(var(--h) + 34px);
+  padding: 0 14px 0 18px;
+  perspective: 1500px;
+  perspective-origin: 50% 40%;
+  /* Shelves outside the window cost nothing. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto calc(var(--h) + 34px);
+}
+/* The board, with a line of light along its edge. */
+.gv-shelf-row::after {
+  content: "";
+  position: absolute;
+  inset: 100% -8px auto;
+  height: 14px;
+  border-radius: 0 0 8px 8px;
+  background:
+    linear-gradient(90deg, transparent, color-mix(in oklab, var(--gv-accent) 85%, white) 18% 82%, transparent) top / 100% 2px no-repeat,
+    linear-gradient(180deg, color-mix(in oklab, var(--gv-elevated-solid) 82%, white), var(--gv-elevated-solid) 40%, color-mix(in oklab, var(--gv-elevated-solid) 60%, black));
+  box-shadow: 0 14px 22px -8px rgb(0 0 0 / 0.55), 0 -10px 26px -8px color-mix(in oklab, var(--gv-accent) 38%, transparent);
+}
+.gv-box {
+  position: relative;
+  flex: none;
+  width: var(--d);
+  height: calc(var(--h) - var(--cut));
+  transform-style: preserve-3d;
+  transition: width 380ms cubic-bezier(0.25, 0.8, 0.3, 1);
+}
+.gv-box-body {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--d);
+  transform-origin: 0 50%;
+  transform-style: preserve-3d;
+  transition: transform 420ms cubic-bezier(0.25, 0.8, 0.3, 1);
+}
+.gv-box-spine,
+.gv-box-front {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  overflow: hidden;
+  backface-visibility: hidden;
+}
+.gv-box-spine {
+  left: 0;
+  width: var(--d);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 0 9px;
+  border-radius: 3px 2px 2px 3px;
+  background-size: cover;
+  background-position: 12% 50%;
+  box-shadow: inset 1px 0 0 rgb(255 255 255 / 0.18), inset -1px 0 0 rgb(0 0 0 / 0.45);
+}
+.gv-box-title {
+  min-height: 0;
+  max-height: calc(100% - 20px);
+  overflow: hidden;
+  writing-mode: vertical-rl;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: rgb(255 255 255 / 0.95);
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.8);
+}
+.gv-box-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+.gv-box-front {
+  left: var(--d);
+  width: var(--w);
+  transform-origin: 0 50%;
+  transform: rotateY(90deg);
+  border-radius: 0 4px 4px 0;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  /* Only the box that turns needs its cover. */
+  visibility: hidden;
+  transition: visibility 0s 420ms;
+}
+.gv-box-off .gv-box-body { filter: grayscale(0.5) brightness(0.62); }
+.gv-box:hover,
+.gv-box:focus-visible {
+  z-index: 5;
+  width: calc(var(--w) * 0.9 + var(--d) * 0.55 + 10px);
+  outline: none;
+}
+.gv-box:hover .gv-box-body,
+.gv-box:focus-visible .gv-box-body {
+  transform: translate3d(5px, -9px, 12px) rotateY(-59deg);
+  filter: none;
+}
+.gv-box:hover .gv-box-front,
+.gv-box:focus-visible .gv-box-front {
+  visibility: visible;
+  transition-delay: 0s;
+}
+.gv-box:focus-visible .gv-box-front { box-shadow: inset 0 0 0 3px var(--gv-accent); }
+
+.gv-cv-row { content-visibility: auto; contain-intrinsic-size: auto 118px; }

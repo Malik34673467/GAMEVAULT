@@ -1,19 +1,25 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { AlertOctagon, Download, FlaskConical, FolderOpen } from "lucide-react";
 import { currentLanguage, detectLanguage, translate, useT } from "./i18n";
-import { api, fileUrl, hasBackend, onEvent } from "./lib/api";
+import { api, hasBackend, onEvent } from "./lib/api";
+import { useLogo } from "./lib/logo";
 import { applyColors } from "./lib/look";
 import { data } from "./lib/data";
+import { takeGreeting } from "./lib/seasons";
+import { introPlayed, useIntro } from "./stores/intro";
 import { useLibrary } from "./stores/library";
 import { useNav } from "./stores/nav";
 import { useNotifications } from "./stores/notifications";
-import { useSettings } from "./stores/settings";
+import { DEFAULT_SETTINGS, useSettings } from "./stores/settings";
 import { toast } from "./stores/toast";
+import { useTour } from "./stores/tour";
 import { useTracking } from "./stores/tracking";
 import { useUpdate } from "./stores/update";
+import { useYear } from "./stores/year";
 import { SetupWizard } from "./components/setup/SetupWizard";
 import type { AppInfo, PageState, UpdateInfo, UpdateProgress } from "./types/api";
 import { DialogHost } from "./components/games/DialogHost";
+import { Backdrop } from "./components/layout/Backdrop";
 import { RemoteHost } from "./components/layout/RemoteHost";
 import { Sidebar } from "./components/layout/Sidebar";
 import { TopBar } from "./components/layout/TopBar";
@@ -38,14 +44,29 @@ const AutomationPage = lazy(() => import("./pages/AutomationPage").then((m) => (
 const DownloadsPage = lazy(() => import("./pages/DownloadsPage").then((m) => ({ default: m.DownloadsPage })));
 const RemotePage = lazy(() => import("./pages/RemotePage").then((m) => ({ default: m.RemotePage })));
 const MirrorPage = lazy(() => import("./pages/MirrorPage").then((m) => ({ default: m.MirrorPage })));
+const YearReview = lazy(() => import("./components/year/YearReview").then((m) => ({ default: m.YearReview })));
 const StoragePage = lazy(() => import("./pages/StoragePage").then((m) => ({ default: m.StoragePage })));
 import { BackupList, useBackups } from "./components/insights/Backups";
-import logo from "./assets/logo-mark.svg";
+
+import { MomentsHost } from "./components/moments/MomentsHost";
+import { SeasonLayer } from "./components/moments/SeasonLayer";
+import { SecretsHost } from "./components/secrets/SecretsHost";
+import { Tour } from "./components/tour/Tour";
+import { Intro } from "./components/vault/Intro";
+import { UpdateOverlay } from "./components/vault/UpdateOverlay";
+import { introWanted, motionReduced, rememberIntro } from "./lib/vault";
 
 type Boot = { state: "loading" } | { state: "ready" } | { state: "failed"; info: AppInfo | null; technical: string };
 
+/** Outside of components: always the language of this moment. */
+const say = (key: string, params?: Record<string, string | number>) => translate(currentLanguage(), key, params);
+
 export default function App() {
   const [boot, setBoot] = useState<Boot>({ state: "loading" });
+  const [intro, setIntro] = useState(() => introWanted() && !motionReduced());
+  const again = useIntro((s) => s.again);
+  /** Shown under the vault door: right after an update, or on New Year and Halloween. */
+  const [caption, setCaption] = useState<string | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -60,6 +81,25 @@ export default function App() {
         await settings.set("language", detectLanguage()).catch(() => undefined);
       }
       const v = useSettings.getState().values;
+      // The very first start on this PC: the tour comes after the setup. Never for others.
+      if (v.lastVersion == null && !v.setupCompleted && v.tourState === "none") {
+        const games = await api.overview().catch(() => null);
+        if (games?.totalGames === 0) void settings.set("tourState", "pending").catch(() => undefined);
+      }
+      if (v.lastVersion !== info.version) {
+        // Not on a brand-new installation: there is nothing to compare with yet.
+        if (v.setupCompleted && !v.reducedMotion) {
+          setCaption(say("update.screen.welcome", { version: info.version }));
+          setIntro(true);
+        }
+        void settings.set("lastVersion", info.version).catch(() => undefined);
+      } else if (!v.introAnimation || v.reducedMotion) {
+        setIntro(false);
+      } else {
+        const greeting = takeGreeting(v.season);
+        const name = v.profileName === DEFAULT_SETTINGS.profileName ? "" : `, ${v.profileName}`;
+        if (greeting) setCaption(say(`moments.greeting.${greeting}`, { name }));
+      }
       await restorePage(v.startPage === "home" ? { page: "home" } : v.startPage === "library" ? { page: "library" } : v.lastPage);
       setBoot({ state: "ready" });
       // Non-blocking: secondary data loads after the first paint.
@@ -79,15 +119,26 @@ export default function App() {
 
   useAppearance();
 
-  if (boot.state === "loading") return <Splash />;
   if (boot.state === "failed") return <StartupError info={boot.info} technical={boot.technical} />;
-  return <Shell />;
+  return (
+    <>
+      {boot.state === "ready" ? <Shell intro={intro} /> : !intro && <Splash />}
+      {intro && (
+        <Intro
+          ready={boot.state === "ready"}
+          hold={caption ? 1500 : 0}
+          caption={caption && <span className="text-[26px] font-bold tracking-tight">{caption}</span>}
+          onDone={() => setIntro(false)}
+        />
+      )}
+      {again && !intro && <Intro ready onDone={introPlayed} />}
+    </>
+  );
 }
 
 /** Reacts to background jobs: refreshed library, restore result, backup errors. */
 async function watchBackground() {
   if (!hasBackend) return;
-  const t = (k: string, p?: Record<string, string | number>) => translate(currentLanguage(), k, p);
   let timer: ReturnType<typeof setTimeout> | undefined;
   await onEvent("gv://library-changed", () => {
     clearTimeout(timer);
@@ -96,7 +147,9 @@ async function watchBackground() {
       void useLibrary.getState().reloadMeta();
     }, 400);
   });
-  await onEvent<string>("gv://backup-failed", () => toast.warning(t("backups.autoFailed")));
+  await onEvent("gv://mods-changed", () => useLibrary.getState().bump());
+  await onEvent("gv://notifications-changed", () => void useNotifications.getState().reload());
+  await onEvent<string>("gv://backup-failed", () => toast.warning(say("backups.autoFailed")));
   // Tray menu and background update checks.
   await onEvent<string>("gv://navigate", (page) => {
     if (page === "library" || page === "statistics") useNav.getState().navigate(page);
@@ -105,15 +158,18 @@ async function watchBackground() {
   await onEvent<UpdateInfo>("gv://update-available", (info) =>
     useUpdate.setState({ available: info, lastResult: "available", dismissed: false }),
   );
-  await onEvent<string>("gv://update-installing", () =>
-    useUpdate.setState({ installing: true, progress: { downloaded: 0, total: null } }),
+  await onEvent<string>("gv://update-installing", (version) =>
+    useUpdate.setState({ installing: true, installingVersion: version, progress: { downloaded: 0, total: null } }),
   );
   await onEvent<UpdateProgress>("gv://update-progress", (p) => useUpdate.setState({ progress: p }));
-  await onEvent("gv://update-failed", (error) => useUpdate.setState({ installing: false, progress: null, error }));
+  await onEvent("gv://update-failed", (error) => {
+    useUpdate.setState({ installing: false, progress: null, error });
+    toast.error(say("update.failed"));
+  });
   try {
     const o = await api.backupsOverview();
-    if (o.lastRestore?.ok) toast.success(t("backups.restored"));
-    else if (o.lastRestore) toast.error(t("backups.restoreFailed"));
+    if (o.lastRestore?.ok) toast.success(say("backups.restored"));
+    else if (o.lastRestore) toast.error(say("backups.restoreFailed"));
   } catch {
     /* backups are optional */
   }
@@ -159,11 +215,20 @@ function useAppearance() {
   useEffect(() => {
     document.documentElement.dataset.reducedMotion = String(reduced);
   }, [reduced]);
+  const loaded = useSettings((s) => s.loaded);
+  const introOn = useSettings((s) => s.values.introAnimation);
+  useEffect(() => {
+    if (loaded) rememberIntro(introOn && !reduced);
+  }, [loaded, introOn, reduced]);
   const scale = useSettings((s) => s.values.uiScale);
   useEffect(() => {
     // Scales the whole interface (text, icons, spacing) like browser zoom.
     (document.documentElement.style as CSSStyleDeclaration & { zoom: string }).zoom = scale && scale !== 100 ? String(scale / 100) : "";
   }, [scale]);
+  const font = useSettings((s) => s.values.uiFont);
+  useEffect(() => {
+    document.documentElement.dataset.font = font;
+  }, [font]);
   const density = useSettings((s) => s.values.uiDensity);
   useEffect(() => {
     document.documentElement.dataset.density = density;
@@ -189,22 +254,15 @@ function useAppearance() {
   }, [lang]);
 }
 
-/** Own background picture behind the whole app (Settings → Appearance). */
-function Backdrop() {
-  const bg = useSettings((s) => s.values.uiBackground);
-  const blur = useSettings((s) => s.values.uiBackgroundBlur);
-  const url = fileUrl(bg);
-  if (!url) return null;
-  return <div aria-hidden className="gv-backdrop" data-blur={String(blur)} style={{ backgroundImage: `url("${url.replace(/"/g, "%22")}")` }} />;
-}
-
-function Shell() {
+function Shell({ intro }: { intro: boolean }) {
   const t = useT();
   const current = useNav((s) => s.current);
   const demo = useSettings((s) => s.values.demoMode);
   const setupCompleted = useSettings((s) => s.values.setupCompleted);
   const setSetting = useSettings((s) => s.set);
   const update = useUpdate();
+  const yearOpen = useYear((s) => s.year != null);
+  const touring = useTour((s) => s.step != null);
   const scroller = useRef<HTMLDivElement>(null);
   const pageKey = `${current.page}:${current.gameId ?? ""}`;
 
@@ -215,8 +273,9 @@ function Shell() {
   }, [demo]);
 
   useEffect(() => {
-    scroller.current?.scrollTo({ top: 0 });
-  }, [pageKey]);
+    // The library goes back to where it was (see useScrollMemory).
+    if (current.page !== "library") scroller.current?.scrollTo({ top: 0 });
+  }, [pageKey, current.page]);
 
   // Block the browser's own context menu outside of text fields (desktop feel).
   useEffect(() => {
@@ -251,8 +310,10 @@ function Shell() {
   }
 
   return (
-    <div className="flex h-full bg-bg text-fg">
+    // The page colour comes from <body>, so pictures and seasons can lie in between.
+    <div className="flex h-full text-fg">
       <Backdrop />
+      <SeasonLayer />
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar />
@@ -268,13 +329,7 @@ function Shell() {
         {update.available && !update.dismissed && (
           <div className="flex items-center gap-3 border-b border-accent/25 bg-accent/10 px-6 py-2 text-[13px]">
             <Download className="size-4 shrink-0 text-accent" />
-            <span className="flex-1">
-              {update.installing
-                ? update.progress?.total
-                  ? t("update.downloading", { percent: Math.round((update.progress.downloaded / update.progress.total) * 100) })
-                  : t("update.installing")
-                : t("update.banner", { version: update.available.version })}
-            </span>
+            <span className="flex-1">{t("update.banner", { version: update.available.version })}</span>
             {!update.installing && (
               <>
                 <button type="button" onClick={update.dismiss} className="text-fg-2 hover:text-fg">
@@ -302,12 +357,22 @@ function Shell() {
       <DialogHost />
       <RemoteHost />
       {!setupCompleted && !demo && <SetupWizard />}
+      {yearOpen && (
+        <Suspense fallback={null}>
+          <YearReview />
+        </Suspense>
+      )}
+      <MomentsHost quiet={intro || !setupCompleted || touring} />
+      <SecretsHost />
+      <Tour ready={!intro && setupCompleted && !demo} />
+      <UpdateOverlay />
       <Toasts />
     </div>
   );
 }
 
 function Splash() {
+  const logo = useLogo();
   return (
     <div className="flex h-full items-center justify-center bg-bg">
       <img src={logo} alt="GAMEVAULT" className="size-14 animate-pulse rounded-2xl" />

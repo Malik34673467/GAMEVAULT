@@ -90,6 +90,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "more_statuses",
         sql: include_str!("../../migrations/0015_more_statuses.sql"),
     },
+    Migration {
+        version: 16,
+        name: "one_zero",
+        sql: include_str!("../../migrations/0016_one_zero.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {
@@ -267,6 +272,45 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM game_personal", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn one_zero_does_not_celebrate_what_was_reached_before() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate_with(&mut conn, &MIGRATIONS[..15]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO games(id, title, sort_title, platform_id) VALUES
+               (1, 'Tracked', 'tracked', 'manual'), (2, 'Steam hours', 'steam hours', 'steam'),
+               (3, 'Finished', 'finished', 'manual'), (4, 'Perfect', 'perfect', 'steam'),
+               (5, 'Just started', 'just started', 'manual');
+             INSERT INTO game_sessions(game_id, started_at, ended_at, duration_seconds, status) VALUES
+               (1, '2026-01-01T10:00:00.000Z', '2026-01-04T10:00:00.000Z', 259200, 'completed'),
+               (1, '2026-02-01T10:00:00.000Z', '2026-02-03T10:00:00.000Z', 172800, 'completed'),
+               (5, '2026-02-01T10:00:00.000Z', '2026-02-01T11:00:00.000Z', 3600, 'completed');
+             INSERT INTO external_playtime(game_id, source, minutes) VALUES (2, 'steam', 6000);
+             INSERT INTO game_personal(game_id, completion_status) VALUES (3, 'completed'), (5, 'playing');
+             INSERT INTO achievements(game_id, api_name, title, unlocked) VALUES
+               (4, 'a', 'A', 1), (4, 'b', 'B', 1), (5, 'a', 'A', 1), (5, 'b', 'B', 0);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let mut st = conn
+            .prepare("SELECT game_id, kind, shown FROM game_milestones ORDER BY game_id")
+            .unwrap();
+        let rows: Vec<(i64, String, i64)> = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (1, "hours100".into(), 1),
+                (2, "hours100".into(), 1),
+                (3, "completed".into(), 1),
+                (4, "perfect".into(), 1)
+            ]
+        );
     }
 
     #[test]

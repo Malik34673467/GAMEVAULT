@@ -78,7 +78,17 @@ class MainActivity : Activity() {
             showMain()
             openFromIntent(intent)
         }
+        // Only at a real start, not after turning the phone or from a notification.
+        if (savedInstanceState == null && link == null && intent?.getStringExtra("open") == null) com.gamevault.remote.ui.VaultIntro.atStart(this)
     }
+
+    /** Full-screen update animation; a failed update shows its reason on the update page. */
+    private val updateWatch: () -> Unit = {
+        com.gamevault.remote.ui.UpdateOverlay.sync(this)
+        if (Updater.phase == Updater.Phase.FAILED && updating && pairScreen == null && page !is com.gamevault.remote.ui.UpdateScreen) openPage(com.gamevault.remote.ui.UpdateScreen(this))
+        updating = Updater.phase == Updater.Phase.DOWNLOADING || Updater.phase == Updater.Phase.INSTALLING
+    }
+    private var updating = false
 
     private fun openFromIntent(i: Intent?) {
         when (i?.getStringExtra("open")) {
@@ -151,6 +161,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        Updater.listen(updateWatch)
+        updateWatch()
         // Unpaired while the app was in the background: go straight to "pair".
         if (App.instance.store.credentials == null && pairScreen == null) { showPairing(); return }
         App.instance.client.kick()
@@ -180,6 +192,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        Updater.unlisten(updateWatch)
         current?.hide()
     }
 
@@ -333,6 +346,7 @@ class MainActivity : Activity() {
         current = null
         page = null
         showMain()
+        com.gamevault.remote.widget.WidgetHub.draw(this)
         openPage(com.gamevault.remote.ui.DesignScreen(this))
     }
 

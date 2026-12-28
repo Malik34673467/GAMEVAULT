@@ -27,6 +27,8 @@ use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
 
+use super::guard::{Guard, Refusal};
+
 /// A phone that proved who it is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AuthedDevice {
@@ -80,6 +82,8 @@ pub struct Hub {
     conns: Mutex<HashMap<u64, Conn>>,
     pending: Mutex<HashMap<u64, oneshot::Sender<bool>>>,
     next: AtomicU64,
+    /// Against guessing and flooding.
+    pub guard: Arc<Guard>,
 }
 
 pub const PAIR_WAIT: Duration = Duration::from_secs(90);
@@ -235,17 +239,34 @@ pub async fn run(
     mut shutdown: watch::Receiver<bool>,
 ) {
     let acceptor = TlsAcceptor::from(tls);
+    let guard = hub.guard.clone();
     loop {
         tokio::select! {
             r = listener.accept() => {
-                let Ok((stream, addr)) = r else { continue };
+                let Ok((stream, addr)) = r else {
+                    // E.g. no more file handles: do not spin.
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    continue;
+                };
+                // Refused before any of the caller's data is read.
+                let permit = match guard.enter(addr.ip()) {
+                    Ok(p) => p,
+                    Err(why) => {
+                        if why == Refusal::NotLocal {
+                            log::warn!("remote: refused {} (not from the own network)", addr.ip());
+                        }
+                        continue;
+                    }
+                };
+                let guard = guard.clone();
                 let _ = stream.set_nodelay(true);
                 let acceptor = acceptor.clone();
                 let backend = backend.clone();
                 let hub = hub.clone();
                 let waiters = pair_waiters.clone();
                 tokio::spawn(async move {
-                    if let Err(e) = connection(stream, addr, acceptor, backend, hub, waiters).await {
+                    let _permit = permit;
+                    if let Err(e) = connection(stream, addr, acceptor, backend, hub, waiters, guard).await {
                         log::info!("remote connection from {} ended: {e}", addr.ip());
                     }
                 });
@@ -266,7 +287,8 @@ pub async fn discovery(socket: UdpSocket, reply: Vec<u8>, mut shutdown: watch::R
         tokio::select! {
             r = socket.recv_from(&mut buf) => {
                 if let Ok((n, from)) = r {
-                    if &buf[..n.min(10)] == b"GVDISCOVER" {
+                    // Never answers the open internet.
+                    if &buf[..n.min(10)] == b"GVDISCOVER" && super::guard::is_own_network(from.ip()) {
                         let _ = socket.send_to(&reply, from).await;
                     }
                 }
@@ -306,8 +328,14 @@ async fn connection(
     backend: Arc<dyn Backend>,
     hub: Arc<Hub>,
     waiters: Arc<PairWaiters>,
+    guard: Arc<Guard>,
 ) -> Result<(), String> {
     let ip = addr.ip().to_string();
+    let wrong = |what: &str| {
+        if guard.failed(addr.ip()) {
+            log::warn!("remote: too many wrong logins from {ip} ({what}) – locked for a while");
+        }
+    };
     let tls = tokio::time::timeout(Duration::from_secs(10), acceptor.accept(stream))
         .await
         .map_err(|_| "tls timeout")?
@@ -344,16 +372,21 @@ async fn connection(
     let Some(Ok(Message::Text(text))) = first else {
         return Err("closed before hello".into());
     };
-    let msg: Value = serde_json::from_str(text.as_str()).map_err(|_| "bad json")?;
+    let msg: Value = serde_json::from_str(text.as_str()).map_err(|_| {
+        wrong("no login message");
+        "bad json"
+    })?;
     let s = |k: &str| msg.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let device = match s("t").as_str() {
         "hello" => match backend.authenticate(&s("device"), &s("token"), &ip) {
             Some(d) => {
+                guard.succeeded(addr.ip());
                 log::info!("remote: {} connected from {ip}", d.name);
                 send(json!({ "t": "welcome", "d": backend.welcome(&d) })).await;
                 d
             }
             None => {
+                wrong("unknown device");
                 send(json!({ "t": "denied", "reason": "unknown_device" })).await;
                 let _ = tx.send(Message::Close(None)).await;
                 drop(tx);
@@ -370,6 +403,9 @@ async fn connection(
             let req = match backend.pair_begin(&s("code"), &phone, &ip) {
                 Ok(r) => r,
                 Err(reason) => {
+                    if reason == "wrong_code" {
+                        wrong("pairing code");
+                    }
                     send(json!({ "t": "denied", "reason": reason })).await;
                     let _ = tx.send(Message::Close(None)).await;
                     drop(tx);
@@ -392,13 +428,17 @@ async fn connection(
                 return Err("pairing not allowed".into());
             }
             let (d, token) = backend.pair_finish(&phone, &ip)?;
+            guard.succeeded(addr.ip());
             send(
                 json!({ "t": "paired", "device": d.id, "token": token, "d": backend.welcome(&d) }),
             )
             .await;
             d
         }
-        _ => return Err("expected hello".into()),
+        _ => {
+            wrong("no login message");
+            return Err("expected hello".into());
+        }
     };
 
     let conn_id = hub.id();
@@ -789,5 +829,45 @@ pub mod tests {
         })
         .await;
         assert!(end.is_ok(), "connection closed after removal");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn guessing_locks_the_address() {
+        let id = crate::remote::tls::generate().unwrap();
+        let fp = id.fingerprint();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hub = Hub::new();
+        let waiters = Arc::new(PairWaiters::default());
+        let backend = Arc::new(TestBackend {
+            hub: hub.clone(),
+            waiters: waiters.clone(),
+            frames: Mutex::new(vec![]),
+            devices: Mutex::new(vec![]),
+        });
+        let (_stop, rx) = watch::channel(false);
+        tokio::spawn(run(
+            listener,
+            id.server_config().unwrap(),
+            backend,
+            hub,
+            waiters,
+            rx,
+        ));
+        for i in 0..super::super::guard::MAX_FAILS {
+            let mut ws = connect(port, &fp)
+                .await
+                .unwrap_or_else(|e| panic!("try {i}: {e}"));
+            send(
+                &mut ws,
+                json!({ "t": "hello", "device": "dev1", "token": format!("guess{i}") }),
+            )
+            .await;
+            assert_eq!(recv(&mut ws).await["reason"], "unknown_device");
+        }
+        assert!(
+            connect(port, &fp).await.is_err(),
+            "after too many guesses nothing is answered any more"
+        );
     }
 }

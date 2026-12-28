@@ -61,8 +61,11 @@ Regeln:
   *und* beim Start geprüft. Nur `.exe`-Dateien.
 - Eigene Bilder werden in den App-Ordner **kopiert** (Original bleibt), Typ per Datei-Header geprüft,
   max. 25 MB. Gelöscht werden nur Dateien innerhalb des Artwork-Ordners.
-- Asset-Protokoll ist auf `$APPDATA/artwork/**` beschränkt, CSP ist gesetzt.
-- Keine Telemetrie, kein Konto, keine Netzwerkzugriffe in Phase 1/2.
+- Asset-Protokoll ist auf `$APPDATA/artwork/**` und `$APPDATA/thumbs/**` beschränkt, CSP ist gesetzt.
+- Keine Telemetrie, kein Konto. Netzwerk nur für Bilder/Metadaten (abschaltbar), Steam-API (eigener Schlüssel im Windows-
+  Anmeldeinformationsspeicher), Update-Prüfung, eigene Downloads und Remote.
+- Remote: TLS mit Zertifikat-Pinning, nur eigene Netze, Login-Bremse und Verbindungslimit (`src/remote/guard.rs`).
+- GitHub Actions sind auf Commits festgesetzt; `security.yml` prüft wöchentlich mit `npm audit` und `cargo audit`.
 
 ## Tests
 
@@ -86,6 +89,24 @@ Speicher-Backend (`mockBackend.ts`), oben steht „Browser-Vorschau“. Nur für
 Die Zuordnung (`match_process`) ist eine reine Funktion und vollständig getestet:
 manueller Prozessname > Ausschlussliste > exakte Startdatei > längster Installationsordner.
 Ordner müssen mindestens drei Ebenen tief sein (nie ein Laufwerk oder `D:\Games` als Ganzes).
+
+## Bausteine aus 1.0.0
+
+| Thema | Oberfläche | Rust |
+|---|---|---|
+| Mods sofort erkennen, „Gemoddet“ | `pages/ModsPage.tsx` | `services/mod_watch.rs`, `src/mods_background.rs` |
+| Tresortür (Start, Update, Willkommen) | `components/vault/*`, `lib/vault.ts` | `updater.rs` |
+| Spielstart, Abspann, Meilensteine | `stores/moments.ts`, `components/moments/*` | `services/moments.rs`, `src/extras_cmds.rs` |
+| Jahreszeiten | `lib/seasons.ts`, `lib/seasonScenes.ts` | – |
+| Jahresrückblick | `components/year/*`, `lib/yearPicture.ts` | `services/year.rs` |
+| Durchspielzeit, Reihen, Regal, Zufallswahl | `components/games/{BeatTimeCard,SeriesView,GameShelf,PickGame}.tsx` | `services/library.rs`, `services/series.rs` |
+| Hintergrund, Designs | `components/settings/{LookParts,Designs}.tsx` | `services/designs.rs` |
+| App-Symbol | `lib/logo.ts` | `src/app_icon.rs` (Bilder: `scripts/app-icons.py`) |
+| Discord | `components/settings/Discord.tsx` | `services/discord.rs`, `src/discord.rs` |
+| Tour und Extras | `stores/{tour,secrets}.ts`, `components/{tour,secrets}/*` | – |
+
+Browser-Vorschau mit Beispieldaten: `http://localhost:1420/?seed`, dazu z. B. `&update`, `&welcome`, `&intro`,
+`&season=halloween`, `&party=perfect`. Ohne `?seed` verhält sie sich wie eine neue Installation.
 
 ## Releases
 

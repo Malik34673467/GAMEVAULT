@@ -1,5 +1,63 @@
 # Changelog
 
+## 1.0.0 – Der Tresor geht auf (2026-12-28)
+
+### Das Wichtigste
+
+- **Mods sofort erkannt:** GAMEVAULT sieht neue Mods, sobald sie im Spielordner liegen: live auf der Mods-Seite, nach
+  jedem Spielen und alle paar Minuten im Hintergrund. Neue Mod-Ordner werden von selbst übernommen. Auch Mods **zwischen
+  den Spieldateien** werden gefunden, zum Beispiel die PSARC-Dateien von Ghost of Tsushima, DLL- und ASI-Mods neben der
+  Spiel-`.exe`, Bethesda-Plugins und Unreal-Paks. Ist sich GAMEVAULT nicht sicher, fragt es einmal „Ist das eine Mod?“.
+  Spiele mit aktiven Mods tragen das Schild **„Gemoddet“** (Karten, Liste, Spielseite), neue Mods zusätzlich „Neu“.
+- **Tresortür-Animation:** Beim Start dreht sich das Rad und die Tür geht auf (ein Klick überspringt sie). Updates laufen
+  in einem eigenen Vollbild mit Fortschritt und einer Liste, was neu ist – und danach begrüßt dich die neue Version.
+- **Jahresrückblick:** Dein Spielejahr als Geschichte: Stunden, Spiel des Jahres, Rekorde, Lieblingszeit, Erfolge. Am Ende
+  gibt es ein Bild zum Speichern oder direkt Einfügen in Discord und WhatsApp. Zu finden unter Statistiken und vom
+  20. Dezember bis 10. Januar auch auf der Startseite.
+- **Neues in der Bibliothek:** „Was soll ich spielen?“ lost ein Spiel aus, die **Durchspielzeit** zeigt, wie viel noch
+  fehlt, **Spielreihen** sammeln alle Teile mit deinem Fortschritt, und das **Spieleregal** zeigt deine Spiele als Hüllen
+  in 3D. Außerdem merkt sich die Bibliothek, wie weit du gescrollt hast.
+- **Besondere Momente:** Beim Start eines Spiels erscheint groß sein Cover, bis es läuft. Danach gibt es einen Abspann mit
+  Spielzeit, neuen Erfolgen und Bildern der Runde. 100 Stunden, ein abgeschlossenes Spiel und alle Erfolge werden gefeiert.
+- **Mehr eigenes Aussehen:** Videos als Hintergrund, 8 Schriftarten, das App-Symbol in 10 Farben, Schnee, Feuerwerk und
+  Fledermäuse passend zur Jahreszeit – und dein ganzes Design als Datei zum Verschicken.
+
+Alle Animationen lassen sich einzeln abschalten: Einstellungen → **Animationen & Tipps**.
+
+### Weitere Neuerungen
+
+- **Minecraft – zwei Knöpfe:** „Profil starten“ startet genau dieses Profil, „Nur Launcher öffnen“ öffnet nur den Launcher.
+- **Discord-Status:** Zeigt in Discord Spiel, Cover und Spielzeit. Dafür brauchst du einmalig eine eigene, kostenlose
+  Application ID; die Anleitung steht unter Einstellungen → Spielen → Discord. Ohne sie bleibt die Funktion aus.
+- **Einführungstour** für neue Installationen, jederzeit überspringbar. Wer GAMEVAULT schon hat, bekommt sie nicht
+  ungefragt; unter Einstellungen → Animationen & Tipps lässt sie sich starten.
+- **Lade-Tipps:** kurze Tipps bei den Animationen – auch eigene.
+- **Geheime Extras:** Es sind fünf. Mehr wird nicht verraten.
+
+### Handy (GAMEVAULT Remote)
+
+- **Widget für den Startbildschirm:** zeigt, ob dein PC an ist, was gerade läuft und wie warm er ist. Antippen öffnet die
+  App. Hinzufügen geht unter Mehr → Widget oder über den Startbildschirm.
+- **Tresor-Animation** beim Öffnen der App und ein neuer Update-Bildschirm mit Fortschritt und „Das ist neu“.
+
+### Sicherheit
+
+- **Remote gegen Raten geschützt:** Nach 8 falschen Anmeldungen ist eine Adresse erst 5 Minuten, dann immer länger
+  gesperrt. Die Zahl offener Verbindungen ist begrenzt. Öffnest du am PC „Handy koppeln“, beginnt jedes Gerät neu.
+- **Nur eigene Netze:** Der Remote-Dienst antwortet nur noch Geräten aus dem Heimnetz, per Kabel oder über Tailscale –
+  auch dann, wenn jemand am Router einen Port öffnet.
+- **Bausteine aktualisiert und festgesetzt:** neue ZIP-Bibliothek; GitHub baut nur noch mit fest vorgegebenen Versionen
+  fremder Bausteine und sucht jede Woche nach bekannten Sicherheitslücken.
+- **Designs von anderen** können nur Aussehen ändern: Es zählen ausschließlich bekannte Einstellungen, Bilder werden am
+  Inhalt geprüft und in der Größe begrenzt.
+
+### Behoben
+
+- Menüs, Tooltips und Scroll-Stellen saßen falsch, wenn die Oberfläche nicht auf 100 % stand.
+- Ein ungültiges Hintergrundbild löschte das bisherige.
+- Das Status-Schild auf den Karten war oft abgeschnitten.
+- Die Datenbank wird auf Version 16 gebracht. Vorher legt GAMEVAULT wie immer eine Kopie an.
+
 ## 0.9.8 – Mehr Spiel-Status, Galerie beim Spiel, Minecraft-Profile direkt starten (2026-12-20)
 
 - **Neue Spiel-Status:** „Noch nicht abgeschlossen“ und „Abschließen nicht möglich“ (z. B. Multiplayer- oder

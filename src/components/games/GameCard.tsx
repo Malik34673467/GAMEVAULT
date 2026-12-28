@@ -1,9 +1,10 @@
 import { memo } from "react";
-import { Download, Heart, Play } from "lucide-react";
+import { Download, Heart, Play, Puzzle } from "lucide-react";
 import { useLanguage, useT } from "../../i18n";
 import { formatPlaytime, cn } from "../../lib/format";
 import { canInstall, gameMenuItems, installGame, launchGame, toggleFavorite } from "../../lib/gameActions";
 import { useMenu } from "../ui/Menu";
+import { openMods } from "../../stores/modsPage";
 import { useNav } from "../../stores/nav";
 import { useSettings } from "../../stores/settings";
 import { useIsRunning } from "../../stores/tracking";
@@ -22,6 +23,7 @@ export const GameCard = memo(function GameCard({ game, collectionId }: { game: G
 
   return (
     <div
+      data-game={game.id}
       className="gv-cv group relative"
       onContextMenu={(e) => {
         e.preventDefault();
@@ -37,7 +39,7 @@ export const GameCard = memo(function GameCard({ game, collectionId }: { game: G
           aria-label={game.title}
         >
           <div className={cn("relative", !game.isInstalled && "opacity-60 grayscale-[35%] transition group-hover:opacity-90 group-hover:grayscale-0")}>
-            <GameCover title={game.title} path={game.coverPath} banner={game.bannerPath} className="ring-1 ring-white/5" />
+            <GameCover title={game.title} path={game.coverPath} banner={game.bannerPath} pillOnTop={showStatus} pillBelow={game.modsActive > 0} className="ring-1 ring-white/5" />
             <div className="pointer-events-none absolute inset-0 rounded-xl bg-gradient-to-t from-black/55 via-transparent to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
           </div>
         </button>
@@ -73,16 +75,29 @@ export const GameCard = memo(function GameCard({ game, collectionId }: { game: G
         {showStatus && (
           <div
             className={cn(
-              "absolute top-2 left-2 max-w-[calc(100%-3.5rem)] transition-opacity duration-150",
+              "absolute top-2 left-2 transition-[opacity,max-width] duration-150",
+              // The whole word is readable; it only makes room when the heart shows up.
+              game.isFavorite ? "max-w-[calc(100%-3.5rem)]" : "max-w-[calc(100%-1rem)] group-hover:max-w-[calc(100%-3.5rem)]",
               game.completionStatus === "none" && "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
             )}
           >
             <StatusPill
               status={game.completionStatus}
-              title={t("completion.change")}
+              title={game.completionStatus === "none" ? t("completion.change") : `${t(`completion.${game.completionStatus}`)} · ${t("completion.change")}`}
               onClick={(e) => openStatusMenu(e, game.id, game.completionStatus)}
             />
           </div>
+        )}
+        {game.modsActive > 0 && (
+          <button
+            type="button"
+            onClick={() => openMods(game.id)}
+            title={t("status.modsActive", { n: game.modsActive })}
+            className="absolute right-2 bottom-2.5 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[11px] leading-4 font-medium text-white backdrop-blur-sm transition hover:bg-black/80"
+          >
+            <Puzzle className="size-3 text-accent-2" />
+            {t("status.modded")}
+          </button>
         )}
         <button
           type="button"

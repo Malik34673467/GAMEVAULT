@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { ArrowDown, ArrowUp, Heart } from "lucide-react";
+import { ArrowDown, ArrowUp, Heart, Puzzle } from "lucide-react";
 import { useLanguage, useT, type TKey } from "../../i18n";
 import { cn, formatPlaytime, formatRelative } from "../../lib/format";
 import { gameMenuItems, launchGame } from "../../lib/gameActions";
@@ -18,7 +18,11 @@ export function GameGrid({ games, collectionId }: { games: GameSummary[]; collec
   return (
     <div
       className="grid gap-x-5 gap-y-6"
-      style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${minWidth[size]}px, 1fr))` }}
+      style={{
+        gridTemplateColumns: `repeat(auto-fill, minmax(${minWidth[size]}px, 1fr))`,
+        // Close to the real height, so the scroll bar does not jump while cards appear.
+        ["--gv-card-h" as string]: `${Math.round(minWidth[size] * 1.62 + 52)}px`,
+      }}
     >
       {games.map((g) => (
         <GameCard key={g.id} game={g} collectionId={collectionId} />
@@ -83,6 +87,7 @@ const ListRow = memo(function ListRow({ game, collectionId }: { game: GameSummar
   return (
     <div
       role="row"
+      data-game={game.id}
       tabIndex={0}
       onClick={() => navigate("game", game.id)}
       onDoubleClick={() => game.isInstalled && void launchGame(game)}
@@ -99,6 +104,11 @@ const ListRow = memo(function ListRow({ game, collectionId }: { game: GameSummar
       <div className="flex min-w-0 flex-[3] items-center gap-2 font-medium">
         <span className="truncate">{game.title}</span>
         {game.isFavorite && <Heart className="size-3.5 shrink-0 fill-[#ff6b8b] text-[#ff6b8b]" aria-label={t("status.favorite")} />}
+        {game.modsActive > 0 && (
+          <span title={t("status.modsActive", { n: game.modsActive })} className="shrink-0 text-accent-2">
+            <Puzzle className="size-3.5" aria-label={t("status.modded")} />
+          </span>
+        )}
       </div>
       <div className="w-36 truncate text-fg-2">{t(`platforms.${game.platformId}`)}</div>
       <div className="w-36">

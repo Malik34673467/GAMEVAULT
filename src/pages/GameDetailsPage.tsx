@@ -11,6 +11,7 @@ import {
   MoreHorizontal,
   Play,
   Plus,
+  Puzzle,
   Star,
   Trash2,
   Wallpaper,
@@ -25,11 +26,14 @@ import { canInstall, installGame, launchGame, openGameFolder, toggleFavorite } f
 import { openMenuAt, type MenuItem } from "../components/ui/Menu";
 import { openDialog } from "../stores/dialogs";
 import { useLibrary } from "../stores/library";
+import { openMods } from "../stores/modsPage";
 import { useNav } from "../stores/nav";
 import { useSettings } from "../stores/settings";
 import { toast } from "../stores/toast";
 import type { CompletionStatus, Dlc, GameDetails, GameSummary } from "../types/api";
 import { STATUSES } from "../lib/status";
+import { BeatTimeCard } from "../components/games/BeatTimeCard";
+import { GameSeriesRow } from "../components/games/SeriesView";
 import { StatusPill } from "../components/games/StatusPill";
 import { GameGallery } from "../components/games/GameGallery";
 import { GameCard } from "../components/games/GameCard";
@@ -178,6 +182,14 @@ function Header({ game }: { game: GameDetails }) {
             <Badge>{t(`platforms.${game.platformId}`)}</Badge>
             <Badge tone={game.isInstalled ? "success" : "neutral"}>{game.isInstalled ? t("status.installed") : t("status.notInstalled")}</Badge>
             {game.completionStatus !== "none" && <StatusPill status={game.completionStatus} />}
+            {game.modsActive > 0 && (
+              <button type="button" onClick={() => openMods(game.id)} title={t("status.openMods")}>
+                <Badge tone="accent" className="hover:bg-accent/20">
+                  <Puzzle className="size-3" />
+                  {t("status.modded")} · {game.modsActive}
+                </Badge>
+              </button>
+            )}
             {running && (
               <Badge tone="success">
                 <span className="size-1.5 animate-pulse rounded-full bg-success" />
@@ -394,6 +406,7 @@ function Overview({ game, onGallery }: { game: GameDetails; onGallery: () => voi
           )}
         </section>
         <GameGallery gameId={game.id} preview onShowAll={onGallery} />
+        {game.platformId !== "roblox" && <GameSeriesRow gameId={game.id} />}
         <section>
           <h2 className="mb-3 text-[15px] font-semibold">{t("game.collectionsTitle")}</h2>
           <div className="flex flex-wrap gap-2">
@@ -421,6 +434,8 @@ function Overview({ game, onGallery }: { game: GameDetails; onGallery: () => voi
         </section>
       </div>
 
+      <div className="space-y-6">
+      {game.platformId !== "roblox" && <BeatTimeCard game={game} />}
       <section className="rounded-xl border border-line bg-card px-5 py-3">
         <h2 className="pt-2 pb-1 text-[15px] font-semibold">{t("game.info")}</h2>
         <dl className="divide-y divide-line/70">
@@ -465,6 +480,7 @@ function Overview({ game, onGallery }: { game: GameDetails; onGallery: () => voi
           <InfoRow label={t("game.addedAt")}>{formatDate(game.addedAt, lang)}</InfoRow>
         </dl>
       </section>
+      </div>
     </div>
   );
 }

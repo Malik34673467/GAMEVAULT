@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "gamevault"
-version = "0.9.8"
+version = "1.0.0"
 description = "GAMEVAULT – Your games. One place."
 edition = "2021"
 rust-version = "1.85"
@@ -46,6 +46,8 @@ arboard = { version = "3", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
+# App icon (window, taskbar, shortcuts) and the local pipe of Discord – same version Tauri uses.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Pipes", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 codegen-units = 1
@@ -56,4 +58,4 @@ strip = true
 [dev-dependencies]
 tauri = { version = "2", features = ["protocol-asset", "tray-icon", "image-png", "test"] }
 tempfile = "3"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }

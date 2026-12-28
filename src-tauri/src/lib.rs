@@ -3,15 +3,19 @@
 
 //! GAMEVAULT desktop shell (Tauri 2).
 
+mod app_icon;
 mod automation_engine;
 mod background;
 mod backup_cmds;
 mod commands;
+mod discord;
 mod downloads_cmds;
+mod extras_cmds;
 mod guardian_cmds;
 mod insight_cmds;
 mod media_cmds;
 mod minecraft_cmds;
+mod mods_background;
 mod pc_cmds;
 mod platform_cmds;
 pub mod remote;
@@ -121,6 +125,7 @@ pub fn run() {
                 // Without a tray icon the window must never disappear.
                 shell::show_main(app.handle());
             }
+            app_icon::apply(app.handle());
             shell::sync_autostart(app.handle());
             if let Err(reason) = shell::apply_shortcut(app.handle()) {
                 log::warn!("global shortcut not active: {reason}");
@@ -132,6 +137,8 @@ pub fn run() {
             downloads_cmds::start(app.handle());
             remote::start_if_enabled(app.handle());
             shell::start_periodic(app.handle());
+            mods_background::start(app.handle());
+            discord::start(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -323,6 +330,9 @@ pub fn run() {
             saves_cmds::save_backups_open,
             saves_cmds::mods_list,
             saves_cmds::mods_detect,
+            saves_cmds::mods_view,
+            saves_cmds::mods_signature,
+            saves_cmds::mods_answer,
             saves_cmds::mod_set_enabled,
             saves_cmds::mods_install,
             saves_cmds::mods_analyze,
@@ -344,6 +354,30 @@ pub fn run() {
             minecraft_cmds::minecraft_dir_remove,
             saves_cmds::mod_remove,
             saves_cmds::mod_notes,
+            extras_cmds::year_review,
+            extras_cmds::picture_save,
+            extras_cmds::picture_reveal,
+            extras_cmds::beat_times_get,
+            extras_cmds::beat_times_set,
+            extras_cmds::beat_times_lookup,
+            extras_cmds::series_list,
+            extras_cmds::series_set,
+            extras_cmds::series_reset,
+            extras_cmds::series_rename,
+            extras_cmds::session_summary,
+            extras_cmds::milestones_pending,
+            extras_cmds::milestone_seen,
+            discord::discord_status,
+            discord::discord_test,
+            discord::discord_portal,
+            extras_cmds::designs_list,
+            extras_cmds::design_save,
+            extras_cmds::design_read,
+            extras_cmds::design_import,
+            extras_cmds::design_apply,
+            extras_cmds::design_undo,
+            extras_cmds::design_remove,
+            extras_cmds::design_reveal,
         ])
         .build(tauri::generate_context!())
         .expect("error while building GAMEVAULT")

@@ -207,12 +207,12 @@ pub fn read_jar(path: &Path) -> Option<JarMeta> {
     let zip = std::cell::RefCell::new(zip::ZipArchive::new(file).ok()?);
     jar_meta(&|name| {
         let mut z = zip.borrow_mut();
-        let mut e = z.by_name(name).ok()?;
+        let e = z.by_name(name).ok()?;
         if e.size() > archive::MAX_META_BYTES {
             return None;
         }
         let mut buf = Vec::new();
-        e.read_to_end(&mut buf).ok()?;
+        e.take(archive::MAX_META_BYTES).read_to_end(&mut buf).ok()?;
         Some(buf)
     })
 }

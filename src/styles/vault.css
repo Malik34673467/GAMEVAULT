@@ -1,0 +1,178 @@
+/* The vault door: start animation, update screen and year in review. */
+.vault {
+  --vault-size: min(64vmin, 600px);
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  overflow: hidden;
+  color: #f3f3f5;
+  user-select: none;
+}
+.vault-zoom {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+}
+
+/* Steel wall with a round hole for the door. */
+.vault-wall {
+  position: absolute;
+  inset: -2px;
+  background:
+    radial-gradient(circle at 50% 42%, rgb(255 255 255 / 0.07), transparent 46%),
+    repeating-linear-gradient(90deg, transparent 0 calc(16.66% - 2px), rgb(0 0 0 / 0.5) calc(16.66% - 2px) calc(16.66% - 1px), rgb(255 255 255 / 0.035) calc(16.66% - 1px) 16.66%),
+    repeating-linear-gradient(0deg, transparent 0 calc(33.33% - 2px), rgb(0 0 0 / 0.5) calc(33.33% - 2px) calc(33.33% - 1px), rgb(255 255 255 / 0.035) calc(33.33% - 1px) 33.33%),
+    linear-gradient(180deg, #17191f, #0b0c10 70%);
+  -webkit-mask: radial-gradient(circle calc(var(--vault-size) / 2 - 1px) at 50% 50%, transparent 99.6%, #000 100%);
+  mask: radial-gradient(circle calc(var(--vault-size) / 2 - 1px) at 50% 50%, transparent 99.6%, #000 100%);
+}
+.vault-wall[data-solid="true"] {
+  -webkit-mask: none;
+  mask: none;
+}
+
+.vault-hole {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--vault-size);
+  height: var(--vault-size);
+  transform: translate(-50%, -50%);
+  perspective: calc(var(--vault-size) * 2.4);
+}
+/* Metal ring around the hole. */
+.vault-frame {
+  position: absolute;
+  inset: calc(var(--vault-size) * -0.062);
+  border-radius: 50%;
+  background: conic-gradient(from 25deg, #4a4e5b, #23262e 9%, #3c404b 21%, #1c1e25 33%, #4d515f 48%, #20222a 60%, #3f434f 73%, #1d1f26 86%, #4a4e5b);
+  box-shadow:
+    0 0 0 2px rgb(0 0 0 / 0.55),
+    0 24px 70px rgb(0 0 0 / 0.6),
+    inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  -webkit-mask: radial-gradient(circle closest-side, transparent calc(89% - 1px), #000 89%);
+  mask: radial-gradient(circle closest-side, transparent calc(89% - 1px), #000 89%);
+}
+/* Light from inside. */
+.vault-light {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(255 255 255 / 0.95), color-mix(in oklab, var(--gv-accent) 72%, white) 34%, color-mix(in oklab, var(--gv-accent) 70%, #0b0c10) 72%, #0b0c10);
+}
+.vault-door {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0% 50%;
+  transform-style: preserve-3d;
+}
+.vault-face,
+.vault-edge {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+}
+.vault-edge {
+  background: radial-gradient(circle closest-side, transparent 91%, #14161b 91.5%, #353945 97%, #0f1014 100%);
+}
+.vault-back {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle closest-side, transparent 30%, rgb(255 255 255 / 0.06) 30.6% 31.4%, transparent 32%, transparent 62%, rgb(255 255 255 / 0.08) 62.6% 63.6%, transparent 64.2%, transparent 90%, rgb(255 255 255 / 0.1) 90.6% 92%, transparent 92.6%),
+    radial-gradient(circle at 62% 34%, #343946, #171920 58%, #0d0e12);
+}
+.vault-face {
+  background:
+    radial-gradient(circle at 38% 28%, rgb(255 255 255 / 0.16), transparent 42%),
+    conic-gradient(from 12deg, #343845, #20232b 7%, #3a3e4b 15%, #1d2027 26%, #343845 38%, #1f2229 47%, #3b3f4c 58%, #1c1f26 69%, #363a47 80%, #20232b 91%, #343845);
+  box-shadow: inset 0 0 calc(var(--vault-size) * 0.09) rgb(0 0 0 / 0.65);
+}
+.vault-face svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+.vault-wheel {
+  transform-origin: 300px 300px;
+}
+.vault-bolt {
+  transition: transform 320ms cubic-bezier(0.6, 0, 0.3, 1);
+}
+.vault[data-phase="open"] .vault-bolt,
+.vault[data-phase="zoom"] .vault-bolt,
+.vault[data-phase="unlock"] .vault-bolt {
+  transform: translateY(38px);
+}
+
+/* ---- Start: wheel turns, bolts go in, door swings open, camera flies through. ---- */
+.vault[data-kind="intro"] .vault-zoom {
+  transition: transform 950ms cubic-bezier(0.55, 0, 0.75, 0.35), opacity 420ms ease 520ms;
+}
+.vault[data-kind="intro"] .vault-wheel {
+  transform: rotate(0deg);
+}
+.vault[data-kind="intro"][data-phase="turn"] .vault-wheel {
+  animation: vault-spin 900ms cubic-bezier(0.6, 0, 0.35, 1) both;
+}
+.vault[data-kind="intro"][data-phase="wait"] .vault-wheel {
+  animation: vault-idle 2.4s ease-in-out infinite;
+}
+.vault[data-kind="intro"][data-phase="unlock"] .vault-wheel,
+.vault[data-kind="intro"][data-phase="open"] .vault-wheel,
+.vault[data-kind="intro"][data-phase="zoom"] .vault-wheel {
+  transform: rotate(360deg);
+}
+.vault[data-kind="intro"] .vault-door {
+  transition: transform 1000ms cubic-bezier(0.45, 0.05, 0.25, 1);
+}
+.vault[data-phase="open"] .vault-door,
+.vault[data-phase="zoom"] .vault-door {
+  transform: rotateY(-118deg);
+}
+.vault[data-kind="intro"] .vault-light {
+  transition: opacity 700ms ease 260ms;
+}
+.vault[data-phase="open"] .vault-light,
+.vault[data-phase="zoom"] .vault-light {
+  opacity: 0;
+}
+.vault[data-phase="zoom"] .vault-zoom {
+  transform: scale(5.2);
+  opacity: 0;
+}
+.vault[data-leaving="true"] {
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+.vault-caption {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(50% + var(--vault-size) / 2 + 6.5vmin);
+  text-align: center;
+  transition: opacity 260ms ease;
+}
+.vault[data-phase="open"] .vault-caption[data-hide="true"],
+.vault[data-phase="zoom"] .vault-caption {
+  opacity: 0;
+}
+
+@keyframes vault-spin {
+  0% { transform: rotate(0deg); }
+  18% { transform: rotate(-24deg); }
+  100% { transform: rotate(360deg); }
+}
+@keyframes vault-idle {
+  0%, 100% { transform: rotate(-9deg); }
+  50% { transform: rotate(9deg); }
+}
+@keyframes vault-turn {
+  to { transform: rotate(360deg); }
+}
+.vault[data-kind="update"] .vault-wheel {
+  animation: vault-turn 5s linear infinite;
+}
+.vault[data-kind="update"][data-busy="installing"] .vault-wheel {
+  animation-duration: 1.6s;
+}

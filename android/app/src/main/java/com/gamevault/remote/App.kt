@@ -18,6 +18,7 @@ import android.os.Looper
 import com.gamevault.remote.net.RemoteClient
 import com.gamevault.remote.net.asMap
 import com.gamevault.remote.net.str
+import com.gamevault.remote.widget.WidgetHub
 
 /** Holds the one connection to the PC for the whole app (screens and services). */
 class App : Application() {
@@ -59,6 +60,7 @@ class App : Application() {
         client.addListener(object : RemoteClient.Listener {
             override fun onState(state: RemoteClient.State) {
                 RemoteService.update(this@App)
+                WidgetHub.onState(state)
                 RemoteControl.check()
                 when (state) {
                     RemoteClient.State.ONLINE -> {
@@ -83,6 +85,7 @@ class App : Application() {
 
             override fun onEvent(event: String, data: Any?) {
                 when (event) {
+                    "status" -> WidgetHub.onStatus(data.asMap())
                     "notify" -> notifier.fromPc(data.asMap())
                     "mirrorStop" -> MirrorService.stop(this@App)
                     "keyframe" -> MirrorService.requestKeyframe()
@@ -110,6 +113,11 @@ class App : Application() {
             override fun onReceive(c: Context?, i: Intent?) = reportDeviceInfo(i)
         }, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
 
+        // The widget gets fresh values as soon as the phone is unlocked.
+        registerReceiver(object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, i: Intent?) = WidgetHub.onUnlocked()
+        }, IntentFilter(Intent.ACTION_USER_PRESENT))
+
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(a: Activity) {
                 visible++
@@ -130,6 +138,13 @@ class App : Application() {
             override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
             override fun onActivityDestroyed(a: Activity) {}
         })
+    }
+
+    /** The widget only needed the connection for a moment. */
+    fun releaseIfIdle() {
+        if (visible > 0 || store.background) return
+        wasOnline = false
+        client.stop()
     }
 
     fun connectIfPaired() {
@@ -184,6 +199,7 @@ class App : Application() {
         store.credentials = null
         wasOnline = false
         RemoteService.stop(this)
+        WidgetHub.draw(this)
     }
 
     /** Sends battery, Android and app version to the PC – only when something changed. */

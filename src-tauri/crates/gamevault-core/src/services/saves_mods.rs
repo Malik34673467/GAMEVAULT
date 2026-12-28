@@ -86,7 +86,8 @@ fn glob(p: &str, s: &str) -> bool {
 
 fn valid_pattern(p: &str) -> bool {
     !p.trim().is_empty()
-        && p.len() <= 300
+        // Folders with many single mod files have a long name list.
+        && p.len() <= 60_000
         && !p.contains(['/', '\\', ':', '"', '<', '>', '|', '?'])
         && p.split(';')
             .all(|x| x.trim() != "*" && !x.trim().is_empty())
@@ -229,6 +230,12 @@ pub fn add_folder(
         params![game_id, kind.as_str(), text],
         |r| r.get(0),
     )?;
+    if kind == FolderKind::Mods {
+        conn.execute(
+            "DELETE FROM mod_folder_ignored WHERE game_id = ?1 AND path = ?2",
+            params![game_id, text.to_lowercase()],
+        )?;
+    }
     Ok(GameFolder {
         id,
         game_id,
@@ -240,12 +247,23 @@ pub fn add_folder(
     })
 }
 
+/// Takes a folder off the list (nothing on disk changes). A mod folder is remembered, so
+/// the automatic search does not bring it back.
 pub fn remove_folder(db: &Database, id: i64) -> CoreResult<()> {
-    let n = db
-        .conn()?
-        .execute("DELETE FROM game_folders WHERE id = ?1", [id])?;
-    if n == 0 {
-        return Err(CoreError::not_found("folder", id));
+    let conn = db.conn()?;
+    let (game_id, kind, path): (i64, String, String) = conn
+        .query_row(
+            "SELECT game_id, kind, path FROM game_folders WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(|_| CoreError::not_found("folder", id))?;
+    conn.execute("DELETE FROM game_folders WHERE id = ?1", [id])?;
+    if kind == FolderKind::Mods.as_str() {
+        conn.execute(
+            "INSERT OR IGNORE INTO mod_folder_ignored(game_id, path) VALUES (?1, ?2)",
+            params![game_id, path.to_lowercase()],
+        )?;
     }
     Ok(())
 }
@@ -473,7 +491,10 @@ fn read_manifest(path: &Path) -> Option<SaveManifest> {
     let mut zip = zip::ZipArchive::new(File::open(path).ok()?).ok()?;
     let mut f = zip.by_name(MANIFEST).ok()?;
     let mut s = String::new();
-    f.read_to_string(&mut s).ok()?;
+    f.by_ref()
+        .take(crate::services::archive::MAX_META_BYTES)
+        .read_to_string(&mut s)
+        .ok()?;
     serde_json::from_str(&s).ok()
 }
 
@@ -584,9 +605,12 @@ pub fn restore_save_backup(
     }
     let mut zip = zip::ZipArchive::new(File::open(&path)?).map_err(zip_err)?;
     let mut restored = 0;
+    let mut total = 0u64;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(zip_err)?;
-        let name = entry.name().to_string();
+        let Ok(name) = entry.name().map(|n| n.into_owned()) else {
+            continue;
+        };
         if name == MANIFEST || entry.is_dir() {
             continue;
         }
@@ -607,9 +631,14 @@ pub fn restore_save_backup(
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        let mut buf = Vec::new();
-        entry.read_to_end(&mut buf)?;
-        fs::write(&target, &buf)?;
+        // Never trust the size in the header: stop at the limit.
+        let left = MAX_SAVE_BYTES.saturating_sub(total);
+        let mut out = File::create(&target)?;
+        let copied = std::io::copy(&mut (&mut entry).take(left + 1), &mut out)?;
+        if copied > left {
+            return Err(CoreError::validation("fileName", "saves_too_large"));
+        }
+        total += copied;
         restored += 1;
     }
     Ok(restored)
@@ -680,6 +709,10 @@ pub struct ModEntry {
     pub dependencies: Vec<String>,
     /// Dependencies that are not installed (only where the ids can be compared).
     pub missing_dependencies: Vec<String>,
+    /// First seen in the last days.
+    pub is_new: bool,
+    /// Overwrote a file of the game – taking it away would leave a gap.
+    pub replaces_original: bool,
 }
 
 fn dir_size(p: &Path) -> u64 {
@@ -714,6 +747,8 @@ pub fn list_mods(db: &Database, game_id: i64) -> CoreResult<Vec<ModEntry>> {
         let rows = stmt.query_map([game_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         rows.collect::<Result<_, _>>()?
     };
+    let fresh = crate::services::mod_watch::fresh(db, game_id)?;
+    let replaced = crate::services::mod_watch::replaced(db, game_id)?;
     let mut out = Vec::new();
     for f in folders(db, game_id, FolderKind::Mods)?
         .into_iter()
@@ -731,7 +766,10 @@ pub fn list_mods(db: &Database, game_id: i64) -> CoreResult<Vec<ModEntry>> {
                 let meta = e.metadata().ok();
                 let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
                 let info = crate::services::mod_import::inspect_installed(&e.path());
+                let key = (f.path.to_lowercase(), name.to_lowercase());
                 out.push(ModEntry {
+                    is_new: fresh.contains(&key),
+                    replaces_original: replaced.contains(&key),
                     version: info.version,
                     loader: info.loader,
                     mod_id: info.mod_id,
@@ -794,6 +832,12 @@ fn check_allowed(db: &Database, game_id: i64, folder_id: i64, name: &str) -> Cor
     if let Some(p) = &f.pattern {
         if !matches_pattern(p, name) {
             return Err(CoreError::validation("name", "not_a_mod"));
+        }
+        // The mod took the place of a game file: without it the game would miss that file.
+        if crate::services::mod_watch::replaced(db, game_id)?
+            .contains(&(f.path.to_lowercase(), name.to_lowercase()))
+        {
+            return Err(CoreError::validation("name", "replaces_original"));
         }
     }
     Ok(PathBuf::from(f.path))
@@ -879,23 +923,12 @@ pub fn install_mods(
             if target.exists() {
                 return Err(CoreError::validation("name", "mod_conflict"));
             }
-            let mut zip = zip::ZipArchive::new(File::open(&src)?).map_err(zip_err)?;
-            for i in 0..zip.len() {
-                let mut entry = zip.by_index(i).map_err(zip_err)?;
-                let Some(rel) = entry.enclosed_name() else {
-                    continue;
-                };
-                let out = target.join(rel);
-                if entry.is_dir() {
-                    fs::create_dir_all(&out)?;
-                } else {
-                    if let Some(p) = out.parent() {
-                        fs::create_dir_all(p)?;
-                    }
-                    let mut buf = Vec::new();
-                    entry.read_to_end(&mut buf)?;
-                    fs::write(&out, buf)?;
-                }
+            // The careful unpacker: safe names only, limits against archive bombs.
+            if let Err(e) =
+                crate::services::archive::extract(&src, &target, &|rel| Some(PathBuf::from(rel)))
+            {
+                let _ = fs::remove_dir_all(&target);
+                return Err(e);
             }
         } else {
             let target = base.join(&name);

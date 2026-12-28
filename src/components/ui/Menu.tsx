@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { createPortal } from "react-dom";
 import { create } from "zustand";
 import { cn } from "../../lib/format";
+import { uiZoom } from "../../lib/zoom";
 
 export type MenuItem =
   | { type?: "item"; label: string; icon?: ReactNode; onSelect: () => void; danger?: boolean; disabled?: boolean }
@@ -35,9 +36,10 @@ export function MenuHost() {
   useLayoutEffect(() => {
     if (!open || !ref.current) return;
     const { width, height } = ref.current.getBoundingClientRect();
+    const z = uiZoom();
     setPos({
-      x: Math.max(8, Math.min(open.x, window.innerWidth - width - 8)),
-      y: open.y + height > window.innerHeight - 8 ? Math.max(8, open.y - height - 12) : open.y,
+      x: Math.max(8, Math.min(open.x, window.innerWidth - width - 8)) / z,
+      y: (open.y + height > window.innerHeight - 8 ? Math.max(8, open.y - height - 12) : open.y) / z,
     });
     ref.current.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
   }, [open]);

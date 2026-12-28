@@ -1,17 +1,21 @@
 //! Tauri commands. Thin layer: validate the call, delegate to a core service.
 //! TypeScript counterparts live in `src/lib/api.ts`.
 
+use std::path::Path;
+
 use serde::Serialize;
 use serde_json::{Map, Value};
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
 use gamevault_core::models::*;
-use gamevault_core::services::{artwork, collections, launch, library, notifications, settings};
+use gamevault_core::services::{
+    artwork, collections, designs, launch, library, notifications, settings,
+};
 use gamevault_core::tracking;
 use gamevault_core::ErrorPayload;
 
-use crate::state::{ApiResult, AppState};
+use crate::state::{payload, ApiResult, AppState};
 
 // ----- App ------------------------------------------------------------------
 
@@ -348,6 +352,17 @@ pub fn open_path(app: &AppHandle, path: &str) -> ApiResult<()> {
     })
 }
 
+/// Opens a web page in the user's browser. Only for fixed https addresses of GAMEVAULT.
+pub fn open_url(app: &AppHandle, url: &str) -> ApiResult<()> {
+    if !url.starts_with("https://") {
+        return Err(payload("open_failed", None, "only https"));
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| {
+        log::error!("could not open browser: {e}");
+        payload("open_failed", None, e.to_string())
+    })
+}
+
 // ----- Playtime -------------------------------------------------------------
 
 #[tauri::command]
@@ -385,103 +400,28 @@ pub async fn session_correct(state: State<'_, AppState>, id: i64, minutes: i64) 
         .await
 }
 
-/// Background image of the app (Settings → Appearance): copied into the app's artwork
+/// Picture or video behind the app (Settings → Appearance): copied into the app's artwork
 /// folder (which the window may show) and stored in the settings. `None` removes it.
 #[tauri::command]
-pub fn appearance_set_background(
+pub async fn appearance_set_background(
     state: tauri::State<'_, AppState>,
     path: Option<String>,
 ) -> ApiResult<Option<String>> {
-    let db = state.db()?;
-    set_background(&db, &state.paths.artwork_dir, path).map_err(|e| ErrorPayload::from(&e))
+    let dir = state.paths.artwork_dir.clone();
+    state
+        .with_db(move |db| designs::set_background(db, &dir, path.as_deref().map(Path::new)))
+        .await
 }
 
 /// Own picture for one place of the app (side bar, top bar, home banner, dialogs).
 #[tauri::command]
-pub fn appearance_set_image(
+pub async fn appearance_set_image(
     state: tauri::State<'_, AppState>,
     slot: String,
     path: Option<String>,
 ) -> ApiResult<Option<String>> {
-    let db = state.db()?;
-    set_slot_image(&db, &state.paths.artwork_dir, &slot, path).map_err(|e| ErrorPayload::from(&e))
-}
-
-fn set_slot_image(
-    db: &gamevault_core::Database,
-    dir: &std::path::Path,
-    slot: &str,
-    path: Option<String>,
-) -> gamevault_core::CoreResult<Option<String>> {
-    use gamevault_core::services::settings;
-    if !settings::UI_IMAGE_SLOTS.contains(&slot) {
-        return Err(gamevault_core::CoreError::validation(
-            "appearance",
-            "unknown_slot",
-        ));
-    }
-    let prefix = format!("ui-{slot}-");
-    let stored = copy_image(dir, &prefix, path)?;
-    let mut images = settings::get_all(db)?
-        .get("uiImages")
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    match &stored {
-        Some(p) => images.insert(slot.to_string(), serde_json::Value::String(p.clone())),
-        None => images.remove(slot),
-    };
-    settings::set(db, "uiImages", serde_json::Value::Object(images))?;
-    Ok(stored)
-}
-
-/// Copies an image into the artwork folder as `<prefix><time>.<ext>` (old ones with the
-/// same prefix go). `None` only removes.
-fn copy_image(
-    dir: &std::path::Path,
-    prefix: &str,
-    path: Option<String>,
-) -> gamevault_core::CoreResult<Option<String>> {
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        if e.file_name().to_string_lossy().starts_with(prefix) {
-            let _ = std::fs::remove_file(e.path());
-        }
-    }
-    let Some(src) = path else { return Ok(None) };
-    let src = std::path::PathBuf::from(src);
-    let ext = src
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .filter(|e| ["png", "jpg", "jpeg", "webp", "gif", "bmp"].contains(&e.as_str()))
-        .ok_or_else(|| gamevault_core::CoreError::validation("appearance", "not_an_image"))?;
-    let size = std::fs::metadata(&src)
-        .map_err(gamevault_core::CoreError::from)?
-        .len();
-    if size > 40 * 1024 * 1024 {
-        return Err(gamevault_core::CoreError::validation(
-            "appearance",
-            "too_big",
-        ));
-    }
-    std::fs::create_dir_all(dir).map_err(gamevault_core::CoreError::from)?;
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let dest = dir.join(format!("{prefix}{stamp}.{ext}"));
-    std::fs::copy(&src, &dest).map_err(gamevault_core::CoreError::from)?;
-    Ok(Some(dest.to_string_lossy().into_owned()))
-}
-
-fn set_background(
-    db: &gamevault_core::Database,
-    dir: &std::path::Path,
-    path: Option<String>,
-) -> gamevault_core::CoreResult<Option<String>> {
-    let stored = copy_image(dir, "ui-background", path)?;
-    let value = stored
-        .clone()
-        .map(serde_json::Value::String)
-        .unwrap_or(serde_json::Value::Null);
-    gamevault_core::services::settings::set(db, "uiBackground", value)?;
-    Ok(stored)
+    let dir = state.paths.artwork_dir.clone();
+    state
+        .with_db(move |db| designs::set_slot_image(db, &dir, &slot, path.as_deref().map(Path::new)))
+        .await
 }

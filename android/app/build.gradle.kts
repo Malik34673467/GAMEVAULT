@@ -67,6 +67,11 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    // Lint still writes its findings into the log, but e.g. a missing translation must not
+    // stop a release.
+    lint {
+        abortOnError = false
+    }
 }
 
 dependencies {

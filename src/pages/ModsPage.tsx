@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -9,7 +9,9 @@ import {
   Folder,
   FolderCog,
   FolderPlus,
+  HelpCircle,
   Layers,
+  Lock,
   Puzzle,
   Radar,
   Search,
@@ -17,12 +19,13 @@ import {
   Trash2,
 } from "lucide-react";
 import { useLanguage, useT } from "../i18n";
-import { api, fileUrl, pickPaths } from "../lib/api";
-import { cn, formatBytes } from "../lib/format";
+import { api, fileUrl, onEvent, pickPaths } from "../lib/api";
+import { cn, formatBytes, formatDate } from "../lib/format";
 import { groupMods, type ModGroup } from "../lib/mods";
 import { useLibrary } from "../stores/library";
+import { useModsPage } from "../stores/modsPage";
 import { toast } from "../stores/toast";
-import type { GameFolder, GameModSuggestions, GameWithFolders, ModConflict, ModEntry, ModSuggestion } from "../types/api";
+import type { GameModSuggestions, GameWithFolders, ModConflict, ModEntry, ModSuggestion, ModView, UnknownModFile } from "../types/api";
 import { useFileDrop } from "../lib/drop";
 import { ModImportDialog } from "../components/mods/ModImportDialog";
 import { ModInbox } from "../components/mods/ModInbox";
@@ -30,6 +33,7 @@ import { FolderList } from "../components/insights/FolderList";
 import { GamePicker } from "../components/insights/GamePicker";
 import { Button } from "../components/ui/Button";
 import { Toggle } from "../components/ui/Form";
+import { Badge, Skeleton } from "../components/ui/Feedback";
 import { ConfirmDialog, Modal, PromptDialog } from "../components/ui/Modal";
 
 type Filter = "all" | "on" | "off";
@@ -38,11 +42,14 @@ export function ModsPage() {
   const t = useT();
   const version = useLibrary((s) => s.version);
   const [games, setGames] = useState<GameWithFolders[]>([]);
-  const [gameId, setGameId] = useState<number | null>(null);
+  const gameId = useModsPage((s) => s.gameId);
   const [scan, setScan] = useState<GameModSuggestions[] | null>(null);
   const [scanning, setScanning] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [importing, setImporting] = useState<string[] | null>(null);
+  const setGameId = useCallback((v: number | null | ((cur: number | null) => number | null)) => {
+    useModsPage.setState((s) => ({ gameId: typeof v === "function" ? v(s.gameId) : v }));
+  }, []);
   const [inboxVersion, setInboxVersion] = useState(0);
   const dragging = useFileDrop((paths) => setImporting(paths), importing == null);
 
@@ -60,13 +67,15 @@ export function ModsPage() {
         setGameId((cur) => cur ?? withMods[0]?.gameId ?? null);
       })
       .catch(() => setGames([]));
-  }, []);
+  }, [setGameId]);
   useEffect(loadGames, [loadGames, version]);
 
   const scanAll = async () => {
     setScanning(true);
     try {
       setScan(await api.modsDetect(null));
+      loadGames();
+      setRefresh((r) => r + 1);
     } catch (e) {
       toast.error(e);
     } finally {
@@ -215,19 +224,21 @@ export function ModsPage() {
             <p className="mx-auto mt-2 max-w-lg text-xs text-muted">{t("modsPage.howItWorks")}</p>
           </div>
         ) : (
-          <GameMods key={`${gameId}-${refresh}`} gameId={gameId} onFoldersChanged={loadGames} onTake={(s) => void take(gameId, s)} />
+          <GameMods key={gameId} gameId={gameId} refresh={refresh} onFoldersChanged={loadGames} onTake={(s) => void take(gameId, s)} />
         )}
       </div>
     </div>
   );
 }
 
-function GameMods({ gameId, onFoldersChanged, onTake }: { gameId: number; onFoldersChanged: () => void; onTake: (s: ModSuggestion) => void }) {
+/** How often the open page looks for changes in the mod folders. */
+const LOOK_EVERY_MS = 3000;
+
+function GameMods({ gameId, refresh, onFoldersChanged, onTake }: { gameId: number; refresh: number; onFoldersChanged: () => void; onTake: (s: ModSuggestion) => void }) {
   const t = useT();
   const lang = useLanguage();
-  const [folders, setFolders] = useState<GameFolder[]>([]);
-  const [mods, setMods] = useState<ModEntry[] | null>(null);
-  const [found, setFound] = useState<ModSuggestion[]>([]);
+  const [view, setView] = useState<ModView | null>(null);
+  const [failed, setFailed] = useState(false);
   const [title, setTitle] = useState("");
   const [cover, setCover] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -240,19 +251,40 @@ function GameMods({ gameId, onFoldersChanged, onTake }: { gameId: number; onFold
   const [addTo, setAddTo] = useState(false);
   const [conflicts, setConflicts] = useState<ModConflict[]>([]);
   const [showConflicts, setShowConflicts] = useState(false);
+  const signature = useRef<string | null>(null);
+  const loading = useRef(false);
+  const folders = view?.folders ?? [];
+  const mods = view?.mods ?? null;
+  const found = view?.suggestions ?? [];
 
-  const reload = useCallback(() => {
-    api.foldersList(gameId, "mods").then(setFolders).catch(() => setFolders([]));
-    api.modsList(gameId).then(setMods).catch(() => setMods([]));
-    api.modsConflicts(gameId).then(setConflicts).catch(() => setConflicts([]));
-  }, [gameId]);
+  /** Looks into the game folders first, then shows the list – so it is always current. */
+  const reload = useCallback(async () => {
+    if (loading.current) return;
+    loading.current = true;
+    try {
+      const v = await api.modsView(gameId);
+      signature.current = v.signature;
+      setView(v);
+      setFailed(false);
+      if (v.added.length > 0) {
+        toast.success(t("modsPage.watch.folders", { list: v.added.join(", ") }));
+        onFoldersChanged();
+      } else if (v.newMods > 0) {
+        toast.success(t("modsPage.watch.found", { n: v.newMods }));
+      }
+      setConflicts(await api.modsConflicts(gameId).catch(() => []));
+    } catch {
+      setFailed(true);
+    } finally {
+      loading.current = false;
+    }
+  }, [gameId, onFoldersChanged, t]);
 
   useEffect(() => {
-    reload();
-    api
-      .modsDetect(gameId)
-      .then((r) => setFound(r[0]?.suggestions.filter((s) => !s.alreadyAdded) ?? []))
-      .catch(() => setFound([]));
+    void reload();
+  }, [reload, refresh]);
+
+  useEffect(() => {
     api
       .getGame(gameId)
       .then((g) => {
@@ -260,7 +292,38 @@ function GameMods({ gameId, onFoldersChanged, onTake }: { gameId: number; onFold
         setCover(g.backgroundPath ?? g.bannerPath ?? g.coverPath);
       })
       .catch(() => undefined);
+  }, [gameId]);
+
+  // Watch the folders while the page is open: new files show up by themselves.
+  useEffect(() => {
+    let alive = true;
+    const look = async () => {
+      if (!alive || document.hidden || loading.current) return;
+      const now = await api.modsSignature(gameId).catch(() => null);
+      if (alive && now != null && signature.current != null && now !== signature.current) await reload();
+    };
+    const timer = setInterval(() => void look(), LOOK_EVERY_MS);
+    window.addEventListener("focus", look);
+    const off = onEvent<{ gameIds: number[] }>("gv://mods-changed", (e) => {
+      if (e.gameIds.includes(gameId)) void look();
+    });
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      window.removeEventListener("focus", look);
+      void off.then((f) => f());
+    };
   }, [gameId, reload]);
+
+  const answer = async (u: UnknownModFile, isMod: boolean) => {
+    try {
+      await api.modsAnswer(gameId, u.folder, u.name, isMod);
+    } catch (e) {
+      toast.error(e);
+    }
+    await reload();
+    onFoldersChanged();
+  };
 
   const groups = useMemo(() => groupMods(mods ?? []), [mods]);
   const visible = useMemo(() => {
@@ -289,7 +352,7 @@ function GameMods({ gameId, onFoldersChanged, onTake }: { gameId: number; onFold
       toast.error(e);
     } finally {
       setBusy(null);
-      reload();
+      void reload();
     }
   };
 
@@ -299,7 +362,7 @@ function GameMods({ gameId, onFoldersChanged, onTake }: { gameId: number; onFold
     } catch (e) {
       toast.error(e);
     } finally {
-      reload();
+      void reload();
     }
   };
 
@@ -310,7 +373,7 @@ function GameMods({ gameId, onFoldersChanged, onTake }: { gameId: number; onFold
     try {
       const n = await api.modsInstall(gameId, folderId, paths);
       toast.success(t("modsPage.installed", { n }));
-      reload();
+      void reload();
     } catch (e) {
       toast.error(e);
     }
@@ -357,6 +420,34 @@ function GameMods({ gameId, onFoldersChanged, onTake }: { gameId: number; onFold
       </div>
 
       <div className="space-y-4 p-5 pt-3">
+        {view && view.unknown.length > 0 && (
+          <div className="rounded-lg border border-info/40 bg-info/6 p-3">
+            <p className="flex items-center gap-2 text-[13px] font-medium">
+              <HelpCircle className="size-4 text-info" /> {t("modsPage.unknown.title", { n: view.unknown.length })}
+            </p>
+            <p className="mt-0.5 mb-2 text-[11px] text-muted">{t("modsPage.unknown.text")}</p>
+            <ul className="space-y-1.5">
+              {view.unknown.slice(0, 30).map((u) => (
+                <li key={`${u.folder}/${u.name}`} className="flex items-center gap-3 rounded-lg border border-line bg-bg-2/60 px-3 py-2">
+                  {u.isDir ? <Folder className="size-4 shrink-0 text-muted" /> : <FilePlus2 className="size-4 shrink-0 text-muted" />}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-medium">{u.name}</p>
+                    <p className="truncate text-[11px] text-muted" title={u.folder}>
+                      {[!u.isDir && formatBytes(u.sizeBytes, lang), u.createdAt && t("modsPage.unknown.since", { date: formatDate(u.createdAt, lang) }), u.folder].filter(Boolean).join(" · ")}
+                    </p>
+                  </div>
+                  <Button size="sm" variant="primary" onClick={() => void answer(u, true)}>
+                    {t("modsPage.unknown.yes")}
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => void answer(u, false)}>
+                    {t("modsPage.unknown.no")}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {found.length > 0 && (
           <div className="rounded-lg border border-accent/30 bg-accent/6 p-3">
             <p className="mb-2 flex items-center gap-2 text-[13px] font-medium">
@@ -400,7 +491,7 @@ function GameMods({ gameId, onFoldersChanged, onTake }: { gameId: number; onFold
               kind="mods"
               folders={folders}
               onChanged={() => {
-                reload();
+                void reload();
                 onFoldersChanged();
               }}
             />
@@ -432,7 +523,16 @@ function GameMods({ gameId, onFoldersChanged, onTake }: { gameId: number; onFold
           </div>
         </div>
 
-        {mods == null ? null : okFolders.length === 0 ? (
+        {failed && mods == null ? (
+          <p className="py-10 text-center text-sm text-muted">{t("modsPage.watch.failed")}</p>
+        ) : mods == null ? (
+          <div className="space-y-2 py-2">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-11 w-full" />
+            ))}
+            <p className="pt-1 text-center text-xs text-muted">{t("modsPage.watch.looking")}</p>
+          </div>
+        ) : okFolders.length === 0 ? (
           <p className="py-10 text-center text-sm text-muted">{t("modsPage.noFolder")}</p>
         ) : visible.length === 0 ? (
           <p className="py-10 text-center text-sm text-muted">{groups.length ? t("modsPage.noMatch") : t("modsPage.empty")}</p>
@@ -444,7 +544,13 @@ function GameMods({ gameId, onFoldersChanged, onTake }: { gameId: number; onFold
               return (
                 <li key={g.key}>
                   <div className="flex items-center gap-3 px-3 py-2.5">
-                    <Toggle label={g.name} checked={g.enabled !== false} disabled={busy === g.key} onChange={(v) => void setGroup(g, v)} />
+                    {g.locked ? (
+                      <span className="flex w-11 shrink-0 justify-center text-muted" title={t("modsPage.locked")}>
+                        <Lock className="size-4" />
+                      </span>
+                    ) : (
+                      <Toggle label={g.name} checked={g.enabled !== false} disabled={busy === g.key} onChange={(v) => void setGroup(g, v)} />
+                    )}
                     <button
                       type="button"
                       className="flex min-w-0 flex-1 items-center gap-2 text-left"
@@ -463,6 +569,11 @@ function GameMods({ gameId, onFoldersChanged, onTake }: { gameId: number; onFold
                       <span className="min-w-0">
                         <span className={cn("block truncate text-[13px] font-medium", g.enabled === false && "text-muted")}>
                           {g.name}
+                          {g.isNew && (
+                            <Badge tone="accent" className="ml-2 align-middle">
+                              {t("modsPage.new")}
+                            </Badge>
+                          )}
                           {g.enabled === null && <span className="ml-2 text-[11px] font-normal text-warning">{t("modsPage.mixed")}</span>}
                         </span>
                         <span className="block truncate text-[11px] text-muted">
@@ -487,7 +598,13 @@ function GameMods({ gameId, onFoldersChanged, onTake }: { gameId: number; onFold
                     <button type="button" title={t("modsPage.notes")} className="rounded p-1.5 text-muted hover:bg-elevated hover:text-fg" onClick={() => setNotes(g)}>
                       <StickyNote className="size-4" />
                     </button>
-                    <button type="button" title={t("modsPage.remove")} className="rounded p-1.5 text-muted hover:bg-elevated hover:text-danger" onClick={() => setRemove(g)}>
+                    <button
+                      type="button"
+                      title={g.locked ? t("modsPage.locked") : t("modsPage.remove")}
+                      disabled={g.locked}
+                      className="rounded p-1.5 text-muted hover:bg-elevated hover:text-danger disabled:pointer-events-none disabled:opacity-30"
+                      onClick={() => setRemove(g)}
+                    >
                       <Trash2 className="size-4" />
                     </button>
                   </div>
@@ -526,7 +643,7 @@ function GameMods({ gameId, onFoldersChanged, onTake }: { gameId: number; onFold
             toast.error(e);
           }
           setRemove(null);
-          reload();
+          void reload();
         }}
         onClose={() => setRemove(null)}
       />
@@ -542,7 +659,7 @@ function GameMods({ gameId, onFoldersChanged, onTake }: { gameId: number; onFold
               .modNotes(gameId, notes.parts[0]!.name, v || null)
               .then(() => {
                 setNotes(null);
-                reload();
+                void reload();
               })
               .catch(toast.error)
           }

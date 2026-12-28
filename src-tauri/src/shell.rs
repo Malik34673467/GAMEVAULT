@@ -1,10 +1,10 @@
 //! Desktop integration: tray icon, running in the background after closing the
 //! window, start with Windows, a global shortcut and Windows notifications.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, Window, WindowEvent};
@@ -19,7 +19,7 @@ use crate::state::{payload, ApiResult, AppState};
 
 /// Passed by the Windows autostart entry.
 pub const MINIMIZED_ARG: &str = "--minimized";
-const TRAY_ID: &str = "gamevault";
+pub const TRAY_ID: &str = "gamevault";
 
 fn flag(app: &AppHandle<impl Runtime>, key: &str) -> bool {
     let state = app.state::<AppState>();
@@ -46,6 +46,21 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+        // The vault door waits for this when GAMEVAULT started minimised.
+        let _ = app.emit("gv://window-shown", ());
+        report_visible(app);
+    }
+}
+
+/// Last state sent to the window (which starts hidden).
+static VISIBLE: AtomicBool = AtomicBool::new(false);
+
+/// Tells the interface whether anybody can see it: background videos and falling snow
+/// stop while GAMEVAULT is minimised or only in the tray.
+fn report_visible<R: Runtime>(app: &AppHandle<R>) {
+    let now = main_visible(app);
+    if VISIBLE.swap(now, Ordering::Relaxed) != now {
+        let _ = app.emit("gv://window-visible", now);
     }
 }
 
@@ -65,6 +80,7 @@ pub fn toggle_main<R: Runtime>(app: &AppHandle<R>) {
         if let Some(w) = app.get_webview_window("main") {
             let _ = w.hide();
         }
+        report_visible(app);
     } else {
         show_main(app);
     }
@@ -336,9 +352,8 @@ fn tray_menu<R: Runtime>(app: &AppHandle<R>, de: bool) -> tauri::Result<Menu<R>>
 
 pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let de = is_german(app);
-    let icon = Image::from_bytes(include_bytes!("../icons/tray.png"))?;
     TrayIconBuilder::with_id(TRAY_ID)
-        .icon(icon)
+        .icon(crate::app_icon::tray(app)?)
         .tooltip("GAMEVAULT")
         .menu(&tray_menu(app, de)?)
         .show_menu_on_left_click(false)
@@ -383,13 +398,17 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     if window.label() != "main" {
         return;
     }
+    let app = window.app_handle();
+    if let WindowEvent::Resized(_) | WindowEvent::Focused(_) = event {
+        report_visible(app);
+    }
     if let WindowEvent::CloseRequested { api, .. } = event {
-        let app = window.app_handle();
         if !flag(app, "closeToTray") {
             return;
         }
         api.prevent_close();
         let _ = window.hide();
+        report_visible(app);
         let state = app.state::<AppState>();
         if let Some(db) = state.db.clone() {
             if !flag(app, "trayHintShown") {
@@ -484,6 +503,8 @@ pub struct ShellState {
 #[tauri::command]
 pub async fn shell_apply(app: AppHandle, _state: State<'_, AppState>) -> ApiResult<ShellState> {
     refresh_tray_language(&app);
+    crate::app_icon::apply(&app);
+    crate::discord::wake();
     sync_autostart(&app);
     let shortcut = apply_shortcut(&app);
     Ok(ShellState {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { BarChart3, CalendarDays, Clock, Gamepad2, Hourglass, ListOrdered, Table2, Timer, Trophy } from "lucide-react";
+import { BarChart3, CalendarDays, Clock, Gamepad2, Hourglass, ListOrdered, PartyPopper, Table2, Timer, Trophy } from "lucide-react";
 import { useLanguage, useT, type TKey } from "../i18n";
 import { api } from "../lib/api";
 import { isDemo } from "../lib/data";
@@ -9,6 +9,7 @@ import { useLibrary } from "../stores/library";
 import { useNav } from "../stores/nav";
 import { useSettings } from "../stores/settings";
 import { toast } from "../stores/toast";
+import { openYear, reviewYear } from "../stores/year";
 import type { Bucket, Dashboard, SessionRow, StatsPreset, StatsRange } from "../types/api";
 import { ActivityCalendar, PlaytimeBars, PointsTable, RankedBars, StatTile, type Point } from "../components/insights/Charts";
 import { GameCover } from "../components/games/GameCover";
@@ -99,6 +100,9 @@ export function StatisticsPage() {
           <p className="mt-1 text-sm text-fg-2">{t("statsPage.subtitle")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="primary" icon={<PartyPopper className="size-4" />} onClick={() => openYear()}>
+            {t("year.open", { year: reviewYear() })}
+          </Button>
           <div className="flex rounded-lg border border-line bg-card p-0.5 text-xs">
             {PRESETS.map((p) => (
               <button

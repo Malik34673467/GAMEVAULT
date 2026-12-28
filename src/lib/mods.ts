@@ -41,6 +41,9 @@ export interface ModGroup {
   version: string | null;
   loader: string | null;
   missingDependencies: string[];
+  isNew: boolean;
+  /** A part overwrote a file of the game: the mod cannot be switched off here. */
+  locked: boolean;
 }
 
 function displayName(parts: ModEntry[]): string {
@@ -74,6 +77,8 @@ export function groupMods(mods: ModEntry[]): ModGroup[] {
       version: parts.find((p) => p.version)?.version ?? null,
       loader: parts.find((p) => p.loader)?.loader ?? null,
       missingDependencies: [...new Set(parts.flatMap((p) => p.missingDependencies ?? []))],
+      isNew: parts.some((p) => p.isNew),
+      locked: parts.some((p) => p.replacesOriginal),
     });
   }
   return groups.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));

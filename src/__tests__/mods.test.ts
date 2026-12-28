@@ -15,7 +15,7 @@ const m = (name: string, folderId: number, enabled = true, isDir = false): ModEn
   loader: null,
   modId: null,
   dependencies: [],
-  missingDependencies: [],
+  missingDependencies: [], isNew: false, replacesOriginal: false,
 });
 
 describe("mod grouping", () => {

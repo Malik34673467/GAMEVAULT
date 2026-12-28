@@ -17,6 +17,8 @@ import { ConfirmDialog, Modal, PromptDialog } from "../ui/Modal";
 import { GameCover } from "./GameCover";
 import { GameFormDialog } from "./GameFormDialog";
 import { ImportDialog } from "./ImportGames";
+import { PickGame } from "./PickGame";
+import { SeriesDialog } from "./SeriesView";
 import { ChallengeDialog } from "../insights/ChallengeDialog";
 
 /** Renders whichever global dialog is open. */
@@ -43,6 +45,10 @@ export function DialogHost() {
       return <FeaturedGameDialog onClose={onClose} />;
     case "import":
       return <ImportDialog onClose={onClose} />;
+    case "pickGame":
+      return <PickGame onClose={onClose} />;
+    case "series":
+      return <SeriesDialog gameId={dialog.gameId} onClose={onClose} />;
     case "challenge":
       return <ChallengeDialog gameId={dialog.gameId ?? null} challengeId={dialog.challengeId ?? null} onClose={onClose} />;
   }

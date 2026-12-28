@@ -35,6 +35,8 @@ object Theme {
     /** Cards are see-through (looks best with a background image). */
     var glass = false
     var animations = true
+    /** Vault door when the app starts. */
+    var intro = true
 
     data class Preset(val key: String, val de: String, val en: String, val accent: Int)
 
@@ -91,6 +93,7 @@ object Theme {
         backgroundBlur = p.getBoolean("theme.bgBlur", true)
         glass = p.getBoolean("theme.glass", false)
         animations = p.getBoolean("theme.anim", true)
+        intro = p.getBoolean("theme.intro", true)
         apply(ctx)
     }
 
@@ -108,6 +111,7 @@ object Theme {
             putBoolean("theme.bgBlur", backgroundBlur)
             putBoolean("theme.glass", glass)
             putBoolean("theme.anim", animations)
+            putBoolean("theme.intro", intro)
         }.apply()
         apply(ctx)
     }
@@ -115,7 +119,7 @@ object Theme {
     fun reset(ctx: Context) {
         mode = "system"; preset = "vault"; customAccent = null; density = "normal"; textScale = 1f
         corners = "round"; gameLayout = "grid"; backgroundUri = null; backgroundDim = 0.55f
-        backgroundBlur = true; glass = false; animations = true
+        backgroundBlur = true; glass = false; animations = true; intro = true
         save(ctx)
     }
 

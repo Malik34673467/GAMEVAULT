@@ -26,7 +26,13 @@ pub struct ModSuggestion {
     /// Mod names (first few) – so the user sees what was found.
     pub examples: Vec<String>,
     pub already_added: bool,
+    /// Surely a place for mods (taken over without asking).
+    #[serde(skip)]
+    pub certain: bool,
 }
+
+/// Label of plain `mods` folders – some games ship one with their own files.
+pub const GENERIC_LABEL: &str = "Mods-Ordner";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +40,8 @@ pub struct GameModSuggestions {
     pub game_id: i64,
     pub title: String,
     pub install_dir: String,
+    /// Folders taken over just now.
+    pub added: usize,
     pub suggestions: Vec<ModSuggestion>,
 }
 
@@ -63,6 +71,20 @@ const FOLDER_RULES: &[(&str, &str)] = &[
     ("Binaries/Win64/Mods", "UE4SS"),
     ("Content/Paks/~mods", "Unreal-Paks (~mods)"),
     ("Content/Paks/LogicMods", "Unreal-Logic-Mods"),
+    ("nativePC", "Monster Hunter: nativePC"),
+    ("reframework/autorun", "REFramework: Skripte"),
+    ("reframework/plugins", "REFramework: Plugins"),
+    ("Game/mods", "Elden Mod Loader"),
+    ("QMods", "QModManager"),
+    ("bin/NativeMods", "Native Mods"),
+];
+
+/// Unreal games keep these inside a project folder (`Pal\Content\Paks\~mods`).
+const UNREAL_RULES: &[(&str, &str)] = &[
+    ("Content/Paks/~mods", "Unreal-Paks (~mods)"),
+    ("Content/Paks/LogicMods", "Unreal-Logic-Mods"),
+    ("Binaries/Win64/ue4ss/Mods", "UE4SS"),
+    ("Binaries/Win64/Mods", "UE4SS"),
 ];
 
 /// Loose mod files in the main folder: (file pattern, what it is).
@@ -83,6 +105,11 @@ const LOOSE_RULES: &[(&str, &str)] = &[
     ("reshade-presets", "ReShade"),
     ("ReShade.log", "ReShade"),
     ("ReShadePreset.ini", "ReShade"),
+    ("skse64_*", "SKSE"),
+    ("f4se_*", "F4SE"),
+    ("sfse_*", "SFSE"),
+    ("RAGEPluginHook.exe", "RAGE Plugin Hook"),
+    ("modengine2_launcher.exe", "Mod Engine 2"),
 ];
 
 /// DLL names that are only mods when a matching loader/config is next to them.
@@ -105,7 +132,7 @@ fn conditional_dlls(present: &HashSet<String>) -> Vec<&'static str> {
     out
 }
 
-fn names_in(dir: &Path) -> Vec<String> {
+pub(crate) fn names_in(dir: &Path) -> Vec<String> {
     fs::read_dir(dir)
         .map(|rd| {
             rd.flatten()
@@ -137,11 +164,12 @@ fn suggestion(path: PathBuf, pattern: Option<String>, label: &str) -> Option<Mod
         mods: names.len(),
         examples: names.into_iter().take(5).collect(),
         already_added: false,
+        certain: true,
     })
 }
 
 /// Joins `a/b/c` case-insensitively (Windows folders differ in case between games).
-fn find_sub(base: &Path, rel: &str) -> Option<PathBuf> {
+pub(crate) fn find_sub(base: &Path, rel: &str) -> Option<PathBuf> {
     let mut cur = base.to_path_buf();
     for part in rel.split('/') {
         let exact = cur.join(part);
@@ -157,31 +185,53 @@ fn find_sub(base: &Path, rel: &str) -> Option<PathBuf> {
     Some(cur)
 }
 
+/// Script Hook or an ASI loader is installed (then `scripts` holds mods).
+fn has_script_hook(install_dir: &Path) -> bool {
+    names_in(install_dir).iter().any(|n| {
+        let n = n.to_lowercase();
+        n.ends_with(".asi") || n.starts_with("scripthook") || n == "dinput8.dll"
+    })
+}
+
+/// Existing mod folders of a game: the known places, also inside an Unreal project folder.
+fn rule_places(install_dir: &Path) -> Vec<(PathBuf, &'static str)> {
+    let script_hook = has_script_hook(install_dir);
+    let mut out: Vec<(PathBuf, &'static str)> = FOLDER_RULES
+        .iter()
+        // Some games keep their own scripts in "scripts" – only a mod folder with Script Hook.
+        .filter(|(rel, _)| *rel != "scripts" || script_hook)
+        .filter_map(|(rel, label)| Some((find_sub(install_dir, rel)?, *label)))
+        .collect();
+    let projects = fs::read_dir(install_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+        .take(120);
+    for p in projects {
+        for (rel, label) in UNREAL_RULES {
+            if let Some(d) = find_sub(&p.path(), rel) {
+                out.push((d, label));
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    out.retain(|(d, _)| seen.insert(d.to_string_lossy().to_lowercase()));
+    out
+}
+
+pub(crate) fn rule_dirs(install_dir: &Path) -> Vec<PathBuf> {
+    rule_places(install_dir).into_iter().map(|p| p.0).collect()
+}
+
 /// Mod suggestions for one install folder (plus user folders like
 /// `Documents\…\Mods` the caller passes in `extra`).
 pub fn detect_in(install_dir: &Path, extra: &[(PathBuf, &str)]) -> Vec<ModSuggestion> {
     let mut out: Vec<ModSuggestion> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     if install_dir.is_dir() {
-        let root_lower: Vec<String> = names_in(install_dir)
-            .iter()
-            .map(|n| n.to_lowercase())
-            .collect();
-        let script_hook = root_lower
-            .iter()
-            .any(|n| n.ends_with(".asi") || n.starts_with("scripthook") || n == "dinput8.dll");
-        for (rel, label) in FOLDER_RULES {
-            // Some games keep their own scripts in "scripts" – only a mod folder with Script Hook.
-            if *rel == "scripts" && !script_hook {
-                continue;
-            }
-            let Some(dir) = find_sub(install_dir, rel) else {
-                continue;
-            };
-            let key = dir.to_string_lossy().to_lowercase();
-            if !seen.insert(key) {
-                continue;
-            }
+        for (dir, label) in rule_places(install_dir) {
+            seen.insert(dir.to_string_lossy().to_lowercase());
             if let Some(s) = suggestion(dir, None, label) {
                 out.push(s);
             }
@@ -322,7 +372,10 @@ pub fn user_mod_dirs(
 }
 
 /// Installed games and their install folders (manual games use their exe folder).
-fn installed_games(db: &Database, game_id: Option<i64>) -> CoreResult<Vec<(i64, String, String)>> {
+pub(crate) fn installed_games(
+    db: &Database,
+    game_id: Option<i64>,
+) -> CoreResult<Vec<(i64, String, String)>> {
     let conn = db.conn()?;
     let mut stmt = conn.prepare(
         "SELECT g.id, g.title,
@@ -345,56 +398,28 @@ fn installed_games(db: &Database, game_id: Option<i64>) -> CoreResult<Vec<(i64, 
     Ok(out)
 }
 
-/// Suggestions for one game or all installed games. Folders already on the
-/// Mods page are marked, so the page can show "already added".
+/// Looks at one game or all installed games. Certain places are taken over right away;
+/// the result also names those the user removed before (not `already_added`).
 pub fn detect(
     db: &Database,
     game_id: Option<i64>,
     documents: &Path,
     local_app_data: &Path,
 ) -> CoreResult<Vec<GameModSuggestions>> {
-    // (game, path) → (folder id, stored name list)
-    let known: std::collections::HashMap<(i64, String), (i64, Option<String>)> = {
-        let conn = db.conn()?;
-        let mut stmt = conn
-            .prepare("SELECT game_id, path, id, pattern FROM game_folders WHERE kind = 'mods'")?;
-        let rows = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, Option<String>>(3)?,
-            ))
-        })?;
-        rows.collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .map(|(g, p, id, pat)| ((g, p.to_lowercase()), (id, pat)))
-            .collect()
-    };
     let mut out = Vec::new();
-    for (id, title, dir) in installed_games(db, game_id)? {
-        let extra = user_mod_dirs(&title, documents, local_app_data);
-        let mut suggestions = detect_in(Path::new(&dir), &extra);
-        if suggestions.is_empty() {
+    for (id, _, _) in installed_games(db, game_id)? {
+        let Some(l) = crate::services::mod_watch::look(db, id, documents, local_app_data)? else {
             continue;
-        }
-        for s in &mut suggestions {
-            if let Some((folder_id, stored)) = known.get(&(id, s.path.to_lowercase())) {
-                s.already_added = true;
-                // Newly recognised mod files in an added main folder are taken over.
-                if stored.is_some() && s.pattern.is_some() && stored != &s.pattern {
-                    db.conn()?.execute(
-                        "UPDATE game_folders SET pattern = ?1, label = ?2 WHERE id = ?3",
-                        params![s.pattern, s.label, folder_id],
-                    )?;
-                }
-            }
+        };
+        if l.suggestions.is_empty() {
+            continue;
         }
         out.push(GameModSuggestions {
             game_id: id,
-            title,
-            install_dir: dir,
-            suggestions,
+            title: l.title,
+            install_dir: l.install_dir,
+            added: l.added.len(),
+            suggestions: l.suggestions,
         });
     }
     Ok(out)
@@ -517,6 +542,7 @@ mod tests {
         let found = detect(&db, None, tmp.path(), tmp.path()).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].suggestions.len(), 2);
+        assert_eq!(found[0].added, 2, "both are taken over by themselves");
         let root = found[0]
             .suggestions
             .iter()
@@ -533,7 +559,11 @@ mod tests {
             Some(&root.label),
         )
         .unwrap();
-        let mods = sm::list_mods(&db, 1).unwrap();
+        let mods: Vec<_> = sm::list_mods(&db, 1)
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.folder_id == f.id)
+            .collect();
         assert_eq!(mods.len(), 3, "{mods:?}");
         assert!(mods.iter().all(|m| m.name != "GTA5.exe"));
         assert!(

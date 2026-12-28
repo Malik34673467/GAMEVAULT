@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_label">PC status</string>
+    <string name="widget_description">Shows whether your PC is on, which game is running and how warm it gets.</string>
+    <string name="widget_refresh">Refresh</string>
+    <string name="control_label">GAMEVAULT control</string>
+    <string name="control_summary">Lets your PC use this phone with mouse and keyboard while the screen is shared – only after you agree in the app.</string>
+    <string name="control_description">GAMEVAULT Remote uses this accessibility service only to carry out taps, swipes and text sent by your paired PC. You have to allow every session in the app; while it runs you see a coloured frame and a stop button. No screen contents or inputs are read, stored or sent.</string>
+</resources>

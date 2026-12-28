@@ -1,7 +1,7 @@
 // Settings: categories on the left, a search across everything, and the
 // options of the chosen category on the right.
 
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Archive,
   Bell,
@@ -22,6 +22,7 @@ import {
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   X,
 } from "lucide-react";
 import { useLanguage, useT, type TKey } from "../i18n";
@@ -32,6 +33,7 @@ import { cn, formatRelative } from "../lib/format";
 import { DEFAULT_SETTINGS, useSettings } from "../stores/settings";
 import { toast } from "../stores/toast";
 import { useNav } from "../stores/nav";
+import { clickCounter, openSecret } from "../stores/secrets";
 import type { AppInfo, CardSize, IntegrationsInfo, Language, LibraryView, PlatformId, SettingKey, Settings, Theme } from "../types/api";
 import { PlatformBadge } from "../components/games/PlatformBadge";
 import { BackupSettings } from "../components/insights/Backups";
@@ -40,14 +42,22 @@ import { useUpdate } from "../stores/update";
 import { Button } from "../components/ui/Button";
 import { Segmented, Select, TextInput, Toggle } from "../components/ui/Form";
 import { ConfirmDialog } from "../components/ui/Modal";
+import { DesignsSection } from "../components/settings/Designs";
+import { DiscordSection } from "../components/settings/Discord";
+import { EffectsCategory } from "../components/settings/Effects";
+import { BackgroundRows, FontBlock, IconBlock, PICTURE_TYPES } from "../components/settings/LookParts";
+import { Block, ChipList, matches, Note, Row, SearchCtx, Section, useSet } from "../components/settings/parts";
+
+const onVersion = clickCounter(7, () => openSecret("credits"));
 
 const ACCENTS = ["#8B6CFF", "#5B8CFF", "#2EC4B6", "#3ECF8E", "#F5B547", "#FF7A59", "#F2555A", "#E86BD0"];
 
-type CategoryId = "general" | "appearance" | "library" | "gaming" | "platforms" | "notifications" | "backups" | "pc" | "updates" | "privacy";
+type CategoryId = "general" | "appearance" | "effects" | "library" | "gaming" | "platforms" | "notifications" | "backups" | "pc" | "updates" | "privacy";
 
 const CATEGORIES: Array<{ id: CategoryId; icon: ReactNode }> = [
   { id: "general", icon: <SlidersHorizontal /> },
   { id: "appearance", icon: <Palette /> },
+  { id: "effects", icon: <Sparkles /> },
   { id: "library", icon: <LibraryBig /> },
   { id: "gaming", icon: <Gamepad2 /> },
   { id: "platforms", icon: <Plug /> },
@@ -57,72 +67,6 @@ const CATEGORIES: Array<{ id: CategoryId; icon: ReactNode }> = [
   { id: "updates", icon: <Download /> },
   { id: "privacy", icon: <ShieldCheck /> },
 ];
-
-/** The search text; rows that do not match it hide themselves. */
-const SearchCtx = createContext<{ query: string; all: boolean }>({ query: "", all: true });
-
-function matches(q: string, ...texts: Array<string | undefined>) {
-  const needle = q.trim().toLowerCase();
-  return !needle || texts.some((t) => t?.toLowerCase().includes(needle));
-}
-
-function Section({ title, children, hint }: { title: string; hint?: string; children: ReactNode }) {
-  return (
-    // Hidden automatically when the search leaves no row in it.
-    <section className="rounded-xl border border-line bg-card [&:not(:has([data-row]))]:hidden">
-      <div className="border-b border-line px-6 py-4">
-        <h2 className="text-[15px] font-semibold">{title}</h2>
-        {hint && <p className="mt-0.5 text-xs text-muted">{hint}</p>}
-      </div>
-      <div className="divide-y divide-line/70 px-6">{children}</div>
-    </section>
-  );
-}
-
-function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
-  const { query, all } = useContext(SearchCtx);
-  if (!all && !matches(query, label, hint)) return null;
-  return (
-    <div data-row className="flex items-center justify-between gap-8 py-4">
-      <div className="min-w-0">
-        <p className="text-sm font-medium">{label}</p>
-        {hint && <p className="mt-0.5 text-xs leading-relaxed text-muted">{hint}</p>}
-      </div>
-      <div className="shrink-0">{children}</div>
-    </div>
-  );
-}
-
-/** A row whose control sits below the text (lists, inputs). */
-function Block({ label, hint, children, keywords }: { label: string; hint?: string; children: ReactNode; keywords?: string }) {
-  const { query, all } = useContext(SearchCtx);
-  if (!all && !matches(query, label, hint, keywords)) return null;
-  return (
-    <div data-row className="py-4">
-      <p className="text-sm font-medium">{label}</p>
-      {hint && <p className="mt-0.5 text-xs leading-relaxed text-muted">{hint}</p>}
-      <div className="mt-3">{children}</div>
-    </div>
-  );
-}
-
-/** Plain text that only shows when no search is active. */
-function Note({ children, className }: { children: ReactNode; className?: string }) {
-  const { query } = useContext(SearchCtx);
-  if (query.trim()) return null;
-  return (
-    <div data-row className={cn("py-4 text-xs leading-relaxed text-muted", className)}>
-      {children}
-    </div>
-  );
-}
-
-function useSet() {
-  const setSetting = useSettings((s) => s.set);
-  return <K extends SettingKey>(key: K, value: Settings[K]) => {
-    setSetting(key, value).catch(toast.error);
-  };
-}
 
 export function SettingsPage() {
   const t = useT();
@@ -203,6 +147,7 @@ function CategoryView({ id, query, info }: { id: CategoryId; query: string; info
         </header>
         {id === "general" && <GeneralCategory />}
         {id === "appearance" && <AppearanceCategory />}
+        {id === "effects" && <EffectsCategory />}
         {id === "library" && <LibraryCategory />}
         {id === "gaming" && <GamingCategory />}
         {id === "platforms" && (
@@ -383,65 +328,16 @@ function AppearanceCategory() {
         <Row label={t("settings.look.glass")} hint={t("settings.look.glassHint")}>
           <Toggle label={t("settings.look.glass")} checked={values.uiGlass} onChange={(v) => set("uiGlass", v)} />
         </Row>
-        <Row label={t("settings.look.background")} hint={t("settings.look.backgroundHint")}>
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              onClick={async () => {
-                const f = await pickFile(t("settings.look.images"), ["png", "jpg", "jpeg", "webp", "gif", "bmp"]);
-                if (!f) return;
-                try {
-                  await api.appearanceSetBackground(f);
-                  await useSettings.getState().load();
-                } catch (e) {
-                  toast.error(e);
-                }
-              }}
-            >
-              {values.uiBackground ? t("settings.look.backgroundChange") : t("settings.look.backgroundPick")}
-            </Button>
-            {values.uiBackground && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() =>
-                  api
-                    .appearanceSetBackground(null)
-                    .then(() => useSettings.getState().load())
-                    .catch(toast.error)
-                }
-              >
-                {t("common.remove")}
-              </Button>
-            )}
-          </div>
-        </Row>
-        {values.uiBackground && (
-          <>
-            <Row label={t("settings.look.dim")}>
-              <input
-                type="range"
-                min={0}
-                max={90}
-                step={5}
-                aria-label={t("settings.look.dim")}
-                value={values.uiBackgroundDim}
-                onChange={(e) => set("uiBackgroundDim", Number(e.target.value))}
-                className="w-48 accent-[var(--gv-accent)]"
-              />
-            </Row>
-            <Row label={t("settings.look.blur")}>
-              <Toggle label={t("settings.look.blur")} checked={values.uiBackgroundBlur} onChange={(v) => set("uiBackgroundBlur", v)} />
-            </Row>
-          </>
-        )}
-        <Row label={t("settings.reducedMotion")} hint={t("settings.reducedMotionHint")}>
-          <Toggle label={t("settings.reducedMotion")} checked={values.reducedMotion} onChange={(v) => set("reducedMotion", v)} />
-        </Row>
+        <BackgroundRows />
         <Row label={t("settings.sidebarCollapsed")}>
           <Toggle label={t("settings.sidebarCollapsed")} checked={values.sidebarCollapsed} onChange={(v) => set("sidebarCollapsed", v)} />
         </Row>
       </Section>
+      <Section title={t("settings.look.fontAndIcon")}>
+        <FontBlock />
+        <IconBlock />
+      </Section>
+      <DesignsSection />
       <Section title={t("settings.look.colorsTitle")} hint={t("settings.look.colorsHint")}>
         <div data-row className="grid grid-cols-1 gap-2 py-4 sm:grid-cols-2">
           {UI_COLORS.map((c) => {
@@ -495,7 +391,7 @@ function AppearanceCategory() {
                 <Button
                   size="sm"
                   onClick={async () => {
-                    const f = await pickFile(t("settings.look.images"), ["png", "jpg", "jpeg", "webp", "gif", "bmp"]);
+                    const f = await pickFile(t("settings.look.images"), PICTURE_TYPES);
                     if (!f) return;
                     try {
                       await api.appearanceSetImage(slot, f);
@@ -563,7 +459,18 @@ function LibraryCategory() {
           options={[
             { value: "grid", label: t("library.gridView") },
             { value: "list", label: t("library.listView") },
+            ...(values.shelfEnabled ? [{ value: "shelf" as const, label: t("library.shelfView") }] : []),
           ]}
+        />
+      </Row>
+      <Row label={t("settings.shelf")} hint={t("settings.shelfHint")}>
+        <Toggle
+          label={t("settings.shelf")}
+          checked={values.shelfEnabled}
+          onChange={(v) => {
+            if (!v && values.libraryView === "shelf") set("libraryView", "grid");
+            set("shelfEnabled", v);
+          }}
         />
       </Row>
       <Row label={t("settings.cardSize")}>
@@ -638,6 +545,7 @@ function GamingCategory() {
           </div>
         </Block>
       </Section>
+      <DiscordSection />
     </>
   );
 }
@@ -827,7 +735,11 @@ function PrivacyCategory({ info }: { info: AppInfo | null }) {
   /** Resets everything that is a preference – not the profile, language or setup state. */
   const resetAll = async () => {
     setBusy(true);
-    const keep: SettingKey[] = ["language", "profileName", "setupCompleted", "lastPage", "steamUserId", "trayHintShown", "searchHistory", "featuredGameId"];
+    // What the user typed in or already went through is not an "option" and stays.
+    const keep: SettingKey[] = [
+      "language", "profileName", "setupCompleted", "lastPage", "steamUserId", "trayHintShown", "searchHistory", "featuredGameId",
+      "lastVersion", "tourState", "secretsFound", "ownTips", "discordAppId",
+    ];
     try {
       for (const k of Object.keys(DEFAULT_SETTINGS) as SettingKey[]) {
         if (!keep.includes(k)) await useSettings.getState().reset(k);
@@ -859,7 +771,9 @@ function PrivacyCategory({ info }: { info: AppInfo | null }) {
           </Button>
         </Row>
         <Row label={t("settings.version")}>
-          <span className="font-mono text-[13px] text-fg-2">{info ? `${info.version} · ${t("settings.schema")} v${info.schemaVersion ?? "?"}` : "…"}</span>
+          <span onClick={onVersion} className="font-mono text-[13px] text-fg-2">
+            {info ? `${info.version} · ${t("settings.schema")} v${info.schemaVersion ?? "?"}` : "…"}
+          </span>
         </Row>
         <Row label={t("settings.diagnostics")} hint={t("settings.diagnosticsHint")}>
           <Button size="sm" icon={<ClipboardCopy className="size-4" />} onClick={() => void copyDiagnostics(info, values).then(() => toast.success(t("settings.diagnosticsCopied")))}>
@@ -894,22 +808,6 @@ function PrivacyCategory({ info }: { info: AppInfo | null }) {
 }
 
 // ----- Shared pieces -------------------------------------------------------------
-
-function ChipList(props: { items: string[]; onRemove: (v: string) => void; mono?: boolean }) {
-  const t = useT();
-  return (
-    <>
-      {props.items.map((p) => (
-        <span key={p} className={cn("inline-flex max-w-full items-center gap-1 rounded-lg border border-line bg-elevated py-0.5 pr-1 pl-2.5 text-xs", props.mono && "font-mono")}>
-          <span className="truncate">{p}</span>
-          <button type="button" aria-label={`${t("common.remove")}: ${p}`} onClick={() => props.onRemove(p)} className="rounded p-0.5 text-muted hover:text-fg">
-            <X className="size-3" />
-          </button>
-        </span>
-      ))}
-    </>
-  );
-}
 
 const SCANNABLE: PlatformId[] = ["steam", "epic", "ubisoft", "ea", "gog", "xbox", "battlenet"];
 
@@ -1155,7 +1053,7 @@ function NotificationsSection() {
   const t = useT();
   const values = useSettings((s) => s.values);
   const set = useSet();
-  const items: { key: "notifyAchievements" | "notifySessionEnd" | "notifyUpdates" | "notifyBackups" | "notifyGuardian" | "notifyDownloads" | "notifyCrash" | "tempAlert"; label: TKey }[] = [
+  const items: { key: "notifyAchievements" | "notifySessionEnd" | "notifyUpdates" | "notifyBackups" | "notifyGuardian" | "notifyDownloads" | "notifyCrash" | "notifyMods" | "tempAlert"; label: TKey }[] = [
     { key: "notifyAchievements", label: "settings.notify.achievements" },
     { key: "notifySessionEnd", label: "settings.notify.sessionEnd" },
     { key: "notifyUpdates", label: "settings.notify.updates" },
@@ -1163,6 +1061,7 @@ function NotificationsSection() {
     { key: "notifyGuardian", label: "settings.notify.guardian" },
     { key: "notifyDownloads", label: "settings.notify.downloads" },
     { key: "notifyCrash", label: "settings.notify.crash" },
+    { key: "notifyMods", label: "settings.notify.mods" },
     { key: "tempAlert", label: "settings.notify.temp" },
   ];
   return (

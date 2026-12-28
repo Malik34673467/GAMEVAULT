@@ -23,6 +23,11 @@ fun main(args: Array<String>) {
     check(j.list("a")[0] == 1L && j.list("a")[1] == 2.5 && j.list("a")[2] == "x\nä", "json parse")
     check(Json.obj(Json.write(j)) == j, "json write/parse round trip")
 
+    // Release notes → short list on the update screen
+    val md = "## 1.0.0\r\n\r\n- **Vault door:** opens at the start.\r\n- More security. All checked.\r\n* `x` [Link](https://a.b)\r\n\r\n## 0.9.8\r\n- old"
+    check(Notes.points(md) == listOf("Vault door", "More security", "x Link"), "release notes shortened")
+    check(Notes.points(md, 1).size == 1 && Notes.points(null).isEmpty() && Notes.points("text only").isEmpty(), "release notes: limits")
+
     // QR link
     val payload = """{"v":1,"pc":"TEST-PC","hosts":["127.0.0.1"],"port":$port,"fp":"$fp","code":"$code"}"""
     val uri = "gamevault://pair?d=" + Base64.getUrlEncoder().withoutPadding().encodeToString(payload.toByteArray())

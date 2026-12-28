@@ -4,6 +4,7 @@ import { api, onEvent } from "../lib/api";
 import { formatPlaytime } from "../lib/format";
 import type { RunningGame, TrackingEvent } from "../types/api";
 import { useLibrary } from "./library";
+import { beginCredits, checkMilestones, launchPhase, showsLaunch } from "./moments";
 import { toast } from "./toast";
 
 const WAIT_FOR_PROCESS_MS = 120_000;
@@ -42,18 +43,24 @@ export const useTracking = create<TrackingState>((set, get) => ({
             waiting,
           };
         });
-        if (title) toast.success(translate(lang, "game.nowRunning", { title }));
+        if (showsLaunch(e.gameId)) launchPhase(e.gameId, "running");
+        else if (title) toast.success(translate(lang, "game.nowRunning", { title }));
       } else {
         set((s) => {
           const running = { ...s.running };
           delete running[e.gameId];
           return { running };
         });
-        if (e.durationSecs != null) {
+        const secs = e.durationSecs;
+        if (secs != null) {
           void api
             .getGame(e.gameId)
-            .then((g) => toast.info(translate(lang, "game.sessionSaved", { title: g.title, duration: formatPlaytime(e.durationSecs!, lang) })))
+            .then((g) => {
+              if (beginCredits(e.sessionId, e.gameId, g.title, secs)) return;
+              toast.info(translate(lang, "game.sessionSaved", { title: g.title, duration: formatPlaytime(secs, lang) }));
+            })
             .catch(() => undefined);
+          checkMilestones(3000);
         }
       }
       useLibrary.getState().bump();

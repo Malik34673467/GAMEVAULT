@@ -131,10 +131,12 @@ pub fn start_tracking(app: &AppHandle) {
                                 gamevault_core::services::automation::Event::GameEnd(*game_id),
                             );
                             crate::pc_cmds::on_game_end(&app, *game_id);
+                            crate::mods_background::wake();
                         }
                         _ => {}
                     }
                     crate::remote::status_changed();
+                    crate::discord::wake();
                     let payload = match ev {
                         TrackEvent::Started {
                             game_id,
@@ -159,10 +161,16 @@ pub fn start_tracking(app: &AppHandle) {
                                 let _ = std::thread::Builder::new()
                                     .name("gv-ach-session".into())
                                     .spawn(move || {
-                                        std::thread::sleep(Duration::from_secs(30));
-                                        if is_steam_game(&a, game_id) {
-                                            sync_achievements(&a, Some(game_id), 1);
+                                        // Quickly for the summary after playing, and once
+                                        // more in case Steam was not up to date yet.
+                                        std::thread::sleep(Duration::from_secs(6));
+                                        scan_media(&a);
+                                        if !is_steam_game(&a, game_id) {
+                                            return;
                                         }
+                                        sync_achievements(&a, Some(game_id), 1);
+                                        std::thread::sleep(Duration::from_secs(45));
+                                        sync_achievements(&a, Some(game_id), 1);
                                     });
                             }
                             TrackingEvent {

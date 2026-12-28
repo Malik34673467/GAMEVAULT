@@ -1,5 +1,10 @@
 @import "@fontsource-variable/inter";
+@import "./fonts.css";
 @import "tailwindcss";
+@import "./vault.css";
+@import "./year.css";
+@import "./shelf.css";
+@import "./moments.css";
 
 /* ---------------------------------------------------------------------------
    GAMEVAULT design tokens. Components only use these semantic colors.
@@ -85,13 +90,22 @@ html[data-glass="true"] .bg-sidebar {
   backdrop-filter: blur(18px) saturate(1.2);
 }
 
-/* Own background picture: the page itself becomes see-through. */
+/* Own background picture or video: the page itself becomes see-through. */
 html[data-bg="true"],
 html[data-bg="true"] body {
   --gv-bg: transparent;
   --gv-bg-2: color-mix(in oklab, var(--gv-bg-2-solid) 78%, transparent);
   --gv-sidebar: color-mix(in oklab, var(--gv-sidebar-solid) 74%, transparent);
   background: transparent;
+}
+/* Quiet text needs more contrast on a picture. */
+:root[data-bg="true"][data-theme] {
+  --gv-fg-2: #c3c6cf;
+  --gv-muted: #a0a5b2;
+}
+:root[data-bg="true"][data-theme="light"] {
+  --gv-fg-2: #33363f;
+  --gv-muted: #555a66;
 }
 .gv-backdrop {
   position: fixed;
@@ -162,7 +176,7 @@ html[data-corners="pill"] {
   --color-warning: var(--gv-warning);
   --color-danger: var(--gv-danger);
   --color-info: var(--gv-info);
-  --font-sans: "Inter Variable", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-sans: var(--gv-font, system-ui, sans-serif);
   --radius-gv: var(--gv-radius);
   --shadow-gv: var(--gv-shadow);
 }
@@ -181,11 +195,13 @@ body {
   background: var(--gv-bg);
   color: var(--gv-fg);
   font-family: var(--font-sans);
-  font-feature-settings: "cv11", "ss01";
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
   user-select: none;
 }
+
+/* Letter shapes picked for Inter; other fonts mean something else by these names. */
+html[data-font="inter"] body { font-feature-settings: "cv11", "ss01"; }
 
 input,
 textarea,
@@ -200,6 +216,11 @@ textarea,
 *:focus-visible {
   outline: 2px solid var(--gv-accent);
   outline-offset: 2px;
+}
+
+/* Dialogs take the focus themselves – that is no choice of the keyboard user. */
+[tabindex="-1"]:focus-visible {
+  outline: none;
 }
 
 /* Thin scrollbars that match the theme. */
@@ -251,7 +272,7 @@ textarea,
 .gv-card-hover:hover { transform: translateY(-3px); box-shadow: var(--gv-shadow); }
 
 /* Off-screen cards skip layout/paint – keeps big libraries smooth. */
-.gv-cv { content-visibility: auto; contain-intrinsic-size: auto 320px; }
+.gv-cv { content-visibility: auto; contain-intrinsic-size: auto var(--gv-card-h, 320px); }
 
 :root[data-reduced-motion="true"] *,
 :root[data-reduced-motion="true"] *::before,

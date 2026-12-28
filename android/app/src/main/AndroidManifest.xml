@@ -89,6 +89,19 @@
                 android:resource="@xml/gv_control" />
         </service>
 
+        <!-- Home screen widget: PC status, running game, temperatures. -->
+        <receiver
+            android:name=".widget.StatusWidget"
+            android:exported="false"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info" />
+        </receiver>
+
         <!-- Background check for new app versions (asks GitHub, no PC needed). -->
         <service
             android:name=".UpdateJob"

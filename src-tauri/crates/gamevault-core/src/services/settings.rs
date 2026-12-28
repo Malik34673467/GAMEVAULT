@@ -84,6 +84,19 @@ pub const UI_COLOR_KEYS: &[&str] = &[
     "warning", "danger", "info",
 ];
 
+/// Fonts for the whole app (all shipped with GAMEVAULT, "system" uses the Windows font).
+pub const UI_FONTS: &[&str] = &[
+    "inter", "system", "rounded", "grotesk", "gaming", "scifi", "mono", "serif",
+];
+
+/// Colours of the vault logo (window, taskbar, tray, desktop shortcut).
+pub const APP_ICONS: &[&str] = &[
+    "violet", "blue", "cyan", "green", "gold", "orange", "red", "pink", "dark", "light",
+];
+
+/// Seasonal looks. `auto` picks by date.
+pub const SEASONS: &[&str] = &["auto", "off", "winter", "newyear", "halloween"];
+
 /// Places that can show an own picture.
 pub const UI_IMAGE_SLOTS: &[&str] = &["sidebar", "topbar", "home", "dialogs"];
 
@@ -118,7 +131,28 @@ fn validate(key: &str, value: &Value) -> CoreResult<()> {
             })
         }),
         "accentColor" => value.as_str().map(is_hex_color).unwrap_or(false),
-        "reducedMotion"
+        "uiFont" => one_of(value, UI_FONTS),
+        "appIcon" => one_of(value, APP_ICONS),
+        "season" => one_of(value, SEASONS),
+        "ownTips" => string_list(value, 50, 200),
+        "secretsFound" => string_list(value, 40, 40),
+        "tourState" => one_of(value, &["none", "pending", "done"]),
+        "lastVersion" => value.is_null() || value.as_str().is_some_and(|s| s.len() <= 20),
+        "discordAppId" => {
+            value.is_null()
+                || value.as_str().is_some_and(|s| {
+                    (17..=20).contains(&s.len()) && s.chars().all(|c| c.is_ascii_digit())
+                })
+        }
+        "introAnimation"
+        | "launchAnimation"
+        | "sessionCredits"
+        | "milestones"
+        | "loadingTips"
+        | "shelfEnabled"
+        | "notifyMods"
+        | "discordEnabled"
+        | "reducedMotion"
         | "sidebarCollapsed"
         | "demoMode"
         | "showPlaytimeOnCards"
@@ -243,7 +277,7 @@ fn validate(key: &str, value: &Value) -> CoreResult<()> {
         "galleryView" => one_of(value, &["grid", "list"]),
         "processExclusions" => string_list(value, 50, 100),
         "steamExtraLibraries" => string_list(value, 20, 500),
-        "libraryView" => one_of(value, &["grid", "list"]),
+        "libraryView" => one_of(value, &["grid", "list", "shelf"]),
         "cardSize" => one_of(value, &["small", "medium", "large"]),
         "librarySort" => {
             one_of(
@@ -378,7 +412,23 @@ pub fn defaults() -> Map<String, Value> {
         "uiBackgroundBlur": true,
         "uiColors": {},
         "uiImages": {},
-        "uiImageDim": 55
+        "uiImageDim": 55,
+        "uiFont": "inter",
+        "appIcon": "violet",
+        "season": "auto",
+        "introAnimation": true,
+        "launchAnimation": true,
+        "sessionCredits": true,
+        "milestones": true,
+        "loadingTips": true,
+        "ownTips": [],
+        "shelfEnabled": true,
+        "secretsFound": [],
+        "tourState": "none",
+        "lastVersion": null,
+        "notifyMods": true,
+        "discordEnabled": false,
+        "discordAppId": null
     });
     match (v, more, look) {
         (Value::Object(mut m), Value::Object(extra), Value::Object(look)) => {
@@ -406,6 +456,11 @@ pub fn get_all(db: &Database) -> CoreResult<Map<String, Value>> {
         }
     }
     Ok(out)
+}
+
+/// Would this value be accepted?
+pub fn is_valid(key: &str, value: &Value) -> bool {
+    validate(key, value).is_ok()
 }
 
 pub fn set(db: &Database, key: &str, value: Value) -> CoreResult<()> {
@@ -485,6 +540,13 @@ mod tests {
         .unwrap();
         assert!(set(&db, "uiImages", json!({ "everywhere": "x.png" })).is_err());
         assert!(set(&db, "theme", json!("amoled")).is_ok());
+        assert!(set(&db, "discordAppId", json!("1234567890123456789")).is_ok());
+        assert!(
+            set(&db, "discordAppId", json!("ghp_secret")).is_err(),
+            "only the public number"
+        );
+        assert!(set(&db, "uiFont", json!("url(evil)")).is_err());
+        assert!(set(&db, "libraryView", json!("shelf")).is_ok());
         assert!(set(&db, "lastPage", json!({"page": "nowhere"})).is_err());
         assert!(set(&db, "profileName", json!("   ")).is_err());
         assert!(set(&db, "profileName", json!("x".repeat(33))).is_err());

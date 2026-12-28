@@ -1,0 +1,64 @@
+/* Fonts the user can choose (Settings → Appearance). Shipped with the app – nothing is
+   loaded from the internet. Only Latin letters; everything else uses the Windows font. */
+@font-face {
+  font-family: "Nunito Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 1000;
+  src: url("@fontsource-variable/nunito/files/nunito-latin-wght-normal.woff2") format("woff2-variations");
+}
+@font-face {
+  font-family: "Space Grotesk Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 300 700;
+  src: url("@fontsource-variable/space-grotesk/files/space-grotesk-latin-wght-normal.woff2") format("woff2-variations");
+}
+@font-face {
+  font-family: "Orbitron Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400 900;
+  src: url("@fontsource-variable/orbitron/files/orbitron-latin-wght-normal.woff2") format("woff2-variations");
+}
+@font-face {
+  font-family: "JetBrains Mono Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2") format("woff2-variations");
+}
+@font-face {
+  font-family: "Source Serif 4 Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 900;
+  src: url("@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2") format("woff2-variations");
+}
+@font-face {
+  font-family: "Rajdhani";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400 500;
+  src: url("@fontsource/rajdhani/files/rajdhani-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Rajdhani";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 600 900;
+  src: url("@fontsource/rajdhani/files/rajdhani-latin-700-normal.woff2") format("woff2");
+}
+
+/* What the choice means – on <html> for the whole app, on single elements for previews.
+   Some fonts look small or wide next to others: `font-size-adjust` evens them out by the
+   height of their small letters without touching any spacing. */
+[data-font="inter"] { --gv-font: "Inter Variable", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; font-size-adjust: none; }
+[data-font="system"] { --gv-font: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; font-size-adjust: none; }
+[data-font="rounded"] { --gv-font: "Nunito Variable", "Segoe UI", sans-serif; font-size-adjust: 0.515; }
+[data-font="grotesk"] { --gv-font: "Space Grotesk Variable", "Segoe UI", sans-serif; font-size-adjust: 0.496; }
+[data-font="gaming"] { --gv-font: "Rajdhani", "Segoe UI", sans-serif; font-size-adjust: 0.58; }
+[data-font="scifi"] { --gv-font: "Orbitron Variable", "Segoe UI", sans-serif; font-size-adjust: 0.51; }
+[data-font="mono"] { --gv-font: "JetBrains Mono Variable", Consolas, monospace; font-size-adjust: 0.5; }
+[data-font="serif"] { --gv-font: "Source Serif 4 Variable", Georgia, serif; font-size-adjust: 0.51; }
+[data-font] { font-family: var(--gv-font); }

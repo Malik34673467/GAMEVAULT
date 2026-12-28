@@ -97,7 +97,7 @@ abstract class Screen(val act: MainActivity) : RemoteClient.Listener {
 
     override fun onWelcome(welcome: Map<String, Any?>) = reload()
 
-    fun toast(s: String) = Toast.makeText(act, s, Toast.LENGTH_SHORT).show()
+    fun toast(s: String) = Toast.makeText(act, s, if (s.length > 60) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
 
     /** Sends a request; shows the error as a toast. */
     fun call(method: String, params: Map<String, Any?> = emptyMap(), onOk: (Any?) -> Unit = {}) {

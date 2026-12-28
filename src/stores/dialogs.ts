@@ -10,6 +10,8 @@ type Dialog =
   | { kind: "deleteCollection"; id: number; name: string }
   | { kind: "featuredGame" }
   | { kind: "import" }
+  | { kind: "pickGame" }
+  | { kind: "series"; gameId: number }
   | { kind: "challenge"; gameId?: number | null; challengeId?: number };
 
 interface DialogState {

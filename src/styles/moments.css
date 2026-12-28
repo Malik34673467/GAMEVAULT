@@ -1,0 +1,265 @@
+/* Special moments: start animation, credits after playing, milestones. */
+.moment {
+  position: fixed;
+  inset: 0;
+  z-index: 170;
+  overflow: hidden;
+  color: #f3f3f5;
+  background: #0b0c10;
+  user-select: none;
+}
+.moment-back {
+  position: absolute;
+  inset: 0;
+}
+.moment-back[data-picture="true"] {
+  inset: -40px;
+  background-size: cover;
+  background-position: center 28%;
+  filter: blur(26px) saturate(1.15);
+}
+.moment-veil {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 50% 42%, transparent 22%, rgb(6 7 10 / 0.62) 88%),
+    linear-gradient(180deg, rgb(6 7 10 / 0.46), rgb(6 7 10 / 0.6) 55%, rgb(6 7 10 / 0.88));
+}
+
+/* ---- Start animation ---- */
+.launch {
+  --s: min(60vmin, 600px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--s) * 0.075);
+  animation: gv-fade-in 180ms ease-out both;
+}
+.launch-stage {
+  position: relative;
+  width: var(--s);
+  height: var(--s);
+  perspective: calc(var(--s) * 2.2);
+}
+.launch-ring {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  animation: launch-ring-in 620ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+.launch-ticks {
+  transform-origin: 300px 300px;
+  animation: vault-turn 40s linear infinite;
+}
+.launch-arc {
+  stroke-dasharray: 24 76;
+  transform-origin: 300px 300px;
+  animation: vault-turn 1.5s linear infinite;
+  transition: stroke-dasharray 520ms cubic-bezier(0.3, 0, 0.2, 1);
+}
+.launch-bolt {
+  transition: transform 380ms cubic-bezier(0.6, 0, 0.3, 1);
+}
+.launch[data-phase="running"] .launch-arc {
+  stroke-dasharray: 100 0;
+}
+.launch[data-phase="running"] .launch-bolt {
+  transform: translateY(20px);
+}
+.launch-cover {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: calc(var(--s) * 0.46);
+  margin-left: calc(var(--s) * -0.23);
+  transform: translateY(-50%);
+  transform-style: preserve-3d;
+  animation: launch-cover-in 700ms cubic-bezier(0.16, 0.9, 0.3, 1) both;
+  transition: transform 460ms cubic-bezier(0.55, 0, 0.8, 0.4), opacity 340ms ease 100ms;
+}
+.launch-float {
+  animation: launch-float 7s ease-in-out 700ms infinite alternate;
+}
+.launch-text {
+  position: relative;
+  max-width: min(80vw, 760px);
+  text-align: center;
+  animation: gv-page-in 420ms ease-out 180ms both;
+}
+.launch[data-leaving="true"] {
+  opacity: 0;
+  transition: opacity 340ms ease 130ms;
+}
+.launch[data-leaving="true"] .launch-cover {
+  animation: none;
+  transform: translateY(-50%) scale(1.9);
+}
+.launch[data-leaving="true"] .launch-ring {
+  animation: none;
+  transform: scale(1.7);
+  opacity: 0;
+  transition: transform 460ms cubic-bezier(0.55, 0, 0.8, 0.4), opacity 300ms ease;
+}
+@keyframes launch-ring-in {
+  from { opacity: 0; transform: scale(0.72) rotate(-70deg); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes launch-cover-in {
+  from { opacity: 0; transform: translateY(-38%) rotateY(-55deg) scale(0.72); }
+  to { opacity: 1; transform: translateY(-50%); }
+}
+@keyframes launch-float {
+  from { transform: rotateY(-9deg) rotateX(2deg); }
+  to { transform: rotateY(9deg) rotateX(-2deg); }
+}
+
+/* ---- After playing ---- */
+.credits {
+  z-index: 45; /* below the picture viewer */
+}
+.credits-card {
+  animation: gv-pop-in 260ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+  backdrop-filter: blur(20px);
+}
+.credits-row {
+  opacity: 0;
+}
+.credits[data-go="true"] .credits-row {
+  animation: credits-roll 460ms cubic-bezier(0.2, 0.75, 0.3, 1) both;
+}
+.credits[data-go="true"] .credits-cover {
+  animation: credits-cover 700ms cubic-bezier(0.16, 0.9, 0.3, 1) both;
+}
+@keyframes credits-roll {
+  from { opacity: 0; transform: translateY(22px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes credits-cover {
+  from { opacity: 0; transform: perspective(900px) rotateY(-38deg) translateX(-16px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---- Milestones ---- */
+.party {
+  --cover: min(26vmin, 240px);
+  --medal: calc(var(--cover) * 0.72);
+  z-index: 160;
+  animation: gv-fade-in 260ms ease-out both;
+}
+.party[data-leaving="true"] {
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+.party-rays {
+  position: absolute;
+  top: 38%;
+  left: 50%;
+  width: 190vmax;
+  height: 190vmax;
+  margin: -95vmax 0 0 -95vmax;
+  background: repeating-conic-gradient(from 0deg, color-mix(in oklab, var(--gv-accent) 46%, transparent) 0 7deg, transparent 7deg 20deg);
+  -webkit-mask: radial-gradient(circle, #000 4%, transparent 34%);
+  mask: radial-gradient(circle, #000 4%, transparent 34%);
+  opacity: 0.55;
+  animation: vault-turn 70s linear infinite;
+}
+.party[data-gold="true"] .party-rays {
+  background: repeating-conic-gradient(from 0deg, rgb(245 181 71 / 0.46) 0 7deg, transparent 7deg 20deg);
+}
+.party-cover {
+  position: relative;
+  width: var(--cover);
+  animation: party-cover 620ms cubic-bezier(0.18, 1.1, 0.35, 1) both;
+}
+.party-medal {
+  position: absolute;
+  right: calc(var(--medal) * -0.42);
+  bottom: calc(var(--medal) * -0.24);
+  width: var(--medal);
+  height: var(--medal);
+  filter: drop-shadow(0 12px 26px rgb(0 0 0 / 0.65));
+  animation: party-medal 640ms cubic-bezier(0.2, 1.35, 0.4, 1) 260ms both;
+}
+.party-title {
+  animation: party-title 520ms cubic-bezier(0.16, 0.9, 0.3, 1) 380ms both;
+}
+.party-text {
+  animation: credits-roll 460ms ease-out 560ms both;
+}
+@keyframes party-cover {
+  from { opacity: 0; transform: translateY(40px) scale(0.7) rotate(-6deg); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes party-medal {
+  from { opacity: 0; transform: scale(2.4) rotate(-50deg); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes party-title {
+  from { opacity: 0; transform: translateY(18px) scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---- Seasons ---- */
+.season-back,
+.season-front {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.season-back {
+  z-index: -1; /* behind the cards, above an own background picture */
+}
+.season-front {
+  z-index: 34;
+}
+.season-web {
+  position: fixed;
+  top: 64px;
+  right: 0;
+  z-index: -1;
+  width: 190px;
+  height: 190px;
+  color: color-mix(in oklab, var(--gv-fg) 26%, transparent);
+  pointer-events: none;
+  overflow: visible;
+}
+.season-spider {
+  color: color-mix(in oklab, var(--gv-fg) 62%, var(--gv-bg-solid));
+  animation: season-spider 16s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+@keyframes season-spider {
+  0%, 8%, 100% { transform: translateY(-6px); }
+  40%, 60% { transform: translateY(86px); }
+}
+
+/* ---- Hidden extras ---- */
+.secret-drop {
+  top: -70px;
+  opacity: 0;
+  animation: secret-drop linear 2 both;
+}
+@keyframes secret-drop {
+  0% { opacity: 1; transform: none; }
+  90% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(calc(100vh + 120px)) rotate(var(--turn, 360deg)); }
+}
+.secret-disco {
+  animation: secret-disco 9s ease-in-out both;
+}
+.secret-disco [data-logo] {
+  animation: vault-turn 1.5s cubic-bezier(0.45, 0, 0.55, 1) 6;
+}
+@keyframes secret-disco {
+  to { filter: hue-rotate(360deg); }
+}
+.secret-roll {
+  padding: 58vh 32px 0;
+  animation: secret-roll 36s linear 600ms both;
+}
+@keyframes secret-roll {
+  from { transform: none; }
+  to { transform: translateY(-100%); }
+}

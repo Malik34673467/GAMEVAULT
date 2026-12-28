@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock, Download, Gamepad2, Heart, LibraryBig, Pencil, Play, Plus, SlidersHorizontal, Sparkles, Trophy } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock, Download, Gamepad2, Heart, LibraryBig, PartyPopper, Pencil, Play, Plus, SlidersHorizontal, Sparkles, Trophy, X } from "lucide-react";
 import { useLanguage, useT, type TKey } from "../i18n";
 import { api, fileUrl, hasBackend } from "../lib/api";
 import { cn } from "../lib/format";
@@ -15,6 +15,7 @@ import { useNotifications } from "../stores/notifications";
 import { useSettings } from "../stores/settings";
 import { useIsRunning } from "../stores/tracking";
 import { toast } from "../stores/toast";
+import { isReviewSeason, openYear, reviewYear } from "../stores/year";
 import { HOME_WIDGETS, type Dashboard, type GameDetails, type GameSummary, type HomeWidget, type LibraryOverview } from "../types/api";
 import { GameCard } from "../components/games/GameCard";
 import { GameCover } from "../components/games/GameCover";
@@ -153,6 +154,7 @@ export function HomePage() {
   return (
     <div className="space-y-10">
       <HomeBanner />
+      <YearBanner />
       <div className="-mb-6 flex justify-end">
         <button type="button" onClick={() => setCustomize(true)} className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-fg">
           <SlidersHorizontal className="size-3.5" /> {t("home.customize")}
@@ -164,6 +166,49 @@ export function HomePage() {
       {widgets.length === 0 && <p className="py-16 text-center text-sm text-muted">{t("home.allHidden")}</p>}
       {customize && <CustomizeHome onClose={() => setCustomize(false)} />}
     </div>
+  );
+}
+
+/** Around New Year: the year in review is ready. */
+function YearBanner() {
+  const t = useT();
+  const year = reviewYear();
+  const key = `gv.year.${year}`;
+  const [hidden, setHidden] = useState(() => {
+    try {
+      return localStorage.getItem(key) === "0";
+    } catch {
+      return false;
+    }
+  });
+  if (hidden || !isReviewSeason()) return null;
+  return (
+    <section className="relative flex items-center gap-5 overflow-hidden rounded-2xl border border-accent/40 bg-gradient-to-r from-accent/30 via-accent/12 to-transparent px-6 py-5">
+      <PartyPopper className="size-8 shrink-0 text-accent-2" />
+      <div className="min-w-0 flex-1">
+        <p className="text-[17px] font-semibold">{t("year.bannerTitle", { year })}</p>
+        <p className="mt-0.5 text-sm text-fg-2">{t("year.bannerText")}</p>
+      </div>
+      <Button variant="primary" onClick={() => openYear(year)}>
+        {t("year.bannerButton")}
+      </Button>
+      <button
+        type="button"
+        aria-label={t("year.hideBanner")}
+        title={t("year.hideBanner")}
+        className="rounded-lg p-1.5 text-muted hover:bg-elevated hover:text-fg"
+        onClick={() => {
+          setHidden(true);
+          try {
+            localStorage.setItem(key, "0");
+          } catch {
+            /* only hides it until the next start then */
+          }
+        }}
+      >
+        <X className="size-4" />
+      </button>
+    </section>
   );
 }
 

@@ -89,6 +89,10 @@ pub struct GameSummary {
     /// The Roblox app entry, under which all Roblox experiences are grouped.
     #[serde(default)]
     pub is_roblox_app: bool,
+    /// Mods that are switched on right now (0 = not modded).
+    pub mods_active: i64,
+    /// How long the main story takes, if entered.
+    pub beat_minutes: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

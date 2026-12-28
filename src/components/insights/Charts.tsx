@@ -7,6 +7,7 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { useLanguage, useT } from "../../i18n";
 import { addDays, locale, parseDay, toDay, weekStart } from "../../lib/dates";
 import { cn, formatHours, formatPlaytime } from "../../lib/format";
+import { uiZoom } from "../../lib/zoom";
 
 export interface Point {
   key: string;
@@ -198,7 +199,8 @@ export function ActivityCalendar({ days, end }: { days: Map<string, { seconds: n
                       onMouseEnter={(e) => {
                         const r = e.currentTarget.getBoundingClientRect();
                         const host = e.currentTarget.closest(".relative")!.getBoundingClientRect();
-                        setHover({ day, x: r.left - host.left + r.width / 2, y: r.top - host.top });
+                        const z = uiZoom();
+                        setHover({ day, x: (r.left - host.left + r.width / 2) / z, y: (r.top - host.top) / z });
                       }}
                       className={cn("size-[11px] rounded-[2px]", future && "opacity-0")}
                       style={{ background: cellColor(level(v?.seconds ?? 0, max)) }}

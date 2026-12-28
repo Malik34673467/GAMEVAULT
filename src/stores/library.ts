@@ -10,6 +10,7 @@ export type LibraryView =
   | { kind: "notInstalled" }
   | { kind: "recentlyPlayed" }
   | { kind: "recentlyAdded" }
+  | { kind: "series" }
   | { kind: "collection"; id: number };
 
 export type PlaytimeRange = "any" | "none" | "under2" | "2to10" | "over10";

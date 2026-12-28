@@ -15,6 +15,9 @@ export const GameCover = memo(function GameCover(props: {
   className?: string;
   rounded?: string;
   showTitle?: boolean;
+  /** Labels lie over the corners: without a picture, the text makes room for them. */
+  pillOnTop?: boolean;
+  pillBelow?: boolean;
 }) {
   const coverUrl = fileUrl(props.path);
   const bannerUrl = fileUrl(props.banner ?? null);
@@ -53,7 +56,7 @@ export const GameCover = memo(function GameCover(props: {
     >
       {(!url || failed || !loaded) && (
         <div
-          className="absolute inset-0 flex flex-col justify-between p-[0.8em]"
+          className={cn("absolute inset-0 flex flex-col justify-between p-[0.8em]", props.pillOnTop && "pt-10", props.pillBelow && "pb-10")}
           style={{
             background: `linear-gradient(155deg, hsl(${hue} 42% 30%) 0%, hsl(${(hue + 40) % 360} 38% 16%) 60%, hsl(${(hue + 70) % 360} 30% 10%) 100%)`,
           }}

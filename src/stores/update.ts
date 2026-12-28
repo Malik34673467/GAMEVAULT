@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api, onEvent } from "../lib/api";
 import type { UpdateInfo, UpdateProgress, UpdateStatus } from "../types/api";
+import { toast } from "./toast";
 
 interface UpdateState {
   status: UpdateStatus | null;
@@ -11,6 +12,8 @@ interface UpdateState {
   error: unknown;
   progress: UpdateProgress | null;
   installing: boolean;
+  /** Version of an update GAMEVAULT installs by itself. */
+  installingVersion: string | null;
   dismissed: boolean;
   loadStatus: () => Promise<void>;
   check: (silent?: boolean) => Promise<void>;
@@ -26,6 +29,7 @@ export const useUpdate = create<UpdateState>((set, get) => ({
   error: null,
   progress: null,
   installing: false,
+  installingVersion: null,
   dismissed: false,
   loadStatus: async () => {
     try {
@@ -54,6 +58,7 @@ export const useUpdate = create<UpdateState>((set, get) => ({
       await api.updateInstall(); // GAMEVAULT restarts when this succeeds
     } catch (error) {
       set({ error, installing: false, progress: null });
+      toast.error(error);
     } finally {
       stop();
     }

@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Check, FolderPlus, History, Monitor, Moon, Sun, X } from "lucide-react";
-import logo from "../../assets/logo-mark.svg";
 import { useT, type TKey } from "../../i18n";
 import { api, pickFolder } from "../../lib/api";
 import { cn } from "../../lib/format";
+import { useLogo } from "../../lib/logo";
 import { useNav } from "../../stores/nav";
 import { useSettings } from "../../stores/settings";
 import { toast } from "../../stores/toast";
@@ -21,6 +21,7 @@ const SOURCES: PlatformId[] = ["steam", "epic", "ubisoft", "ea", "gog", "xbox", 
 /** First-launch setup. Skippable at any time; everything can be changed later. */
 export function SetupWizard() {
   const t = useT();
+  const logo = useLogo();
   const values = useSettings((s) => s.values);
   const setSetting = useSettings((s) => s.set);
   const [step, setStep] = useState<Step>("welcome");

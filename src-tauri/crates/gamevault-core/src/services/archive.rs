@@ -126,7 +126,11 @@ pub fn list(path: &Path) -> CoreResult<Vec<Entry>> {
             let mut zip = zip::ZipArchive::new(File::open(path)?).map_err(err)?;
             for i in 0..zip.len() {
                 let e = zip.by_index_raw(i).map_err(err)?;
-                push(e.name(), e.size(), e.is_dir())?;
+                // An unreadable name is left out, like an unsafe one.
+                let Ok(name) = e.name().map(|n| n.into_owned()) else {
+                    continue;
+                };
+                push(&name, e.size(), e.is_dir())?;
             }
         }
         Kind::SevenZ => {
@@ -190,7 +194,7 @@ fn for_each_file(path: &Path, visit: &mut Visit<'_>) -> CoreResult<()> {
                 if e.is_dir() {
                     continue;
                 }
-                let Some(rel) = safe_rel(e.name()) else {
+                let Some(rel) = e.name().ok().and_then(|n| safe_rel(&n)) else {
                     continue;
                 };
                 let size = e.size();

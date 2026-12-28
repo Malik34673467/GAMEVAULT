@@ -1,6 +1,6 @@
 [package]
 name = "gamevault-core"
-version = "0.9.8"
+version = "1.0.0"
 edition = "2021"
 description = "GAMEVAULT core services (database, library, settings) – independent of the UI layer"
 
@@ -19,7 +19,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 fast_image_resize = "6"
 jpeg-encoder = { version = "0.7", features = ["simd"] }
 sha2 = "0.10"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 getrandom = "0.3"
 base64 = "0.22"
 # Mod archives: 7z (pure Rust) and RAR (official UnRAR source – extract only).

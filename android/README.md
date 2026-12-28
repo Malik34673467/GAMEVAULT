@@ -18,6 +18,8 @@ eigenen WLAN. Es gibt keinen Cloud-Dienst und kein Konto.
   - **PC-Bildschirm ansehen** (Bildschirm → PC-Bildschirm öffnen), Qualität Mobil/Mittel/Hoch, Pause, Monitorwechsel
   - **Handy mit der PC-Maus steuern**, während das Handy seinen Bildschirm teilt (siehe unten)
   - **Unterwegs über mobile Daten** mit Tailscale (siehe unten)
+- **Seit 1.0.0:** Widget für den Startbildschirm (PC-Status, laufendes Spiel, Temperaturen), Tresor-Animation beim
+  Öffnen und Update-Bildschirm mit Fortschritt
 
 ## Installieren
 
@@ -28,12 +30,20 @@ eigenen WLAN. Es gibt keinen Cloud-Dienst und kein Konto.
 
 Beim ersten Einschalten von Remote fragt die Windows-Firewall nach. Erlaube dort **private Netzwerke**.
 
+## Widget
+
+In der App **Mehr → Widget** antippen, oder den Startbildschirm gedrückt halten → Widgets → GAMEVAULT Remote. Das Widget
+übernimmt die Farben der App. Ein Tipp darauf öffnet sie, der runde Pfeil fragt den PC sofort. Ohne Verbindung steht
+dort, wann der PC zuletzt an war.
+
 ## Sicherheit
 
 - Die Verbindung läuft über TLS. Das Handy vertraut nur dem Zertifikat, dessen SHA-256 im QR-Code steht (Pinning).
 - Der Kopplungscode gilt 2 Minuten und nur für ein Gerät. Jede Kopplung musst du am PC bestätigen.
 - Neue Geräte dürfen erst nur **ansehen**. Weitere Rechte gibst du am PC pro Gerät frei.
 - Das Handy speichert sein Geheimnis mit einem Schlüssel aus dem Android-Keystore. Der PC speichert nur einen Hash davon.
+- Der PC antwortet nur Geräten aus dem Heimnetz, per Kabel oder über Tailscale. Nach 8 falschen Anmeldungen ist eine
+  Adresse mindestens 5 Minuten gesperrt; „Handy koppeln“ am PC hebt die Sperre auf.
 
 ## Handy vom PC aus steuern (einmal einrichten)
 

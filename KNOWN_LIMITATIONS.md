@@ -1,9 +1,27 @@
-# Bekannte Einschränkungen (Stand 0.8.1)
+# Bekannte Einschränkungen (Stand 1.0.0)
 
-## Noch nicht gebaut (geplant)
+## Neu in 1.0.0
 
-Alle geplanten Phasen (1–9) sind gebaut. Mögliche spätere Erweiterungen: weitere Bildquellen (z. B. SteamGridDB) für
-Spiele, die es nicht auf Steam gibt, echte Listen-Virtualisierung für sehr große Bibliotheken, Mod-Profile.
+- **Durchspielzeit** trägst du einmal von Hand ein (Knopf „Bei HowLongToBeat nachschlagen“). HowLongToBeat bietet
+  Programmen keinen offiziellen Zugang, und GAMEVAULT liest die Seite nicht heimlich aus.
+- **Discord-Status** braucht eine eigene Application ID (kostenlos, einmalig). Eine gemeinsame ID für alle gibt es bewusst
+  nicht. Der Status läuft nur über die Discord-App auf demselben PC, nicht über Discord im Browser.
+- **Mods zwischen Spieldateien** erkennt GAMEVAULT an Datum, Dateityp und der Windows-Markierung „aus dem Internet“.
+  Wurde das ganze Spiel kopiert oder verschoben, fehlen diese Hinweise zum Teil – dann fragt es häufiger „Ist das eine
+  Mod?“. Mods, die eine **Spieldatei überschrieben** haben, lassen sich nicht abschalten; zurück geht es nur über die
+  Dateiprüfung des Launchers (Steam: Eigenschaften → Installierte Dateien → Überprüfen).
+- **Jahresrückblick:** zählt nur Zeit, die GAMEVAULT selbst erfasst hat. Gesamtstunden aus Steam haben kein Datum.
+- **Video als Hintergrund:** MP4 (H.264) und WebM. HEVC/H.265 und MKV spielt die Oberfläche meist nicht ab. Videos über
+  100 MB kommen nicht mit in eine Design-Datei.
+- **App-Symbol:** Fenster, Taskleiste, Infobereich und Verknüpfungen, die GAMEVAULT starten, wechseln die Farbe. Angeheftete
+  Symbole zeigt Windows manchmal erst nach einem Neustart neu. Das Symbol der `.exe`-Datei selbst bleibt violett.
+- **Handy-Widget:** Solange die App mit dem PC verbunden ist, ist der Stand aktuell. Ohne Hintergrundverbindung fragt es
+  etwa jede halbe Stunde nach (im Ruhezustand seltener) und zeigt sonst, wann der PC zuletzt an war.
+
+## Noch nicht gebaut
+
+Mögliche spätere Erweiterungen: weitere Bildquellen (z. B. SteamGridDB) für Spiele, die es nicht auf Steam gibt, echte
+Listen-Virtualisierung für sehr große Bibliotheken, Mod-Profile.
 
 ## Plattformen
 
@@ -44,9 +62,8 @@ Spiele, die es nicht auf Steam gibt, echte Listen-Virtualisierung für sehr gro�
   greift nie in Spielprozesse ein.
 - **Auto-Updater:** In 0.3.0 war das Update-Plugin nicht aktiv. 0.4.0 musste daher einmal von Hand installiert werden;
   ab 0.4.0 kommen Updates über die App. Windows zeigt beim Installieren kurz das Setup-Fenster (passiver Modus).
-- **Mods:** GAMEVAULT verwaltet Dateien/Ordner in einem Mod-Ordner (an/aus durch Verschieben). Mods, die Dateien des
-  Spiels selbst ersetzen (z. B. manche GTA-V-Mods im Spielordner), lassen sich so nur verwalten, wenn sie in einem eigenen
-  Ordner liegen (z. B. `scripts`, `lml`, `mods`). Das Ladeverhalten bestimmt das Spiel bzw. sein Mod-Loader.
+- **Mods:** GAMEVAULT verwaltet Dateien/Ordner in einem Mod-Ordner (an/aus durch Verschieben) und einzelne Mod-Dateien
+  neben den Spieldateien. Das Ladeverhalten bestimmt das Spiel bzw. sein Mod-Loader.
 - **Spielstände:** Die Ordner-Vorschläge beruhen auf dem Spielnamen und sollten kurz geprüft werden. Wiederherstellen
   überschreibt nur Dateien aus der Sicherung, andere Dateien bleiben – vorher wird automatisch gesichert.
 - **Infobereich & Benachrichtigungen:** Wenn Windows Benachrichtigungen unterdrückt (Fokus-Assistent/„Nicht stören“),
@@ -100,11 +117,11 @@ Spiele, die es nicht auf Steam gibt, echte Listen-Virtualisierung für sehr gro�
 
 - **Unterwegs (mobile Daten) nur über Tailscale** (seit 0.9.0): Ohne Tailscale auf PC und Handy gibt es außerhalb des
   WLANs keine Verbindung. Einen eigenen Relay-Server betreibt GAMEVAULT bewusst nicht. Klappt es mit Tailscale nicht,
-  GAMEVAULT in der Windows-Firewall auch für „Öffentliche Netzwerke“ erlauben (das Tailscale-Netz gilt oft als öffentlich).
-- **Benachrichtigungen aufs Handy** kommen nur, solange die App verbunden ist (Hintergrundverbindung an). Es gibt
-  bewusst keinen Cloud-Push-Dienst. Manche Handys (Akku-Optimierung, z. B. Xiaomi/Huawei) beenden Hintergrund-Apps
+  unter Remote → Unterwegs auf „Firewall freigeben“ klicken (öffnet nur das Tailscale-Netz, nicht das Internet).
+- **Benachrichtigungen aufs Handy** kommen nur, solange die App verbunden ist (Hintergrundverbindung an). Ausnahme: Den
+  Hinweis auf ein neues Update holt sich das Handy selbst. Es gibt bewusst keinen Cloud-Push-Dienst. Manche Handys (Akku-Optimierung, z. B. Xiaomi/Huawei) beenden Hintergrund-Apps
   trotzdem – dann in den Akku-Einstellungen für GAMEVAULT Remote „Nicht optimieren“ wählen.
-- **CPU-Temperatur** liefert Windows ohne Zusatztreiber nicht → „nicht verfügbar“. GPU-Temperatur nur bei NVIDIA (NVML).
+- **CPU-Temperatur** liefert Windows ohne Zusatztreiber nicht, also „nicht verfügbar“. GPU-Temperatur nur bei NVIDIA (NVML).
 - **Steam-, Epic- und andere Launcher-Downloads** lassen sich nicht steuern; der Download-Manager verwaltet nur seine
   eigenen Downloads (Links, die du hinzufügst).
 - **Fortsetzen** klappt nur, wenn der Server HTTP-Range unterstützt – sonst startet der Download neu. Links, die eine
@@ -118,8 +135,7 @@ Spiele, die es nicht auf Steam gibt, echte Listen-Virtualisierung für sehr gro�
 - **APK-Signatur:** Die APK wird nur mit festem Signierschlüssel gebaut (GitHub-Secrets, Anleitung in `android/README.md`).
   Fehlen die Secrets, bricht der Android-Build ab. Beim ersten Wechsel auf den festen Schlüssel muss die alte App
   einmal deinstalliert werden.
-- **QR-Scanner:** typgeprüft und die Erkennung auf dem PC mit erzeugten Kamerabildern getestet; auf echten Handys
-  (v. a. Samsung) noch nicht von mir geprüft. Klappt die Kamera nicht, geht „Ohne Kamera verbinden“ immer.
+- **QR-Scanner:** Klappt die Kamera nicht, geht „Ohne Kamera verbinden“ immer.
 - Die Android-App wurde hier typgeprüft und ihre Netzwerkschicht gegen den echten Server getestet; ein Build zur APK
   und der Test auf einem echten Handy passieren erst über GitHub Actions bzw. bei dir.
 
@@ -132,8 +148,9 @@ Spiele, die es nicht auf Steam gibt, echte Listen-Virtualisierung für sehr gro�
 - **Konflikte** erkennt GAMEVAULT nur über gleiche Dateipfade in Mod-Ordnern und doppelte Mod-IDs – nicht, ob zwei
   Mods sich inhaltlich widersprechen (z. B. Lade-Reihenfolge bei Bethesda-Plugins).
 - **Archive:** ZIP, 7z und RAR (nur entpacken). Passwortgeschützte und mehrteilige RAR-Archive gehen nicht.
-- **Minecraft-Profile direkt starten** geht nur mit Prism, PolyMC, MultiMC und ATLauncher. Bei allen anderen öffnet
-  GAMEVAULT den Launcher, dort wählst du das Profil. Profile, die sich einen Mods-Ordner teilen (z. B. mehrere
+- **Minecraft-Profile direkt starten** geht mit Prism, PolyMC, MultiMC, ATLauncher, NoRisk (ab 0.6.22) und Modrinth (ab
+  0.15). LabyMod, Lunar, Badlion und CurseForge bieten keinen Start eines bestimmten Profils von außen: Dort öffnet
+  GAMEVAULT den Launcher, und du wählst das Profil. Profile, die sich einen Mods-Ordner teilen (z. B. mehrere
   Profile des offiziellen Launchers in `.minecraft`), lassen sich nicht getrennt verwalten – GAMEVAULT warnt davor.
   LabyMod, NoRisk, Lunar, Feather und TLauncher haben kein dokumentiertes Profilformat: GAMEVAULT findet deren
   Mods-Ordner über die Ordnerstruktur. Liegt ein Launcher anders, „Ordner hinzufügen“.
@@ -146,7 +163,6 @@ Spiele, die es nicht auf Steam gibt, echte Listen-Virtualisierung für sehr gro�
 - **PC-Bildschirm aufs Handy** nimmt den Bildschirm mit der klassischen Windows-Methode (GDI) auf: Spiele im
   exklusiven Vollbild und DRM-geschützte Videos können schwarz erscheinen – Fenster-/randloser Vollbildmodus geht.
   Kein Ton. Bilder werden als JPEG gesendet (geringe Verzögerung, aber mehr Daten als ein Video-Codec); über mobile
-  Daten „Mobil“-Qualität wählen. Diesen Teil konnte ich hier nicht unter Windows kompilieren – er wird erst beim
-  GitHub-Build und bei dir geprüft.
+  Daten „Mobil“-Qualität wählen.
 - **Dateiübertragung** läuft mit 512-KB-Stücken über die bestehende Verbindung (geprüft mit SHA-256, fortsetzbar).
   Sehr große Dateien (mehrere GB) dauern entsprechend; maximal 32 GB pro Datei.

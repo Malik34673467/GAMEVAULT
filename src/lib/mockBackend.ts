@@ -67,6 +67,7 @@ let automationRules: any[] = [
     trigger: { type: "gameStart", gameId: null }, conditions: [], actions: [{ type: "powerPlan", guid: "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", name: "Höchstleistung" }] },
 ];
 
+let mockUnknown = [{ folder: "D:\\SteamLibrary\\steamapps\\common\\Cyberpunk 2077", name: "helper.dll", isDir: false, sizeBytes: 482_000, createdAt: new Date().toISOString() }];
 let mockRemoteOn = false;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let mockDownloads: any[] = [
@@ -125,10 +126,13 @@ function refreshCollectionCounts() {
   collections = collections.map((c) => ({ ...c, gameCount: games.filter((g) => g.collectionIds.includes(c.id)).length }));
 }
 
+/** Switches in the address of the preview, e.g. `?seed&update`. */
+const previewFlag = (name: string) => typeof location !== "undefined" && new URLSearchParams(location.search).has(name);
+
 type Args = Record<string, unknown>;
 const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
   app_info: () => ({
-    version: "0.3.0",
+    version: "1.0.0",
     os: "browser",
     dataDir: "(browser preview)",
     dbFile: "(none)",
@@ -177,6 +181,7 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
       developer: null, publisher: null, releaseDate: null, installPath: null, sizeBytes: null, launch: null, launchUri: null, tags: [], logoPath: null, trackingEnabled: true, processNames: [],
       rating: null, notes: null, backgroundPath: null, collectionIds: [], sessionCount: 0, updatedAt: now(),
       bannerPath: null, trackedSeconds: 0, externalPlaytimeSeconds: null, externalLastPlayedAt: null, platformGameId: null,
+      modsActive: 0, beatMinutes: null,
     };
     applyInput(g, input);
     games.push(g);
@@ -211,6 +216,10 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
   game_launch: (a) => {
     const g = find(a.id as number);
     if (!g.launch && !g.launchUri) fail("launch", { reason: "no_launch_profile" });
+    if (previewFlag("play")) {
+      setTimeout(() => emit("gv://tracking", { gameId: g.id, running: true, sessionId: 5, durationSecs: null }), 3500);
+      setTimeout(() => emit("gv://tracking", { gameId: g.id, running: false, sessionId: 5, durationSecs: 8040 }), 9000);
+    }
     return { gameId: g.id, processId: 0, exitedEarly: false, viaLauncher: !!g.launchUri, handedOff: false, exitCode: null };
   },
   game_open_folder: () => undefined,
@@ -255,6 +264,45 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
     const c = collections.find((x) => x.id === a.id) ?? fail("not_found");
     c.coverGameId = (a.gameId as number | null) ?? null;
   },
+  beat_times_get: (a) => mockTimes.get(a.gameId as number) ?? { main: find(a.gameId as number).beatMinutes, extra: null, full: null },
+  beat_times_set: (a) => {
+    mockTimes.set(a.gameId as number, a.times);
+    find(a.gameId as number).beatMinutes = (a.times as { main: number | null }).main;
+  },
+  beat_times_lookup: () => undefined,
+  series_list: () => previewSeries(),
+  series_set: () => undefined,
+  series_reset: () => undefined,
+  series_rename: () => undefined,
+  session_summary: (a) => previewSummary(a.sessionId as number),
+  discord_status: () => ({ state: settings.discordEnabled ? (settings.discordAppId ? "ready" : "noId") : "off", user: null, game: null }),
+  discord_test: () => ({ state: settings.discordAppId ? "ready" : "noId", user: "Malik", game: null }),
+  discord_portal: () => undefined,
+  designs_list: () => ({ folder: "C:\\Users\\Player\\Documents\\GAMEVAULT\\Designs", designs: previewDesigns, previous: previewDesigns.length > 0 }),
+  design_save: (a) => {
+    const look = Object.fromEntries(["theme", "accentColor", "uiColors", "uiCorners", "uiTint", "uiGlass", "uiFont", "uiBackgroundDim", "appIcon"].map((k) => [k, settings[k]]));
+    previewDesigns = [previewDesign(String(a.name), look), ...previewDesigns];
+    return { design: previewDesigns[0], videoLeftOut: false };
+  },
+  design_read: () => previewDesign("Neon-Nacht", { accentColor: "#E86BD0", uiFont: "scifi", appIcon: "pink", uiTint: true }, "/preview/shot-5.jpg"),
+  design_import: () => previewDesign("Neon-Nacht", {}),
+  design_apply: (a) => {
+    const d = previewDesigns.find((x) => x.file === a.file) ?? fail("not_found");
+    Object.assign(settings, d.look, { uiBackground: d.thumb });
+    return d;
+  },
+  design_undo: () => undefined,
+  design_remove: (a) => {
+    previewDesigns = previewDesigns.filter((x) => x.file !== a.file);
+  },
+  design_reveal: () => undefined,
+  milestones_pending: () => [...previewMilestones],
+  milestone_seen: (a) => {
+    previewMilestones = previewMilestones.filter((m) => !(m.game.id === a.gameId && m.kind === a.kind));
+  },
+  year_review: (a) => previewYear(a.year as number),
+  picture_save: () => "C:\\Users\\Preview\\Pictures\\GAMEVAULT\\Jahresrückblick 2026.png",
+  picture_reveal: () => undefined,
   integrations_info: () => ({
     adapters: (["steam", "epic", "ubisoft", "ea", "gog", "xbox", "battlenet"] as PlatformId[]).map((p) => ({
       platformId: p,
@@ -322,6 +370,7 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
         sizeBytes: c.sizeBytes, launch: null, launchUri: c.uri, tags: [], logoPath: null, trackingEnabled: true, processNames: [],
         rating: null, notes: null, backgroundPath: null, collectionIds: [], sessionCount: 0, updatedAt: now(),
         trackedSeconds: 0, externalPlaytimeSeconds: c.playtimeMinutes != null ? c.playtimeMinutes * 60 : null, externalLastPlayedAt: null, platformGameId: c.externalId,
+        modsActive: c.externalId === "1091500" ? 7 : 0, beatMinutes: null,
       });
       imported++;
     }
@@ -476,8 +525,27 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
   open_in_explorer: () => undefined,
   epic_catalog_status: () => ({ caches: [], epicGames: 0, matched: 0, unmatched: [], similar: [], addons: 0 }),
   roblox_add: () => fail("validation", { reason: "network" }),
-  folders_overview: () => [],
+  folders_overview: () => games.filter((g) => g.modsActive > 0).map((g) => ({ gameId: g.id, title: g.title, saves: 0, mods: 2 })),
   folders_list: () => [],
+  mods_signature: () => "preview",
+  mods_answer: (a) => {
+    mockUnknown = mockUnknown.filter((u) => u.name !== a.name);
+  },
+  mods_view: (a) => ({
+    gameId: a.gameId, signature: "preview", added: [], newMods: 0, suggestions: [], unknown: mockUnknown,
+    folders: [
+      { id: 1, gameId: a.gameId, kind: "mods", path: "D:\\SteamLibrary\\steamapps\\common\\Cyberpunk 2077\\archive\\pc\\mod", exists: true, pattern: null, label: "Cyberpunk: Archive-Mods" },
+      { id: 2, gameId: a.gameId, kind: "mods", path: "D:\\SteamLibrary\\steamapps\\common\\Cyberpunk 2077\\bin\\x64", exists: true, pattern: "version.dll", label: "Cyberpunk: Loader" },
+    ],
+    mods: [
+      ["nicer_cars.archive", 1, true, 48e6, true, false], ["rain_overhaul.archive", 1, true, 220e6, true, false],
+      ["better_minimap.archive", 1, true, 2e6, false, false], ["hd_textures.archive", 1, false, 4.1e9, false, false],
+      ["version.dll", 2, true, 1.2e6, false, true],
+    ].map(([name, folderId, enabled, sizeBytes, isNew, replacesOriginal]) => ({
+      folderId, folder: "", name, enabled, isDir: false, sizeBytes, modifiedAt: now(), notes: null, version: null, loader: null, modId: null,
+      dependencies: [], missingDependencies: [], isNew, replacesOriginal,
+    })),
+  }),
   folder_add: () => fail("validation", { reason: "folder_missing" }),
   folder_remove: () => undefined,
   folder_open: () => undefined,
@@ -578,9 +646,19 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
   sessions_list: () => [],
   session_delete: () => undefined,
   session_correct: () => undefined,
-  update_status: () => ({ configured: false, currentVersion: "0.4.0" }),
-  update_check: () => fail("update", { reason: "not_configured" }),
-  update_install: () => fail("update", { reason: "no_update" }),
+  update_status: () => ({ configured: previewFlag("update"), currentVersion: "0.9.8" }),
+  update_check: () =>
+    previewFlag("update")
+      ? { currentVersion: "0.9.8", version: "1.0.0", notes: "## 1.0.0\n\n- **Tresor-Intro:** Die Tür öffnet sich beim Start.\n- **Jahresrückblick:** Dein Jahr als Geschichte.\n- **Mods sofort erkannt:** auch zwischen Spieldateien.\n- **Spieleregal:** Deine Spiele als 3D-Regal.\n", date: null }
+      : fail("update", { reason: "not_configured" }),
+  update_install: async () => {
+    if (!previewFlag("update")) fail("update", { reason: "no_update" });
+    for (let i = 0; i <= 60; i++) {
+      emit("gv://update-progress", { downloaded: i * 460_000, total: 60 * 460_000 });
+      await new Promise((r) => setTimeout(r, 90));
+    }
+    await new Promise((r) => setTimeout(r, 60_000));
+  },
   notifications_list: () => [...notifications],
   notifications_mark_read: (a) => {
     notifications = notifications.map((n) => (a.id == null || n.id === a.id ? { ...n, isRead: true } : n));
@@ -629,6 +707,95 @@ function previewDashboard() {
       { gameId: 2, title: "Second Game", platformId: "epic", seconds: Math.round(total * 0.3), sessions: 8, coverPath: null, bannerPath: null },
     ],
   };
+}
+
+const mockTimes = new Map<number, unknown>();
+/** Simple grouping for the preview; the real one is in services/series.rs. */
+function previewSeries() {
+  const groups = new Map<string, GameDetails[]>();
+  for (const g of games) {
+    const key = g.title.replace(/[:\-–].*$/, "").replace(/\s+(\d+|[IVX]+)\b.*$/, "").trim();
+    groups.set(key, [...(groups.get(key) ?? []), g]);
+  }
+  return [...groups].filter(([, l]) => l.length > 1).sort((a, b) => b[1].length - a[1].length).map(([name, l]) => ({
+    name, games: l.map((g) => ({ ...g, year: Number(g.releaseDate) || null })), completed: l.filter((g) => g.completionStatus === "completed").length, playtimeSeconds: l.reduce((s, g) => s + g.playtimeSeconds, 0),
+  }));
+}
+
+/** `?many`: a big library (scrolling, shelf, series). */
+const MANY = `Alan Wake Remastered|Alan Wake 2|Assassin's Creed II|Assassin's Creed: Brotherhood|Assassin's Creed Odyssey|Baldur's Gate 3|Batman: Arkham Asylum|Batman: Arkham City|Batman: Arkham Knight|Battlefield 1|Battlefield V|Battlefield 2042|BioShock Infinite|Borderlands 2|Borderlands 3|Call of Duty: Black Ops III|Call of Duty: Modern Warfare|Celeste|Control|Cuphead|Dark Souls III|DARK SOULS: REMASTERED|Dead Cells|Dead Space|Death Stranding|Detroit: Become Human|Devil May Cry 5|Dishonored|Dishonored 2|DOOM|DOOM Eternal|ELDEN RING|Fallout 4|Fallout: New Vegas|Far Cry 3|Far Cry 4|Far Cry 5|Far Cry 6|Forza Horizon 4|Forza Horizon 5|Ghost of Tsushima DIRECTOR'S CUT|God of War|God of War Ragnarök|Grand Theft Auto IV|Grand Theft Auto V Legacy|Hades|Hades II|Half-Life 2|Hitman 3|Hollow Knight|Hollow Knight: Silksong|Horizon Zero Dawn|Horizon Forbidden West|It Takes Two|Just Cause 3|Just Cause 4|Life is Strange|Life is Strange 2|Mafia: Definitive Edition|Mafia II|Mass Effect Legendary Edition|Metro 2033 Redux|Metro Exodus|Mirror's Edge|Monster Hunter: World|No Man's Sky|Ori and the Blind Forest|Ori and the Will of the Wisps|Outlast|Outlast 2|Persona 5 Royal|Portal|Portal 2|Red Dead Redemption|Resident Evil 2|Resident Evil 3|Resident Evil 4|Resident Evil Village|Rise of the Tomb Raider|Rocket League|Satisfactory|Sekiro: Shadows Die Twice|Shadow of the Tomb Raider|Sid Meier's Civilization VI|Stardew Valley|Subnautica|Terraria|The Elder Scrolls V: Skyrim Special Edition|The Forest|Sons Of The Forest|The Last of Us Part I|The Last of Us Part II Remastered|The Witcher 2: Assassins of Kings|Titanfall 2|Tomb Raider|Uncharted: Legacy of Thieves Collection|Undertale|Valheim|Warframe|Watch Dogs|Watch Dogs 2|Watch Dogs: Legion|Wolfenstein: The New Order|Wolfenstein II: The New Colossus`.split("|");
+function seedMany() {
+  MANY.forEach((title, i) => {
+    const hours = (i * 37) % 90;
+    games.push({
+      ...structuredClone(games[0]!), id: nextId++, title, platformId: (["steam", "epic", "gog", "ubisoft"] as const)[i % 4]!, isInstalled: i % 3 !== 0, isFavorite: i % 11 === 0,
+      playtimeSeconds: hours * 3600, lastPlayedAt: hours ? new Date(Date.now() - i * 86_400_000).toISOString() : null, launchUri: `steam://rungameid/${1000 + i}`, platformGameId: String(1000 + i),
+      completionStatus: (["none", "completed", "playing", "backlog", "none", "unfinished"] as const)[i % 6]!, modsActive: i % 17 === 0 ? 3 : 0, beatMinutes: i % 5 === 0 ? 1200 : null,
+      releaseDate: String(2009 + (i % 16)), genres: [["Action", "Abenteuer"], ["RPG"], ["Shooter"], ["Indie"]][i % 4]!,
+    });
+  });
+}
+
+function previewYear(year: number) {
+  const hours = [0, 0, 6, 11, 9, 24, 31, 38, 17, 22, 41, 58];
+  const top = ([["Cyberpunk 2077", "steam", 74], ["Red Dead Redemption 2", "steam", 52], ["Tom Clancy's Rainbow Six Siege", "steam", 39], ["Fortnite", "epic", 21], ["The Witcher 3: Wild Hunt", "steam", 12]] as const).map(([title, platformId, h], i) => ({
+    gameId: i + 1, title, platformId, seconds: h * 3600 + 1200, sessions: h, coverPath: null, bannerPath: null,
+  }));
+  return {
+    year, years: [2026], trackedSince: "2026-03-14", seconds: hours.reduce((s, h) => s + h * 3600, 0), sessions: 188, gamesPlayed: 23, activeDays: 141,
+    longest: { gameId: 1, title: "Cyberpunk 2077", seconds: 7.4 * 3600, startedAt: "2026-11-21T14:00:00.000Z", coverPath: null },
+    topGames: top, months: hours.map((h, i) => ({ key: String(i + 1).padStart(2, "0"), seconds: h * 3600, sessions: h })),
+    busiestDay: { key: "2026-11-21", seconds: 9.2 * 3600, sessions: 3 }, streakDays: 12, favoriteHour: 21, favoriteWeekday: 6,
+    topGenre: { key: "Action-RPG", seconds: 96 * 3600, games: 4 }, topPlatform: { key: "steam", seconds: 200 * 3600, games: 14 },
+    achievements: 164, perfectGames: 2, rarest: { title: "Wer hat an der Uhr gedreht?", gameTitle: "Cyberpunk 2077", percent: 1.3, iconUrl: null }, completedGames: 4, screenshots: 312,
+  };
+}
+
+const previewDesign = (name: string, look: Record<string, unknown>, thumb: string | null = null) => ({
+  file: `${name}.gvdesign`, name, author: "Malik", createdAt: now(), sizeBytes: thumb ? 1_840_000 : 1200, look, pictures: thumb ? ["background"] : [], video: false, thumb,
+});
+/** `?designs`: a few saved looks. */
+let previewDesigns: Array<ReturnType<typeof previewDesign>> = previewFlag("designs")
+  ? [
+      previewDesign("Sonnenuntergang", { theme: "dark", accentColor: "#FF7A59", uiFont: "rounded", uiCorners: "pill", appIcon: "orange", uiBackgroundDim: 45 }, "/preview/shot-1.jpg"),
+      previewDesign("Kantig und hell", { theme: "light", accentColor: "#2EC4B6", uiFont: "grotesk", uiCorners: "sharp", appIcon: "cyan" }),
+      previewDesign("Gold auf Schwarz", { theme: "amoled", accentColor: "#F5B547", uiFont: "serif", appIcon: "gold", uiTint: true }),
+    ]
+  : [];
+
+/** `?party=hours100` (completed, perfect): a milestone to celebrate. */
+let previewMilestones: Array<{ game: GameDetails; kind: string; reachedAt: string; achievements: number }> = [];
+
+const PREVIEW_ACHIEVEMENTS: Array<[string, number]> = [["Der letzte Tanz", 1.8], ["Ohne Furcht", 7.4], ["Sammlerstück", 23.1], ["Unterwegs", 61.5], ["Erste Schritte", 88.2]];
+function previewSummary(sessionId: number) {
+  const g = games[0]!;
+  return {
+    sessionId, game: g, backgroundPath: g.backgroundPath, startedAt: new Date(Date.now() - 8040e3).toISOString(), endedAt: now(), seconds: 8040, sessionCount: 12, record: true,
+    achievements: PREVIEW_ACHIEVEMENTS.map(([title, rarityPercent], i) => ({
+      id: i + 1, gameId: g.id, apiName: `a${i}`, title, description: null, iconUrl: null, iconLockedUrl: null, hidden: false, unlocked: true, unlockedAt: now(), rarityPercent,
+    })),
+    achievementsUnlocked: 31, achievementsTotal: 57,
+    media: Array.from({ length: 6 }, (_, i) => ({
+      id: 900 + i, path: `/preview/shot-${i + 1}.jpg`, kind: "image", gameId: g.id, gameTitle: g.title, description: null, tags: [], isFavorite: false, sizeBytes: 2e6, takenAt: now(), missing: false, source: "scan",
+    })),
+    mediaTotal: 8,
+  };
+}
+
+/** `?seed` in the address: a filled library right away (screenshots, layout work). */
+if (previewFlag("seed")) {
+  Object.assign(settings, { setupCompleted: true, language: "de", introAnimation: previewFlag("intro"), lastVersion: previewFlag("welcome") ? "0.9.8" : "1.0.0", lastPage: { page: "library" } });
+  void handlers.library_import!({ items: previewCandidates.map((c) => ({ platformId: c.platformId, externalId: c.externalId, linkToGameId: null })) });
+  if (previewFlag("many")) seedMany();
+  // `&art`: pictures from /preview (put there by the one who looks at it, not shipped).
+  if (previewFlag("art")) games.forEach((g, i) => { g.coverPath = `/preview/cover-${(i % 6) + 1}.jpg`; g.backgroundPath = `/preview/shot-${(i % 6) + 1}.jpg`; });
+  const font = new URLSearchParams(location.search).get("font");
+  if (font) settings.uiFont = font;
+  if (previewFlag("video")) Object.assign(settings, { uiBackground: "/preview/clip.mp4", uiBackgroundDim: 45, uiBackgroundBlur: false });
+  const season = new URLSearchParams(location.search).get("season");
+  Object.assign(settings, { season: season ?? "off" });
+  const party = new URLSearchParams(location.search).get("party");
+  if (party) previewMilestones = [{ game: { ...games[0]!, playtimeSeconds: 101 * 3600 }, kind: party, reachedAt: now(), achievements: 57 }];
 }
 
 export async function mockInvoke<T>(cmd: string, args: Args = {}): Promise<T> {

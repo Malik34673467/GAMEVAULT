@@ -132,6 +132,12 @@ class DesignScreen(act: MainActivity) : Screen(act) {
                 S.t("Übergänge, gleitende Navigation, Knöpfe geben beim Tippen nach.", "Transitions, sliding navigation, buttons react when tapped."),
                 Theme.animations,
             ) { v -> change { Theme.animations = v } })
+            addView(switchRow(
+                S.t("Tresor-Intro", "Vault intro"),
+                S.t("Beim Öffnen der App geht die Tresortür auf. Antippen überspringt sie.", "The vault door opens when the app starts. A tap skips it."),
+                Theme.intro,
+            ) { v -> Theme.intro = v; Theme.save(act) })
+            if (Theme.animations) addView(button(S.t("Intro ansehen", "Watch intro"), Style.GHOST) { VaultIntro.show(act) }, lp(top = dp(4)))
         })
 
         body.addView(button(S.t("Alles zurücksetzen", "Reset everything"), Style.GHOST) {

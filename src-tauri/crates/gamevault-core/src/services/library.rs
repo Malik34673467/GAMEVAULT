@@ -56,7 +56,9 @@ WITH lib AS (
        WHERE gg.game_id = g.id ORDER BY ge.name COLLATE NOCASE)) AS genre_names,
     (SELECT group_concat(name, char(31)) FROM (
        SELECT t.name FROM game_tags gt JOIN tags t ON t.id = gt.tag_id
-       WHERE gt.game_id = g.id ORDER BY t.name COLLATE NOCASE)) AS tag_names
+       WHERE gt.game_id = g.id ORDER BY t.name COLLATE NOCASE)) AS tag_names,
+    COALESCE((SELECT m.active FROM mod_state m WHERE m.game_id = g.id), 0) AS mods_active,
+    (SELECT b.main_minutes FROM game_times b WHERE b.game_id = g.id) AS beat_minutes
   FROM games g
   LEFT JOIN installations i ON i.game_id = g.id
   LEFT JOIN game_personal p ON p.game_id = g.id
@@ -64,7 +66,8 @@ WITH lib AS (
 
 const SUMMARY_COLUMNS: &str =
     "id, title, platform_id, is_installed, is_favorite, playtime, last_played,
-    created_at, cover_path, genre_names, completion_status, banner_path, is_roblox_app";
+    created_at, cover_path, genre_names, completion_status, banner_path, is_roblox_app,
+    mods_active, beat_minutes";
 
 fn split_names(s: Option<String>) -> Vec<String> {
     s.map(|s| s.split(SEP).map(str::to_string).collect())
@@ -86,6 +89,8 @@ fn summary_from_row(r: &Row<'_>) -> rusqlite::Result<GameSummary> {
         completion_status: CompletionStatus::parse(&r.get::<_, String>(10)?),
         banner_path: r.get(11)?,
         is_roblox_app: r.get::<_, Option<bool>>(12)?.unwrap_or(false),
+        mods_active: r.get(13)?,
+        beat_minutes: r.get(14)?,
     })
 }
 
@@ -914,6 +919,58 @@ pub fn update_personal(db: &Database, id: i64, upd: PersonalUpdate) -> CoreResul
     }
     tx.commit()?;
     get_game_conn(&conn, id)
+}
+
+/// How long a game takes, in minutes (`None` = unknown).
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BeatTimes {
+    #[serde(default)]
+    pub main: Option<i64>,
+    #[serde(default)]
+    pub extra: Option<i64>,
+    #[serde(default)]
+    pub full: Option<i64>,
+}
+
+pub fn beat_times(db: &Database, id: i64) -> CoreResult<BeatTimes> {
+    Ok(db
+        .conn()?
+        .query_row(
+            "SELECT main_minutes, extra_minutes, full_minutes FROM game_times WHERE game_id = ?1",
+            [id],
+            |r| {
+                Ok(BeatTimes {
+                    main: r.get(0)?,
+                    extra: r.get(1)?,
+                    full: r.get(2)?,
+                })
+            },
+        )
+        .optional()?
+        .unwrap_or_default())
+}
+
+pub fn set_beat_times(db: &Database, id: i64, t: BeatTimes) -> CoreResult<()> {
+    let conn = db.conn()?;
+    ensure_exists(&conn, id)?;
+    for v in [t.main, t.extra, t.full].into_iter().flatten() {
+        if !(1..=600_000).contains(&v) {
+            return Err(CoreError::validation("minutes", "out_of_range"));
+        }
+    }
+    if t == BeatTimes::default() {
+        conn.execute("DELETE FROM game_times WHERE game_id = ?1", [id])?;
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT INTO game_times(game_id, main_minutes, extra_minutes, full_minutes) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(game_id) DO UPDATE SET main_minutes = excluded.main_minutes,
+           extra_minutes = excluded.extra_minutes, full_minutes = excluded.full_minutes,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+        params![id, t.main, t.extra, t.full],
+    )?;
+    Ok(())
 }
 
 /// Process names like `GTA5.exe` – file names only, no paths.

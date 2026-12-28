@@ -6,6 +6,7 @@ import { hasBackend, onEvent } from "../../lib/api";
 import { data } from "../../lib/data";
 import { cn, formatRelative } from "../../lib/format";
 import { useLibrary } from "../../stores/library";
+import { openMods } from "../../stores/modsPage";
 import { useNav } from "../../stores/nav";
 import { useNotifications } from "../../stores/notifications";
 import { useSettings } from "../../stores/settings";
@@ -60,7 +61,9 @@ function Breadcrumb() {
 
 function notificationText(n: AppNotification, t: ReturnType<typeof useT>): string {
   const params = Object.fromEntries(Object.entries(n.params).map(([k, v]) => [k, String(v)]));
-  return n.kind === "game_added" ? t("notifications.kinds.game_added", params) : t("notifications.kinds.unknown");
+  const key = `notifications.kinds.${n.kind}` as TKey;
+  const text = t(key, params);
+  return text === key ? t("notifications.kinds.unknown") : text;
 }
 
 function NotificationBell() {
@@ -128,6 +131,10 @@ function NotificationBell() {
                       const gameId = Number(n.params.gameId);
                       if (n.kind === "game_added" && Number.isFinite(gameId)) {
                         navigate("game", gameId);
+                        setOpen(false);
+                      }
+                      if (n.kind === "mods_found" && Number.isFinite(gameId)) {
+                        openMods(gameId);
                         setOpen(false);
                       }
                     }}

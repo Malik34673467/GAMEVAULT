@@ -1348,10 +1348,15 @@ pub fn find_profile(env: &McEnv, id: &str) -> CoreResult<McProfile> {
 }
 
 /// How to start a profile: (program, arguments). Only detected programs are used.
-pub fn launch_command(env: &McEnv, p: &McProfile) -> CoreResult<(PathBuf, Vec<String>)> {
+/// `launcher_only`: just open the launcher, without choosing a profile.
+pub fn launch_command(
+    env: &McEnv,
+    p: &McProfile,
+    launcher_only: bool,
+) -> CoreResult<(PathBuf, Vec<String>)> {
     let exes = client_exes(env);
     if let Some(exe) = exes.get(p.client.as_str()) {
-        if p.launch_direct {
+        if p.launch_direct && !launcher_only {
             if let Some(args) = &p.launch_args {
                 return Ok((exe.clone(), args.clone()));
             }
@@ -1893,7 +1898,11 @@ mod tests {
         assert!(nr1.last_played.as_deref().unwrap().starts_with("2026-12"));
         assert_eq!(by("Hide And Seek").group.as_deref(), Some("SERVER"));
         assert!(nr1.launch_direct, "NoRisk profiles start directly");
-        let (exe, args) = launch_command(&e, nr1).unwrap();
+        let (exe, args) = launch_command(&e, nr1, false).unwrap();
+        assert!(
+            launch_command(&e, nr1, true).unwrap().1.is_empty(),
+            "only the launcher"
+        );
         assert!(exe.ends_with("noriskclient-launcher-v3.exe"));
         assert_eq!(args, ["launch", "--profile", "p1"]);
         let mods = list_mods(nr1).unwrap();
@@ -1966,7 +1975,7 @@ mod tests {
                 ("FO 26.4", Some("26.4"), Some("Fabric"))
             );
             assert!(p.launch_direct);
-            let (exe, args) = launch_command(&e, p).unwrap();
+            let (exe, args) = launch_command(&e, p, false).unwrap();
             assert!(exe.ends_with("Modrinth App.exe"));
             let want = if new_schema {
                 "modrinth://launch/instance/legacy%3AFabulously%20Optimized"
@@ -2066,7 +2075,7 @@ mod tests {
             "most recently played first"
         );
 
-        let (exe, args) = launch_command(&e, atm).unwrap();
+        let (exe, args) = launch_command(&e, atm, false).unwrap();
         assert!(exe.ends_with("prismlauncher.exe"));
         assert_eq!(args, vec!["--launch".to_string(), "ATM10".into()]);
     }

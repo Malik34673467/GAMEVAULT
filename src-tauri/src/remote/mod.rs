@@ -6,6 +6,7 @@
 //! (power) are confirmed on the phone and can be cancelled on the PC.
 
 mod extra;
+pub mod guard;
 pub mod mirror;
 pub mod screen;
 pub mod server;
@@ -1047,6 +1048,7 @@ pub fn remote_pairing_start() -> ApiResult<PairingView> {
         let r = r
             .as_ref()
             .ok_or_else(|| payload("validation", Some("remote_off"), "remote not running"))?;
+        r.hub.guard.forgive_all();
         (r.port, r.fingerprint.clone())
     };
     let addresses = tls::local_addresses();

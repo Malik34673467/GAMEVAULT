@@ -144,6 +144,28 @@ fn harness() -> Harness {
             crate::saves_cmds::mods_analyze,
             crate::saves_cmds::mods_import,
             crate::saves_cmds::mods_conflicts,
+            crate::saves_cmds::mods_view,
+            crate::saves_cmds::mods_signature,
+            crate::saves_cmds::mods_answer,
+            crate::extras_cmds::year_review,
+            crate::extras_cmds::beat_times_get,
+            crate::extras_cmds::beat_times_set,
+            crate::extras_cmds::series_list,
+            crate::extras_cmds::series_set,
+            crate::extras_cmds::series_reset,
+            crate::extras_cmds::series_rename,
+            crate::extras_cmds::session_summary,
+            crate::extras_cmds::milestones_pending,
+            crate::extras_cmds::milestone_seen,
+            crate::extras_cmds::designs_list,
+            crate::extras_cmds::design_save,
+            crate::extras_cmds::design_read,
+            crate::extras_cmds::design_import,
+            crate::extras_cmds::design_apply,
+            crate::extras_cmds::design_undo,
+            crate::discord::discord_status,
+            commands::appearance_set_background,
+            commands::appearance_set_image,
             crate::insight_cmds::game_badges,
             crate::minecraft_cmds::minecraft_overview,
             crate::minecraft_cmds::minecraft_dirs,
@@ -1103,3 +1125,228 @@ fn downloads_and_remote_contract() {
         json!({ "key": "lastPage", "value": { "page": "remote" } }),
     );
 }
+
+/// A game with sessions, ready for the extras of 1.0.0.
+fn with_game(h: &Harness, title: &str) -> i64 {
+    let added = ok(
+        h,
+        "game_add_manual",
+        json!({ "input": { "title": title, "launch": null }, "allowPossibleDuplicate": false }),
+    );
+    added["id"].as_i64().unwrap()
+}
+
+fn sql(h: &Harness, text: &str) {
+    let state = tauri::Manager::state::<AppState>(&h.window);
+    let db = state.db.clone().unwrap();
+    db.conn().unwrap().execute_batch(text).unwrap();
+}
+
+#[test]
+fn play_times_and_series_contract() {
+    let h = harness();
+    let one = with_game(&h, "Portal");
+    let two = with_game(&h, "Portal 2");
+    let empty = ok(&h, "beat_times_get", json!({ "gameId": one }));
+    assert_eq!(empty, json!({ "main": null, "extra": null, "full": null }));
+    ok(
+        &h,
+        "beat_times_set",
+        json!({ "gameId": one, "times": { "main": 180, "extra": 240, "full": null } }),
+    );
+    let t = ok(&h, "beat_times_get", json!({ "gameId": one }));
+    assert_eq!(
+        (t["main"].as_i64(), t["extra"].as_i64()),
+        (Some(180), Some(240))
+    );
+    assert_eq!(ok(&h, "game_get", json!({ "id": one }))["beatMinutes"], 180);
+
+    let list = ok(&h, "series_list", json!({}));
+    assert_eq!(list[0]["name"], "Portal");
+    assert_eq!(list[0]["games"].as_array().unwrap().len(), 2);
+    for key in ["completed", "playtimeSeconds"] {
+        assert!(list[0][key].is_number(), "{key}");
+    }
+    ok(
+        &h,
+        "series_rename",
+        json!({ "gameIds": [one, two], "name": "Aperture" }),
+    );
+    assert_eq!(ok(&h, "series_list", json!({}))[0]["name"], "Aperture");
+    ok(&h, "series_set", json!({ "gameId": two, "name": null }));
+    let left = ok(&h, "series_list", json!({}));
+    assert_eq!(
+        left[0]["games"].as_array().unwrap().len(),
+        1,
+        "named by hand"
+    );
+    ok(&h, "series_reset", json!({ "gameId": one }));
+    ok(&h, "series_reset", json!({ "gameId": two }));
+    assert_eq!(ok(&h, "series_list", json!({}))[0]["name"], "Portal");
+}
+
+#[test]
+fn moments_and_year_contract() {
+    let h = harness();
+    let id = with_game(&h, "Hades");
+    sql(
+        &h,
+        &format!(
+            "INSERT INTO game_sessions(id, game_id, started_at, ended_at, duration_seconds, status)
+             VALUES (50, {id}, '2026-05-05T12:00:00.000Z', '2026-05-05T14:00:00.000Z', 7200, 'completed');"
+        ),
+    );
+    let s = ok(&h, "session_summary", json!({ "sessionId": 50 }));
+    assert_eq!(s["game"]["title"], "Hades");
+    assert_eq!(
+        (s["seconds"].as_i64(), s["sessionCount"].as_i64()),
+        (Some(7200), Some(1))
+    );
+    for key in ["achievementsUnlocked", "achievementsTotal", "mediaTotal"] {
+        assert_eq!(s[key], 0, "{key}");
+    }
+    assert!(s["record"].is_boolean() && s["media"].is_array() && s["achievements"].is_array());
+    let e = call(&h, "session_summary", json!({ "sessionId": 999 })).unwrap_err();
+    assert_eq!(e["code"], "not_found");
+
+    assert_eq!(ok(&h, "milestones_pending", json!({})), json!([]));
+    ok(
+        &h,
+        "game_update_personal",
+        json!({ "id": id, "update": { "completionStatus": "completed" } }),
+    );
+    let m = ok(&h, "milestones_pending", json!({}));
+    assert_eq!(
+        (&m[0]["kind"], &m[0]["game"]["id"]),
+        (&json!("completed"), &json!(id))
+    );
+    ok(
+        &h,
+        "milestone_seen",
+        json!({ "gameId": id, "kind": "completed" }),
+    );
+    assert_eq!(ok(&h, "milestones_pending", json!({})), json!([]));
+
+    let y = ok(&h, "year_review", json!({ "year": 2026 }));
+    assert_eq!(
+        (y["year"].as_i64(), y["seconds"].as_i64()),
+        (Some(2026), Some(7200))
+    );
+    assert_eq!(y["months"].as_array().unwrap().len(), 12);
+    assert_eq!(y["topGames"][0]["title"], "Hades");
+    for key in [
+        "sessions",
+        "gamesPlayed",
+        "activeDays",
+        "streakDays",
+        "completedGames",
+        "screenshots",
+    ] {
+        assert!(y[key].is_number(), "{key}");
+    }
+}
+
+#[test]
+fn designs_contract() {
+    let h = harness();
+    let png = h._dir.path().join("own.png");
+    std::fs::write(&png, PIXEL).unwrap();
+    let stored = ok(&h, "appearance_set_background", json!({ "path": png }));
+    assert!(stored.as_str().unwrap().ends_with(".png"));
+    ok(
+        &h,
+        "appearance_set_image",
+        json!({ "slot": "sidebar", "path": png }),
+    );
+    let e = call(
+        &h,
+        "appearance_set_image",
+        json!({ "slot": "nowhere", "path": png }),
+    )
+    .unwrap_err();
+    assert_eq!(e["reason"], "unknown_slot");
+    let e = call(
+        &h,
+        "appearance_set_background",
+        json!({ "path": h._dir.path().join("gamevault.db") }),
+    )
+    .unwrap_err();
+    assert_eq!(e["reason"], "not_an_image");
+
+    ok(
+        &h,
+        "settings_set",
+        json!({ "key": "accentColor", "value": "#FF7A59" }),
+    );
+    ok(
+        &h,
+        "settings_set",
+        json!({ "key": "profileName", "value": "Malik" }),
+    );
+    let s = ok(&h, "design_save", json!({ "name": "Abendrot" }));
+    assert_eq!(s["videoLeftOut"], false);
+    assert_eq!(s["design"]["file"], "Abendrot.gvdesign");
+    assert_eq!(s["design"]["author"], "Malik");
+    assert_eq!(s["design"]["look"]["accentColor"], "#FF7A59");
+    assert_eq!(s["design"]["pictures"], json!(["background", "sidebar"]));
+    for key in ["name", "createdAt", "sizeBytes", "video", "thumb"] {
+        assert!(!s["design"][key].is_null(), "{key}");
+    }
+    ok(&h, "settings_reset", json!({ "key": "accentColor" }));
+    ok(&h, "appearance_set_background", json!({ "path": null }));
+
+    let all = ok(&h, "designs_list", json!({}));
+    assert_eq!(
+        (&all["previous"], all["designs"].as_array().unwrap().len()),
+        (&json!(false), 1)
+    );
+    let folder = std::path::PathBuf::from(all["folder"].as_str().unwrap());
+    let file = folder.join("Abendrot.gvdesign");
+    assert_eq!(
+        ok(&h, "design_read", json!({ "path": file }))["name"],
+        "Abendrot"
+    );
+    ok(&h, "design_apply", json!({ "file": "Abendrot.gvdesign" }));
+    let now = ok(&h, "settings_get_all", json!({}));
+    assert_eq!(now["accentColor"], "#FF7A59");
+    assert!(now["uiBackground"].is_string());
+    ok(&h, "design_undo", json!({}));
+    assert_eq!(
+        ok(&h, "settings_get_all", json!({}))["accentColor"],
+        "#8B6CFF"
+    );
+
+    let sent = h._dir.path().join("von einem Freund.gvdesign");
+    std::fs::copy(&file, &sent).unwrap();
+    ok(&h, "design_import", json!({ "path": sent }));
+    let all = ok(&h, "designs_list", json!({}));
+    assert_eq!(
+        (&all["previous"], all["designs"].as_array().unwrap().len()),
+        (&json!(true), 2)
+    );
+    for bad in ["../gamevault.db", "fehlt.gvdesign"] {
+        let e = call(&h, "design_apply", json!({ "file": bad })).unwrap_err();
+        assert_eq!(e["code"], "not_found");
+    }
+    let e = call(&h, "design_read", json!({ "path": png })).unwrap_err();
+    assert_eq!(e["reason"], "not_a_design");
+}
+
+#[test]
+fn mods_view_contract() {
+    let h = harness();
+    let id = with_game(&h, "Game with mods");
+    let v = ok(&h, "mods_view", json!({ "gameId": id }));
+    assert!(v.is_object());
+    assert!(ok(&h, "mods_signature", json!({ "gameId": id })).is_string());
+    let d = ok(&h, "discord_status", json!({}));
+    assert!(d["state"].is_string());
+}
+
+/// A PNG with a single pixel.
+const PIXEL: &[u8] = &[
+    0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, b'I', b'H', b'D', b'R', 0, 0, 0,
+    1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4, 0x89, 0, 0, 0, 0x0D, b'I', b'D', b'A', b'T',
+    0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0, 0x1F, 0, 5, 0, 1, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0, 0,
+    0, 0, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82,
+];

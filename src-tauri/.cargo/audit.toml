@@ -1,0 +1,7 @@
+# Settings for `cargo audit` (weekly security check, see .github/workflows/security.yml).
+[advisories]
+ignore = [
+    # zbus (D-Bus) is only used on Linux desktops. GAMEVAULT is a Windows app and does not
+    # contain this code; it only shows up in Cargo.lock.
+    "RUSTSEC-2026-0724",
+]

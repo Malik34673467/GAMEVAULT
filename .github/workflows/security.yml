@@ -1,0 +1,30 @@
+# Looks every week (and on every change of the building blocks) for known security holes
+# in everything GAMEVAULT is made of. A red run means: something should be updated.
+name: Security check
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  push:
+    branches: [main, master]
+    paths: ["**/Cargo.lock", "package-lock.json", ".github/workflows/security.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Web building blocks (npm)
+        run: npm audit --omit=dev --audit-level=high
+      - name: Rust building blocks
+        if: ${{ !cancelled() }}
+        run: |
+          cargo install cargo-audit --locked --quiet
+          cd src-tauri
+          cargo audit

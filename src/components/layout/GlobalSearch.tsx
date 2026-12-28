@@ -5,6 +5,7 @@ import { data } from "../../lib/data";
 import { cn } from "../../lib/format";
 import { useLibrary } from "../../stores/library";
 import { useNav } from "../../stores/nav";
+import { openSecret, secretWord } from "../../stores/secrets";
 import { useSettings } from "../../stores/settings";
 import type { GameSummary } from "../../types/api";
 import { GameCover } from "../games/GameCover";
@@ -119,6 +120,13 @@ export function GlobalSearch() {
       e.preventDefault();
       setActive((a) => Math.max(a - 1, 0));
     } else if (e.key === "Enter") {
+      const secret = secretWord(query);
+      if (secret) {
+        setOpen(false);
+        setQuery("");
+        input.current?.blur();
+        return openSecret(secret);
+      }
       const r = results[active];
       if (r) choose(r);
     } else if (e.key === "Escape") {
@@ -133,7 +141,7 @@ export function GlobalSearch() {
   const showPanel = open && (query.trim() !== "" || history.length > 0);
 
   return (
-    <div ref={box} className="relative w-full max-w-[460px]">
+    <div ref={box} data-tour="search" className="relative w-full max-w-[460px]">
       <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
       <input
         ref={input}

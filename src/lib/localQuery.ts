@@ -28,6 +28,8 @@ export function toSummary(g: GameDetails): GameSummary {
     genres: g.genres,
     completionStatus: g.completionStatus,
     bannerPath: g.bannerPath,
+    modsActive: g.modsActive,
+    beatMinutes: g.beatMinutes,
   };
 }
 

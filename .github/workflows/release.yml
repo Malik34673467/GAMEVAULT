@@ -3,6 +3,9 @@
 #
 # Start a release:  git tag v0.3.0  &&  git push origin v0.3.0
 # (or run the workflow manually under "Actions" → "Release" → "Run workflow")
+#
+# Safety: every action from somebody else is pinned to one exact commit (the long number),
+# so nobody can slip changed code into the build by moving a version tag.
 name: Release
 
 on:
@@ -10,23 +13,44 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# Nothing may write by default; only the release job gets the right it needs.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  # Looks for known security holes in the building blocks. Only warns – a release is
+  # never blocked by it. The same check runs every week (security.yml).
+  security:
+    name: Security check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Look for known security holes
+        run: |
+          npm audit --omit=dev --audit-level=high || echo "::warning::npm audit found a known security hole – see the log of this step."
+          cargo install cargo-audit --locked --quiet || { echo "::warning::cargo-audit could not be installed – check skipped."; exit 0; }
+          cd src-tauri
+          cargo audit || echo "::warning::cargo audit found a known security hole – see the log of this step."
+
   release:
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
 
-      - uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "src-tauri -> target"
 
@@ -39,8 +63,19 @@ jobs:
           cd src-tauri
           cargo test --workspace
 
+      # "What's new" on the update screens (PC and phone): the newest section of the changelog.
+      - name: Read what is new
+        id: notes
+        shell: bash
+        run: |
+          {
+            echo "text<<GV_NOTES_END"
+            awk '/^## /{n++} n==1' CHANGELOG.md
+            echo "GV_NOTES_END"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Build and publish release
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -48,7 +83,7 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "GAMEVAULT v__VERSION__"
-          releaseBody: "Änderungen: siehe CHANGELOG.md"
+          releaseBody: ${{ steps.notes.outputs.text }}
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true

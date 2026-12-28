@@ -131,16 +131,21 @@ pub async fn minecraft_remove_mod<R: Runtime>(
 }
 
 /// Starts a profile (or its launcher, where the launcher cannot start a profile directly).
+/// `launcher_only` opens the launcher without starting anything.
 #[tauri::command]
 pub async fn minecraft_launch<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
     profile_id: String,
+    launcher_only: Option<bool>,
 ) -> ApiResult<String> {
-    let (exe, args, mode, name) = with_profile(&app, &state, profile_id, |e, p| {
-        let (exe, args) = mc::launch_command(e, p)?;
+    let launcher_only = launcher_only.unwrap_or(false);
+    let (exe, args, mode, name) = with_profile(&app, &state, profile_id, move |e, p| {
+        let (exe, args) = mc::launch_command(e, p, launcher_only)?;
         // Official launcher: open it with this profile already chosen.
-        let mode = if p.launch_direct {
+        let mode = if launcher_only {
+            "launcher"
+        } else if p.launch_direct {
             "direct"
         } else if mc::preselect(p).unwrap_or_else(|err| {
             log::warn!("minecraft: could not preselect {}: {err}", p.name);

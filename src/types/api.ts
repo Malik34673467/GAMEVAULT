@@ -42,6 +42,10 @@ export interface GameSummary {
   bannerPath: string | null;
   /** The Roblox app entry; Roblox experiences are grouped under it. */
   isRobloxApp?: boolean;
+  /** Mods that are switched on (0 = not modded). */
+  modsActive: number;
+  /** How long the main story takes, if entered. */
+  beatMinutes: number | null;
 }
 
 export interface LaunchSettings {
@@ -227,7 +231,10 @@ export interface PageState {
 export type Language = "de" | "en";
 export type Theme = "dark" | "light" | "system" | "amoled";
 export type CardSize = "small" | "medium" | "large";
-export type LibraryView = "grid" | "list";
+export type LibraryView = "grid" | "list" | "shelf";
+export type UiFont = "inter" | "system" | "rounded" | "grotesk" | "gaming" | "scifi" | "mono" | "serif";
+export type AppIcon = "violet" | "blue" | "cyan" | "green" | "gold" | "orange" | "red" | "pink" | "dark" | "light";
+export type Season = "auto" | "off" | "winter" | "newyear" | "halloween";
 
 export interface Settings {
   language?: Language;
@@ -263,7 +270,7 @@ export interface Settings {
   backupKeep: number;
   backupDir: string | null;
   statsRange: StatsPreset;
-  galleryView: LibraryView;
+  galleryView: "grid" | "list";
   closeToTray: boolean;
   trayHintShown: boolean;
   startWithWindows: boolean;
@@ -309,6 +316,28 @@ export interface Settings {
   uiColors: Partial<Record<import("../lib/look").UiColorKey, string>>;
   uiImages: Partial<Record<import("../lib/look").UiImageSlot, string>>;
   uiImageDim: number;
+  uiFont: UiFont;
+  appIcon: AppIcon;
+  season: Season;
+  /** Vault door at the start. */
+  introAnimation: boolean;
+  /** Big cover while a game starts. */
+  launchAnimation: boolean;
+  /** Card after playing (play time, achievements, screenshots). */
+  sessionCredits: boolean;
+  milestones: boolean;
+  loadingTips: boolean;
+  ownTips: string[];
+  /** Third library view: a 3D shelf. */
+  shelfEnabled: boolean;
+  secretsFound: string[];
+  /** Intro tour: only "pending" on a brand-new installation. */
+  tourState: "none" | "pending" | "done";
+  /** Version that ran last (for "Willkommen in Version …"). */
+  lastVersion: string | null;
+  notifyMods: boolean;
+  discordEnabled: boolean;
+  discordAppId: string | null;
   remotePort: number;
   tempAlert: boolean;
   tempLimitC: number;
@@ -775,7 +804,31 @@ export interface GameModSuggestions {
   gameId: number;
   title: string;
   installDir: string;
+  /** Folders taken over just now. */
+  added: number;
   suggestions: ModSuggestion[];
+}
+
+/** A file next to the game's own files that may be a mod. */
+export interface UnknownModFile {
+  folder: string;
+  name: string;
+  isDir: boolean;
+  sizeBytes: number;
+  createdAt: string | null;
+}
+
+/** Everything the Mods page shows for one game (looked up on disk right before). */
+export interface ModView {
+  gameId: number;
+  folders: GameFolder[];
+  mods: ModEntry[];
+  unknown: UnknownModFile[];
+  suggestions: ModSuggestion[];
+  added: string[];
+  newMods: number;
+  /** Changes whenever something in the mod folders changes. */
+  signature: string;
 }
 
 export interface GameWithFolders {
@@ -808,6 +861,10 @@ export interface ModEntry {
   modId: string | null;
   dependencies: string[];
   missingDependencies: string[];
+  /** First seen in the last days. */
+  isNew: boolean;
+  /** Overwrote a file of the game – cannot be switched off. */
+  replacesOriginal: boolean;
 }
 
 /** Metadata a Minecraft mod file carries (fabric.mod.json, mods.toml, …). */
@@ -1405,4 +1462,110 @@ export interface UsbStatus {
   adb: string | null;
   devices: UsbDevice[];
   problem: string | null;
+}
+
+// ----- Year in review ------------------------------------------------------------
+
+export interface YearReview {
+  year: number;
+  /** Years with data, newest first. */
+  years: number[];
+  /** First day GAMEVAULT recorded anything ("YYYY-MM-DD"). */
+  trackedSince: string | null;
+  seconds: number;
+  sessions: number;
+  gamesPlayed: number;
+  activeDays: number;
+  longest: { gameId: number; title: string; seconds: number; startedAt: string; coverPath: string | null } | null;
+  topGames: TopGame[];
+  /** Always twelve entries. */
+  months: Bucket[];
+  busiestDay: Bucket | null;
+  streakDays: number;
+  favoriteHour: number | null;
+  /** 0 = Sunday. */
+  favoriteWeekday: number | null;
+  topGenre: Share | null;
+  topPlatform: Share | null;
+  achievements: number;
+  perfectGames: number;
+  rarest: { title: string; gameTitle: string; percent: number; iconUrl: string | null } | null;
+  completedGames: number;
+  screenshots: number;
+}
+
+// ----- Extras of 1.0.0 -------------------------------------------------------------
+
+/** How long a game takes, in minutes (`null` = unknown). */
+export interface BeatTimes {
+  main: number | null;
+  extra: number | null;
+  full: number | null;
+}
+
+export interface SeriesGame extends GameSummary {
+  year: number | null;
+}
+
+export interface GameSeries {
+  name: string;
+  /** In playing order. */
+  games: SeriesGame[];
+  completed: number;
+  playtimeSeconds: number;
+}
+
+/** What happened while playing (shown afterwards). */
+export interface SessionSummary {
+  sessionId: number;
+  game: GameSummary;
+  backgroundPath: string | null;
+  startedAt: string;
+  endedAt: string;
+  seconds: number;
+  sessionCount: number;
+  record: boolean;
+  achievements: Achievement[];
+  achievementsUnlocked: number;
+  achievementsTotal: number;
+  media: MediaItem[];
+  mediaTotal: number;
+}
+
+export interface Milestone {
+  game: GameSummary;
+  kind: "hours100" | "completed" | "perfect";
+  reachedAt: string;
+  achievements: number;
+}
+
+/** A saved look (Documents\GAMEVAULT\Designs\*.gvdesign). */
+export interface Design {
+  file: string;
+  name: string;
+  author: string | null;
+  createdAt: string | null;
+  sizeBytes: number;
+  look: Partial<Settings>;
+  pictures: string[];
+  video: boolean;
+  thumb: string | null;
+}
+
+export interface DesignOverview {
+  folder: string;
+  designs: Design[];
+  /** There is a look to go back to. */
+  previous: boolean;
+}
+
+export interface SavedDesign {
+  design: Design;
+  videoLeftOut: boolean;
+}
+
+export interface DiscordStatus {
+  state: "off" | "noId" | "badId" | "ready" | "shown" | "closed" | "refused";
+  user: string | null;
+  game: string | null;
 }

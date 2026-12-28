@@ -20,6 +20,8 @@ pub mod services {
     pub mod backup;
     pub mod challenges;
     pub mod collections;
+    pub mod designs;
+    pub mod discord;
     pub mod dlc;
     pub mod downloads;
     pub mod guardian;
@@ -30,6 +32,8 @@ pub mod services {
     pub mod media;
     pub mod mod_detect;
     pub mod mod_import;
+    pub mod mod_watch;
+    pub mod moments;
     pub mod notifications;
     pub mod platforms;
     pub mod power;
@@ -38,11 +42,13 @@ pub mod services {
     pub mod roblox;
     pub mod saves_mods;
     pub mod screen;
+    pub mod series;
     pub mod settings;
     pub mod stats;
     pub mod steam;
     pub mod storage;
     pub mod transfer;
+    pub mod year;
 }
 
 pub use db::Database;

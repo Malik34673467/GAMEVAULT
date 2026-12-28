@@ -9,6 +9,7 @@ use gamevault_core::services::library;
 use gamevault_core::services::mod_import::{
     self as mi, InboxItem, InstallReport, ModAnalysis, ModConflict,
 };
+use gamevault_core::services::mod_watch::{self, ModView};
 use gamevault_core::services::saves_mods::{
     self as sm, FolderKind, GameFolder, GameWithFolders, ModEntry, SaveBackup,
 };
@@ -16,6 +17,7 @@ use gamevault_core::Database;
 
 use crate::background::{flag, settings_map};
 use crate::commands::open_path;
+use crate::mods_background::{changed, user_dirs};
 use crate::state::{payload, ApiResult, AppState};
 
 fn gamevault_docs(state: &AppState) -> PathBuf {
@@ -88,23 +90,59 @@ pub async fn folder_add(
         .await
 }
 
-/// Looks for mod loaders and mod folders in the install folders (one game or all).
+/// Looks for mod loaders and mod folders in the install folders (one game or all) and
+/// takes over what is certain.
 #[tauri::command]
 pub async fn mods_detect<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
     game_id: Option<i64>,
 ) -> ApiResult<Vec<gamevault_core::services::mod_detect::GameModSuggestions>> {
-    let p = app.path();
-    let documents = p
-        .document_dir()
-        .or_else(|_| p.home_dir().map(|h| h.join("Documents")))
-        .unwrap_or_default();
-    let local = p.local_data_dir().unwrap_or_default();
+    let (documents, local) = user_dirs(&app);
     state
         .with_db(move |db| {
             gamevault_core::services::mod_detect::detect(db, game_id, &documents, &local)
         })
+        .await
+}
+
+/// The Mods page of one game: looks first, then returns the current list.
+#[tauri::command]
+pub async fn mods_view<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    game_id: i64,
+) -> ApiResult<ModView> {
+    let (documents, local) = user_dirs(&app);
+    state
+        .with_db(move |db| mod_watch::view(db, game_id, &documents, &local))
+        .await
+}
+
+/// Fingerprint of the mod folders – asked every few seconds while the page is open.
+#[tauri::command]
+pub async fn mods_signature<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    game_id: i64,
+) -> ApiResult<String> {
+    let (documents, local) = user_dirs(&app);
+    state
+        .with_db(move |db| mod_watch::signature(db, game_id, &documents, &local))
+        .await
+}
+
+/// "Ist das eine Mod?" – yes or no.
+#[tauri::command]
+pub async fn mods_answer(
+    state: State<'_, AppState>,
+    game_id: i64,
+    folder: String,
+    name: String,
+    is_mod: bool,
+) -> ApiResult<()> {
+    state
+        .with_db(move |db| mod_watch::answer(db, game_id, &folder, &name, is_mod))
         .await
 }
 
@@ -273,7 +311,8 @@ pub async fn mods_list(state: State<'_, AppState>, game_id: i64) -> ApiResult<Ve
 }
 
 #[tauri::command]
-pub async fn mod_set_enabled(
+pub async fn mod_set_enabled<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     game_id: i64,
     folder_id: i64,
@@ -288,8 +327,13 @@ pub async fn mod_set_enabled(
         ));
     }
     state
-        .with_db(move |db| sm::set_mod_enabled(db, game_id, folder_id, &name, enabled))
-        .await
+        .with_db(move |db| {
+            sm::set_mod_enabled(db, game_id, folder_id, &name, enabled)?;
+            mod_watch::remember(db, game_id).map(|_| ())
+        })
+        .await?;
+    changed(&app, vec![game_id]);
+    Ok(())
 }
 
 #[tauri::command]
@@ -414,7 +458,8 @@ pub async fn mods_conflicts(
 }
 
 #[tauri::command]
-pub async fn mod_remove(
+pub async fn mod_remove<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     game_id: i64,
     folder_id: i64,
@@ -428,9 +473,15 @@ pub async fn mod_remove(
         ));
     }
     let root = removed_mods_root(&state);
-    state
-        .with_db(move |db| sm::remove_mod(db, game_id, folder_id, &name, &root))
-        .await
+    let moved = state
+        .with_db(move |db| {
+            let to = sm::remove_mod(db, game_id, folder_id, &name, &root)?;
+            mod_watch::remember(db, game_id)?;
+            Ok(to)
+        })
+        .await?;
+    changed(&app, vec![game_id]);
+    Ok(moved)
 }
 
 #[tauri::command]

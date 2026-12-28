@@ -81,6 +81,22 @@ export const DEFAULT_SETTINGS: Settings = {
   uiColors: {},
   uiImages: {},
   uiImageDim: 55,
+  uiFont: "inter",
+  appIcon: "violet",
+  season: "auto",
+  introAnimation: true,
+  launchAnimation: true,
+  sessionCredits: true,
+  milestones: true,
+  loadingTips: true,
+  ownTips: [],
+  shelfEnabled: true,
+  secretsFound: [],
+  tourState: "none",
+  lastVersion: null,
+  notifyMods: true,
+  discordEnabled: false,
+  discordAppId: null,
   remotePort: 47820,
   tempAlert: true,
   tempLimitC: 85,
@@ -89,7 +105,7 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 /** Settings that the desktop shell (tray, autostart, shortcut) must re-read. */
-const SHELL_KEYS: SettingKey[] = ["language", "startWithWindows", "globalShortcut"];
+const SHELL_KEYS: SettingKey[] = ["language", "startWithWindows", "globalShortcut", "appIcon", "discordEnabled", "discordAppId"];
 
 interface SettingsState {
   values: Settings;

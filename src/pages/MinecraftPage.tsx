@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  AppWindow,
   Box,
   ChevronRight,
   Download,
@@ -311,11 +312,13 @@ function ProfileView({ p, lang, onChanged }: { p: MinecraftProfile; lang: Langua
       }
     });
 
-  const launch = async () => {
+  const launch = async (launcherOnly = false) => {
     try {
-      const mode = await api.minecraftLaunch(p.id);
+      const mode = await api.minecraftLaunch(p.id, launcherOnly);
       toast.success(
-        mode === "direct"
+        launcherOnly
+          ? t("minecraft.launcherOpenedOnly", { launcher: p.launcher })
+          : mode === "direct"
           ? t("minecraft.started", { name: p.name })
           : mode === "preselected"
             ? t("minecraft.preselected", { name: p.name })
@@ -350,9 +353,20 @@ function ProfileView({ p, lang, onChanged }: { p: MinecraftProfile; lang: Langua
           <Button size="sm" icon={<FolderOpen className="size-4" />} onClick={() => api.minecraftOpenFolder(p.id).catch(toast.error)}>
             {t("minecraft.openFolder")}
           </Button>
-          <Button size="sm" variant="primary" icon={<Play className="size-4" />} disabled={!p.launchable} onClick={() => void launch()}>
-            {p.launchDirect || p.preselect ? t("minecraft.start") : t("minecraft.openLauncher")}
-          </Button>
+          {p.launchDirect || p.preselect ? (
+            <>
+              <Button size="sm" icon={<AppWindow className="size-4" />} disabled={!p.launchable} onClick={() => void launch(true)}>
+                {t("minecraft.onlyLauncher")}
+              </Button>
+              <Button size="sm" variant="primary" icon={<Play className="size-4" />} disabled={!p.launchable} onClick={() => void launch()}>
+                {t("minecraft.start")}
+              </Button>
+            </>
+          ) : (
+            <Button size="sm" variant="primary" icon={<AppWindow className="size-4" />} disabled={!p.launchable} onClick={() => void launch(true)}>
+              {t("minecraft.openLauncher")}
+            </Button>
+          )}
         </div>
       </div>
 

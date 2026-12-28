@@ -18,10 +18,11 @@ import {
   Settings as SettingsIcon,
   Trophy,
 } from "lucide-react";
-import logo from "../../assets/logo-mark.svg";
 import { useT, type TKey } from "../../i18n";
 import { cn } from "../../lib/format";
+import { useLogo } from "../../lib/logo";
 import { useNav } from "../../stores/nav";
+import { clickCounter, openSecret } from "../../stores/secrets";
 import { useSettings } from "../../stores/settings";
 import { toast } from "../../stores/toast";
 import type { PageName } from "../../types/api";
@@ -60,8 +61,11 @@ const tools: NavEntry[] = [
   { page: "automation", label: "nav.automation", icon: <Workflow /> },
 ];
 
+const onLogo = clickCounter(7, () => openSecret("disco"));
+
 export function Sidebar() {
   const t = useT();
+  const logo = useLogo();
   const picture = useSlotImage("sidebar");
   const collapsed = useSettings((s) => s.values.sidebarCollapsed);
   const setSetting = useSettings((s) => s.set);
@@ -74,6 +78,7 @@ export function Sidebar() {
     <button
       key={e.page}
       type="button"
+      data-tour={`nav-${e.page}`}
       onClick={() => navigate(e.page)}
       title={collapsed ? t(e.label) : undefined}
       aria-current={isActive(e.page) ? "page" : undefined}
@@ -103,7 +108,7 @@ export function Sidebar() {
       style={{ ...picture, width: collapsed ? "var(--gv-sidebar-w-collapsed)" : "var(--gv-sidebar-w)" }}
     >
       <div data-tauri-drag-region className={cn("flex h-16 shrink-0 items-center gap-2.5", collapsed ? "justify-center" : "px-5")}>
-        <img src={logo} alt="" className="pointer-events-none size-8 rounded-lg" />
+        <img src={logo} alt="" data-logo onClick={onLogo} className="size-8 rounded-lg" />
         {!collapsed && (
           <div className="pointer-events-none leading-none">
             <div className="text-[15px] font-bold tracking-[0.14em]">GAMEVAULT</div>
@@ -137,8 +142,8 @@ export function Sidebar() {
           aria-label={collapsed ? t("nav.expand") : t("nav.collapse")}
           className="flex h-10 w-full items-center gap-3 rounded-lg px-3 text-sm text-muted hover:bg-elevated/70 hover:text-fg"
         >
-          {collapsed ? <PanelLeftOpen className="size-[18px]" /> : <PanelLeftClose className="size-[18px]" />}
-          {!collapsed && <span>{t("nav.collapse")}</span>}
+          {collapsed ? <PanelLeftOpen className="size-[18px] shrink-0" /> : <PanelLeftClose className="size-[18px] shrink-0" />}
+          {!collapsed && <span className="truncate">{t("nav.collapse")}</span>}
         </button>
       </div>
     </aside>

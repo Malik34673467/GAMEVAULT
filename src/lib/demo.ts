@@ -21,13 +21,16 @@ interface Seed {
   tags?: string[];
   collections?: number[];
   description: string;
+  mods?: number;
+  /** Hours for the main story. */
+  beat?: number;
 }
 
 const seeds: Seed[] = [
   { title: "Neon Drift", platform: "steam", genres: ["Racing", "Arcade"], hours: 46.5, lastPlayedDays: 0.2, addedDays: 210, favorite: true, status: "playing", developer: "Lumen Works", year: "2024", tags: ["Couch"], collections: [1], description: "Arcade-Rennen durch eine verregnete Neonstadt – driften, boosten, Bestzeiten jagen." },
-  { title: "Ashen Crown", platform: "gog", genres: ["RPG", "Open World"], hours: 132, lastPlayedDays: 1.5, addedDays: 400, favorite: true, status: "playing", developer: "Grey Harbor", year: "2023", description: "Ein düsteres Rollenspiel in einem zerfallenen Königreich mit hunderten Nebenquests." },
+  { title: "Ashen Crown", platform: "gog", genres: ["RPG", "Open World"], hours: 132, lastPlayedDays: 1.5, addedDays: 400, favorite: true, status: "playing", developer: "Grey Harbor", year: "2023", mods: 6, beat: 140, description: "Ein düsteres Rollenspiel in einem zerfallenen Königreich mit hunderten Nebenquests." },
   { title: "Starfall Outpost", platform: "epic", genres: ["Strategy", "Sci-Fi"], hours: 28, lastPlayedDays: 3, addedDays: 90, status: "backlog", developer: "Orbital Nine", year: "2025", description: "Baue eine Forschungsstation am Rand der Galaxie und halte sie am Leben." },
-  { title: "Hollow Pines", platform: "steam", genres: ["Horror", "Adventure"], hours: 11.5, lastPlayedDays: 6, addedDays: 30, developer: "Quiet Lantern", year: "2025", tags: ["Story"], description: "Ein Psycho-Horror-Abenteuer in einer Kleinstadt, in der das Licht dein einziger Verbündeter ist." },
+  { title: "Hollow Pines", platform: "steam", genres: ["Horror", "Adventure"], hours: 11.5, lastPlayedDays: 6, addedDays: 30, developer: "Quiet Lantern", year: "2025", tags: ["Story"], beat: 18, description: "Ein Psycho-Horror-Abenteuer in einer Kleinstadt, in der das Licht dein einziger Verbündeter ist." },
   { title: "Iron Tide", platform: "ea", genres: ["Shooter"], hours: 74, lastPlayedDays: 9, addedDays: 300, installed: false, developer: "Bastion Interactive", year: "2022", tags: ["Multiplayer"], collections: [1], description: "Taktischer Mehrspieler-Shooter auf Hafenkarten mit zerstörbarer Umgebung." },
   { title: "Pixel Kingdoms", platform: "manual", genres: ["Strategy", "Pixel Art"], hours: 19, lastPlayedDays: 20, addedDays: 160, favorite: true, status: "completed", developer: "Tiny Forge", year: "2021", description: "Gemütliche Königreich-Aufbausimulation im Pixel-Look." },
   { title: "Frostbound", platform: "ubisoft", genres: ["Survival", "Open World"], hours: 0, lastPlayedDays: null, addedDays: 2, status: "backlog", developer: "Northlight Studio", year: "2026", collections: [2], description: "Überlebe einen endlosen Winter mit deiner Crew in einem gefrorenen Tal." },
@@ -81,6 +84,8 @@ export function demoGames(now = Date.now()): GameDetails[] {
       externalPlaytimeSeconds: null,
       externalLastPlayedAt: null,
       platformGameId: null,
+      modsActive: s.mods ?? 0,
+      beatMinutes: s.beat ? s.beat * 60 : null,
     };
   });
   return cache;

@@ -4,6 +4,7 @@ import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
   Clock,
+  Dices,
   Download,
   Filter,
   Gamepad2,
@@ -11,6 +12,7 @@ import {
   Heart,
   LayoutGrid,
   Layers,
+  LibraryBig,
   List,
   MoreHorizontal,
   Plus,
@@ -21,6 +23,7 @@ import {
 } from "lucide-react";
 import { useT, type TKey } from "../i18n";
 import { cn } from "../lib/format";
+import { useScrollMemory } from "../lib/scrollMemory";
 import { actions } from "../lib/actions";
 import { openMenuAt } from "../components/ui/Menu";
 import { openDialog } from "../stores/dialogs";
@@ -29,6 +32,8 @@ import { useSettings } from "../stores/settings";
 import { toast } from "../stores/toast";
 import type { CardSize, PlatformId, SortField } from "../types/api";
 import { GameGrid, GameList } from "../components/games/GameCollection";
+import { GameShelf } from "../components/games/GameShelf";
+import { SeriesView } from "../components/games/SeriesView";
 import { Button, IconButton } from "../components/ui/Button";
 import { Segmented, Select } from "../components/ui/Form";
 import { EmptyState, Skeleton } from "../components/ui/Feedback";
@@ -38,13 +43,18 @@ const PLATFORMS: PlatformId[] = ["steam", "epic", "ubisoft", "ea", "gog", "xbox"
 export function LibraryPage() {
   const t = useT();
   const { view, filters, games, loading, collections, reload, reloadMeta, setFilters } = useLibrary();
-  const libraryView = useSettings((s) => s.values.libraryView);
+  const chosenView = useSettings((s) => s.values.libraryView);
+  const shelf = useSettings((s) => s.values.shelfEnabled);
+  const libraryView = chosenView === "shelf" && !shelf ? "grid" : chosenView;
   const demo = useSettings((s) => s.values.demoMode);
 
   useEffect(() => {
     void reload();
     void reloadMeta();
   }, [reload, reloadMeta, demo]);
+
+  const host = useRef<HTMLDivElement>(null);
+  useScrollMemory(host, `library:${view.kind}:${view.kind === "collection" ? view.id : ""}:${libraryView}`, !loading && games.length > 0);
 
   const collection = view.kind === "collection" ? collections.find((c) => c.id === view.id) : undefined;
   const filtersActive =
@@ -59,13 +69,16 @@ export function LibraryPage() {
     <div className="flex h-full min-h-0 gap-7">
       <LibraryNav />
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="mb-5 flex items-end justify-between gap-4">
-          <div>
-            <h1 className="text-[26px] font-bold tracking-tight">{collection?.name ?? t(viewLabel(view))}</h1>
-            <p className="mt-0.5 text-[13px] text-muted">{loading ? "…" : t("library.resultCount", { n: games.length })}</p>
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
+          <div className="max-w-full min-w-0">
+            <h1 className="truncate text-[26px] font-bold tracking-tight">{collection?.name ?? t(viewLabel(view))}</h1>
+            {view.kind !== "series" && <p className="mt-0.5 text-[13px] text-muted">{loading ? "…" : t("library.resultCount", { n: games.length })}</p>}
           </div>
-          <div className="flex gap-2.5">
-            <Button icon={<Download className="size-4" />} onClick={() => openDialog({ kind: "import" })}>
+          <div className="flex flex-wrap gap-2.5">
+            <Button icon={<Dices className="size-4" />} onClick={() => openDialog({ kind: "pickGame" })}>
+              {t("pick.button")}
+            </Button>
+            <Button data-tour="import" icon={<Download className="size-4" />} onClick={() => openDialog({ kind: "import" })}>
               {t("library.importSteam")}
             </Button>
             <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => openDialog({ kind: "addGame" })}>
@@ -74,11 +87,13 @@ export function LibraryPage() {
           </div>
         </div>
 
-        <Toolbar />
-        {filtersActive && <ActiveFilters />}
+        {view.kind !== "series" && <Toolbar />}
+        {view.kind !== "series" && filtersActive && <ActiveFilters />}
 
-        <div className="mt-5 min-h-0 flex-1">
-          {loading && games.length === 0 ? (
+        <div ref={host} className="mt-5 min-h-0 flex-1">
+          {view.kind === "series" ? (
+            <SeriesView />
+          ) : loading && games.length === 0 ? (
             <GridSkeleton />
           ) : games.length === 0 ? (
             filtersActive ? (
@@ -109,6 +124,8 @@ export function LibraryPage() {
             ) : (
               <EmptyState icon={<Gamepad2 />} title={t("library.noMatchesTitle")} />
             )
+          ) : libraryView === "shelf" ? (
+            <GameShelf games={games} collectionId={collection?.id ?? null} />
           ) : libraryView === "grid" ? (
             <GameGrid games={games} collectionId={collection?.id ?? null} />
           ) : (
@@ -127,6 +144,7 @@ function viewLabel(view: LibraryView): TKey {
     case "notInstalled": return "library.notInstalled";
     case "recentlyPlayed": return "library.recentlyPlayed";
     case "recentlyAdded": return "library.recentlyAdded";
+    case "series": return "series.title";
     default: return "library.allGames";
   }
 }
@@ -141,6 +159,7 @@ function LibraryNav() {
     { view: { kind: "notInstalled" }, icon: <Download /> },
     { view: { kind: "recentlyPlayed" }, icon: <Clock /> },
     { view: { kind: "recentlyAdded" }, icon: <Sparkles /> },
+    { view: { kind: "series" }, icon: <LibraryBig /> },
   ];
   const same = (a: LibraryView, b: LibraryView) =>
     a.kind === b.kind && (a.kind !== "collection" || (b.kind === "collection" && a.id === b.id));
@@ -216,7 +235,9 @@ function LibraryNav() {
 function Toolbar() {
   const t = useT();
   const { filters, setFilters, reload } = useLibrary();
-  const libraryView = useSettings((s) => s.values.libraryView);
+  const shelf = useSettings((s) => s.values.shelfEnabled);
+  const chosenView = useSettings((s) => s.values.libraryView);
+  const libraryView = chosenView === "shelf" && !shelf ? "grid" : chosenView;
   const cardSize = useSettings((s) => s.values.cardSize);
   const sort = useSettings((s) => s.values.librarySort);
   const setSetting = useSettings((s) => s.set);
@@ -279,7 +300,7 @@ function Toolbar() {
         >
           {sort.dir === "asc" ? <ArrowUpNarrowWide className="size-4.5" /> : <ArrowDownWideNarrow className="size-4.5" />}
         </IconButton>
-        {libraryView === "grid" && (
+        {libraryView !== "list" && (
           <Select value={cardSize} onChange={(e) => setSetting("cardSize", e.target.value as CardSize).catch(toast.error)} className="w-28" aria-label={t("library.cardSize")}>
             {(["small", "medium", "large"] as CardSize[]).map((s) => (
               <option key={s} value={s}>
@@ -296,6 +317,7 @@ function Toolbar() {
           options={[
             { value: "grid", label: t("library.gridView"), icon: <LayoutGrid className="size-4" /> },
             { value: "list", label: t("library.listView"), icon: <List className="size-4" /> },
+            ...(shelf ? [{ value: "shelf" as const, label: t("library.shelfView"), icon: <LibraryBig className="size-4" /> }] : []),
           ]}
         />
       </div>
