@@ -12,8 +12,13 @@ import type {
   GameDetails,
   GameInput,
   GameQuery,
+  MirrorSession,
   PersonalUpdate,
+  PhonePhoto,
+  RemoteDevice,
+  RemoteLogEntry,
 } from "../types/api";
+import { REMOTE_PERMISSIONS } from "../types/api";
 import { labelIndex, localOverview, localQuery } from "./localQuery";
 
 const settings: Record<string, unknown> = {
@@ -69,6 +74,46 @@ let automationRules: any[] = [
 
 let mockUnknown = [{ folder: "D:\\SteamLibrary\\steamapps\\common\\Cyberpunk 2077", name: "helper.dll", isDir: false, sizeBytes: 482_000, createdAt: new Date().toISOString() }];
 let mockRemoteOn = false;
+const mockPaused = () => {
+  const now = new Date().toTimeString().slice(0, 5);
+  const { remoteScheduleOn: on, remoteFrom: a, remoteTo: b } = settings as { remoteScheduleOn?: boolean; remoteFrom?: string; remoteTo?: string };
+  return Boolean(on && a && b && a !== b && !(a < b ? now >= a && now < b : now >= a || now < b));
+};
+const mockPhones: RemoteDevice[] = [
+  { id: "a1b2c3", name: "S24 Ultra", model: "Samsung SM-S928B", permissions: ["view", "launch", "clipboard", "mirror", "files"], createdAt: new Date().toISOString(), lastSeen: new Date().toISOString(), lastIp: "192.168.178.31", online: true, settings: { notify: true, audio: true, maxHeight: 0, maxFps: 0 }, info: { battery: 76, charging: false, android: "15", app: "1.1.0", photos: true, updatedAt: new Date().toISOString() }, guestUntil: null },
+  { id: "d4e5f6", name: "Tablet im Wohnzimmer", model: "Lenovo Tab", permissions: ["view"], createdAt: new Date().toISOString(), lastSeen: new Date().toISOString(), lastIp: "100.101.7.8", online: true, settings: { notify: true, audio: true, maxHeight: 0, maxFps: 0 }, info: { battery: 12, charging: false, android: "13", app: "1.0.0", photos: null, updatedAt: new Date().toISOString() }, guestUntil: null },
+];
+const mockLog: RemoteLogEntry[] = (
+  [
+    ["a1b2c3", "launchGame", "Cyberpunk 2077", true, 2],
+    ["d4e5f6", "power", "shutdown", false, 9],
+    ["a1b2c3", "uploadFinish", "20261228_141503.jpg", true, 14],
+    ["a1b2c3", "mirrorStart", null, true, 31],
+    ["a1b2c3", "clipboardGet", null, true, 50],
+    ["d4e5f6", "guestOver", null, true, 61],
+    ["d4e5f6", "connect", "tailscale", true, 121],
+    ["a1b2c3", "lockPc", null, true, 300],
+    ["a1b2c3", "connect", "wlan", true, 400],
+    ["a1b2c3", "downloadAdd", "github.com", true, 1500],
+  ] as const
+).map(([deviceId, action, detail, ok, min], i) => ({ id: 100 - i, at: new Date(Date.now() - min * 60_000).toISOString(), deviceId, deviceName: deviceId === "a1b2c3" ? "S24 Ultra" : "Tablet im Wohnzimmer", action, detail, ok }));
+/** A small coloured picture drawn here – no real photo. */
+const mockPhoto = (i: number): PhonePhoto => {
+  const c = document.createElement("canvas");
+  c.width = c.height = 120;
+  const g = c.getContext("2d")!;
+  const h = (i * 47) % 360;
+  const l = g.createLinearGradient(0, 0, 0, 120);
+  l.addColorStop(0, `hsl(${h} 55% 62%)`);
+  l.addColorStop(1, `hsl(${(h + 40) % 360} 45% 28%)`);
+  g.fillStyle = l;
+  g.fillRect(0, 0, 120, 120);
+  g.fillStyle = `hsl(${(h + 180) % 360} 60% 80% / 0.8)`;
+  g.beginPath();
+  g.arc(30 + ((i * 13) % 60), 36, 12, 0, 7);
+  g.fill();
+  return { id: String(1000 + i), name: `IMG_${1000 + i}.jpg`, size: 3_400_000 + i * 1000, taken: Date.now() - i * 3_600_000, width: 4000, height: 3000, thumb: c.toDataURL("image/jpeg").split(",")[1]! };
+};
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let mockDownloads: any[] = [
   { id: 3, url: "https://cdn.example.com/mods/HD-Texture-Pack.zip", fileName: "HD-Texture-Pack.zip", targetDir: "C:\\Users\\Preview\\Downloads\\GAMEVAULT", status: "downloading", totalBytes: 4.2e9, doneBytes: 1.6e9, error: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), finishedAt: null, speed: 24e6, liveDone: 1.6e9 },
@@ -132,7 +177,7 @@ const previewFlag = (name: string) => typeof location !== "undefined" && new URL
 type Args = Record<string, unknown>;
 const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
   app_info: () => ({
-    version: "1.0.0",
+    version: "1.1.0",
     os: "browser",
     dataDir: "(browser preview)",
     dbFile: "(none)",
@@ -458,7 +503,28 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
   remote_pairing_start: () => ({ uri: "gamevault://pair?d=preview", svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#fff"/><rect x="1" y="1" width="3" height="3"/><rect x="6" y="1" width="3" height="3"/><rect x="1" y="6" width="3" height="3"/><rect x="5" y="5" width="1" height="1"/><rect x="7" y="7" width="2" height="1"/></svg>', code: "a1b2c3d4e5f6", expiresIn: 120, addresses: ["192.168.178.24"], port: 47820 }),
   remote_pairing_cancel: () => undefined,
   remote_pair_answer: () => true,
-  remote_devices: () => (mockRemoteOn ? [{ id: "a1b2c3", name: "Pixel 8", model: "Google Pixel 8", permissions: ["view", "launch", "clipboard", "mirror"], createdAt: now(), lastSeen: now(), lastIp: "192.168.178.31", online: true, settings: { notify: true, audio: true, maxHeight: 0, maxFps: 0 }, info: { battery: 76, charging: false, android: "15", app: "0.8.1", updatedAt: now() } }] : []),
+  remote_devices: () => (mockRemoteOn ? mockPhones : []),
+  remote_refresh: () => ({ running: mockRemoteOn && !mockPaused(), port: 47820, fingerprint: "3f9a…", addresses: ["192.168.178.24"], connected: mockRemoteOn ? ["a1b2c3"] : [], tailscale: null, pausedUntil: mockPaused() ? settings.remoteFrom : null }),
+  remote_links: () => {
+    const s = Math.round(performance.now() / 1000);
+    return mockRemoteOn && !mockPaused() ? [{ deviceId: "a1b2c3", route: "wlan", delayMs: 3.4 + (s % 3), sent: s * 21_000, received: s * 1_450_000, seconds: s }, { deviceId: "d4e5f6", route: "tailscale", delayMs: 186, sent: s * 900, received: s * 300, seconds: s }] : [];
+  },
+  remote_device_preset: (a) => {
+    const d = mockPhones.find((x) => x.id === a.id)!;
+    d.permissions = a.preset === "all" ? [...REMOTE_PERMISSIONS] : a.preset === "guest" ? ["view", "launch"] : ["view"];
+    d.guestUntil = a.preset === "guest" ? Math.floor(Date.now() / 1000) + 3600 : null;
+    return d.permissions;
+  },
+  remote_log_list: (a) => mockLog.filter((e) => !a.deviceId || e.deviceId === a.deviceId),
+  remote_log_clear: () => void mockLog.splice(0),
+  remote_photos: (a) => ({ photos: Array.from({ length: 24 }, (_, i) => mockPhoto((a.offset as number) + i)), more: (a.offset as number) < 48 }),
+  remote_photo_get: () => new Promise((r) => setTimeout(r, 700)),
+  mirror_mini: (a) => Boolean(a.open),
+  mirror_mini_open: () => false,
+  mirror_shot: () => "S24 Ultra 2026-12-28 16-03-22.png",
+  mirror_record_start: () => undefined,
+  mirror_record_chunk: () => undefined,
+  mirror_record_stop: () => "S24 Ultra 2026-12-28 16-04-10.mp4",
   remote_device_permissions: () => undefined,
   remote_device_rename: () => undefined,
   remote_device_remove: () => undefined,
@@ -471,7 +537,7 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
   remote_program_remove: () => undefined,
   remote_power_cancel: () => undefined,
   remote_send_test: () => undefined,
-  mirror_status: () => null,
+  mirror_status: () => (new URLSearchParams(location.search).has("mirror") ? MOCK_MIRROR : null),
   mirror_detach: () => undefined,
   mirror_keyframe: () => undefined,
   mirror_stop: () => undefined,
@@ -649,7 +715,7 @@ const handlers: Record<string, (a: Args) => unknown | Promise<unknown>> = {
   update_status: () => ({ configured: previewFlag("update"), currentVersion: "0.9.8" }),
   update_check: () =>
     previewFlag("update")
-      ? { currentVersion: "0.9.8", version: "1.0.0", notes: "## 1.0.0\n\n- **Tresor-Intro:** Die Tür öffnet sich beim Start.\n- **Jahresrückblick:** Dein Jahr als Geschichte.\n- **Mods sofort erkannt:** auch zwischen Spieldateien.\n- **Spieleregal:** Deine Spiele als 3D-Regal.\n", date: null }
+      ? { currentVersion: "1.0.0", version: "1.1.0", notes: "## 1.1.0\n\n- **Tresor-Intro:** Die Tür öffnet sich beim Start.\n- **Jahresrückblick:** Dein Jahr als Geschichte.\n- **Mods sofort erkannt:** auch zwischen Spieldateien.\n- **Spieleregal:** Deine Spiele als 3D-Regal.\n", date: null }
       : fail("update", { reason: "not_configured" }),
   update_install: async () => {
     if (!previewFlag("update")) fail("update", { reason: "no_update" });
@@ -729,7 +795,7 @@ function seedMany() {
     const hours = (i * 37) % 90;
     games.push({
       ...structuredClone(games[0]!), id: nextId++, title, platformId: (["steam", "epic", "gog", "ubisoft"] as const)[i % 4]!, isInstalled: i % 3 !== 0, isFavorite: i % 11 === 0,
-      playtimeSeconds: hours * 3600, lastPlayedAt: hours ? new Date(Date.now() - i * 86_400_000).toISOString() : null, launchUri: `steam://rungameid/${1000 + i}`, platformGameId: String(1000 + i),
+      playtimeSeconds: hours * 3600, lastPlayedAt: hours ? new Date(Date.now() - i * (previewFlag("dust") ? 26 : 1) * 86_400_000).toISOString() : null, launchUri: `steam://rungameid/${1000 + i}`, platformGameId: String(1000 + i),
       completionStatus: (["none", "completed", "playing", "backlog", "none", "unfinished"] as const)[i % 6]!, modsActive: i % 17 === 0 ? 3 : 0, beatMinutes: i % 5 === 0 ? 1200 : null,
       releaseDate: String(2009 + (i % 16)), genres: [["Action", "Abenteuer"], ["RPG"], ["Shooter"], ["Indie"]][i % 4]!,
     });
@@ -784,16 +850,20 @@ function previewSummary(sessionId: number) {
 
 /** `?seed` in the address: a filled library right away (screenshots, layout work). */
 if (previewFlag("seed")) {
-  Object.assign(settings, { setupCompleted: true, language: "de", introAnimation: previewFlag("intro"), lastVersion: previewFlag("welcome") ? "0.9.8" : "1.0.0", lastPage: { page: "library" } });
+  Object.assign(settings, { setupCompleted: true, language: "de", introAnimation: previewFlag("intro"), lastVersion: previewFlag("welcome") ? "1.0.0" : "1.1.0", lastPage: { page: "library" } });
   void handlers.library_import!({ items: previewCandidates.map((c) => ({ platformId: c.platformId, externalId: c.externalId, linkToGameId: null })) });
   if (previewFlag("many")) seedMany();
   // `&art`: pictures from /preview (put there by the one who looks at it, not shipped).
   if (previewFlag("art")) games.forEach((g, i) => { g.coverPath = `/preview/cover-${(i % 6) + 1}.jpg`; g.backgroundPath = `/preview/shot-${(i % 6) + 1}.jpg`; });
+  if (previewFlag("secrets")) settings.secretsFound = ["cracker", "disco", "credits", "rain", "owl", "globe", "gravity", "cat", "crt", "gold"];
   const font = new URLSearchParams(location.search).get("font");
   if (font) settings.uiFont = font;
   if (previewFlag("video")) Object.assign(settings, { uiBackground: "/preview/clip.mp4", uiBackgroundDim: 45, uiBackgroundBlur: false });
   const season = new URLSearchParams(location.search).get("season");
   Object.assign(settings, { season: season ?? "off" });
+  // `&pack=3`: so many new games lie in a pack.
+  const pack = Number(new URLSearchParams(location.search).get("pack") ?? 0);
+  settings.unpackSeen = Math.max(...games.map((g) => g.id)) - pack;
   const party = new URLSearchParams(location.search).get("party");
   if (party) previewMilestones = [{ game: { ...games[0]!, playtimeSeconds: 101 * 3600 }, kind: party, reachedAt: now(), achievements: 57 }];
 }
@@ -804,3 +874,61 @@ export async function mockInvoke<T>(cmd: string, args: Args = {}): Promise<T> {
   if (!h) fail("internal", { technical: `unknown command ${cmd}` });
   return structuredClone(await h!(args)) as T;
 }
+
+/** `?mirror` in the preview: a drawn "phone screen", encoded like the real app does it. */
+export async function mockMirror(onFrame: (buf: ArrayBuffer) => void): Promise<MirrorSession | null> {
+  if (!new URLSearchParams(location.search).has("mirror") || !("VideoEncoder" in window)) return null;
+  const [w, h] = [480, 1040];
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const g = c.getContext("2d")!;
+  const send = (flags: number, ts: number, data: Uint8Array) => {
+    const b = new Uint8Array(9 + data.length);
+    b[0] = flags;
+    new DataView(b.buffer).setBigUint64(1, BigInt(ts));
+    b.set(data, 9);
+    onFrame(b.buffer);
+  };
+  const enc = new VideoEncoder({
+    output: (chunk) => {
+      const d = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(d);
+      if (chunk.type === "key") {
+        // Everything before the picture itself (NAL type 5) is the configuration.
+        let at = 0;
+        while (at < d.length - 4 && !(d[at] === 0 && d[at + 1] === 0 && d[at + 2] === 1 && (d[at + 3]! & 31) === 5)) at++;
+        const start = d[at - 1] === 0 ? at - 1 : at;
+        send(1, chunk.timestamp, d.slice(0, start));
+        send(2, chunk.timestamp, d.slice(start));
+      } else send(0, chunk.timestamp, d);
+    },
+    error: () => undefined,
+  });
+  enc.configure({ codec: "avc1.42E01F", width: w, height: h, bitrate: 2_000_000, framerate: 30, latencyMode: "realtime", avc: { format: "annexb" } });
+  let i = 0;
+  const id = setInterval(() => {
+    const sky = g.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, "#1b2a4a");
+    sky.addColorStop(1, "#4b2c5e");
+    g.fillStyle = sky;
+    g.fillRect(0, 0, w, h);
+    for (let k = 0; k < 20; k++) {
+      g.fillStyle = `hsl(${k * 36} 60% 60%)`;
+      g.beginPath();
+      g.roundRect(44 + (k % 4) * 106, 260 + Math.floor(k / 4) * 130, 72, 72, 18);
+      g.fill();
+    }
+    g.fillStyle = "#fff";
+    g.font = "64px sans-serif";
+    g.textAlign = "center";
+    g.fillText(new Date().toTimeString().slice(0, 8), w / 2, 160);
+    const f = new VideoFrame(c, { timestamp: i * 33_000 });
+    enc.encode(f, { keyFrame: i % 60 === 0 });
+    f.close();
+    i++;
+  }, 33);
+  void id;
+  return MOCK_MIRROR;
+}
+const MOCK_MIRROR: MirrorSession = { deviceId: "a1b2c3", deviceName: "S24 Ultra", width: 480, height: 1040, fps: 30, bitrateKbps: 2000, seconds: 0, bytes: 0, frames: 0, audioCodec: null, sampleRate: 0, channels: 0 };

@@ -3,6 +3,8 @@ package com.gamevault.remote.ui
 import android.graphics.Color
 import android.widget.TextView
 import com.gamevault.remote.App
+import com.gamevault.remote.ClipSync
+import com.gamevault.remote.Photos
 import com.gamevault.remote.MainActivity
 import com.gamevault.remote.Notifier
 import com.gamevault.remote.S
@@ -14,6 +16,7 @@ class MoreScreen(act: MainActivity) : Screen(act) {
     private lateinit var pcTitle: TextView
     private lateinit var info: TextView
     private lateinit var rights: FlowLayout
+    private var photoSwitch: android.widget.Switch? = null
 
     override fun build() = with(act) {
         val app = App.instance
@@ -58,6 +61,22 @@ class MoreScreen(act: MainActivity) : Screen(act) {
             })
         })
 
+        body.addView(section(S.t("Mit dem PC teilen", "Share with the PC")))
+        body.addView(card {
+            val row = switchRow(
+                S.t("Neueste Fotos am PC zeigen", "Show newest photos on the PC"),
+                S.t("Der PC zeigt sie auf seiner Remote-Seite als kleine Vorschau. Ein Klick dort holt das Original.", "The PC shows them as small previews on its Remote page. A click there gets the original."),
+                Photos.on,
+            ) { on -> photos(on) }
+            photoSwitch = row.getChildAt(row.childCount - 1) as android.widget.Switch
+            addView(row)
+            addView(switchRow(
+                S.t("Zwischenablage abgleichen", "Sync clipboard"),
+                S.t("Wenn es am PC unter Remote an ist. Vom Handy zum PC geht es nur, solange diese App offen ist – so will es Android.", "If it is on at the PC under Remote. From the phone to the PC only works while this app is open – Android wants it that way."),
+                app.store.clipSync,
+            ) { ClipSync.setHere(it) })
+        })
+
         body.addView(section(S.t("Benachrichtigungen", "Notifications")))
         body.addView(card {
             addView(hint(S.t("Kommen an, solange die App verbunden ist.", "Arrive while the app is connected.")))
@@ -84,6 +103,23 @@ class MoreScreen(act: MainActivity) : Screen(act) {
         Unit
     }
 
+    private fun photos(on: Boolean) {
+        val app = App.instance
+        if (!on) {
+            app.store.photos = false
+            app.reportDeviceInfo()
+            return
+        }
+        act.askPhotos { ok ->
+            app.store.photos = ok
+            if (!ok) {
+                photoSwitch?.isChecked = false
+                toast(S.t("Dafür braucht die App das Recht „Fotos“. Du kannst es in den App-Infos von Android geben.", "The app needs the \"Photos\" permission for this. You can grant it in Android's app info."))
+            }
+            app.reportDeviceInfo()
+        }
+    }
+
     override fun reload() = refresh()
     override fun onState(state: RemoteClient.State) = refresh()
     override fun onEvent(event: String, data: Any?) { if (event == "perms") refresh() }
@@ -95,7 +131,7 @@ class MoreScreen(act: MainActivity) : Screen(act) {
         val st = when (client.state) {
             RemoteClient.State.ONLINE -> S.t("Verbunden", "Connected")
             RemoteClient.State.CONNECTING -> S.t("Verbinde …", "Connecting …")
-            RemoteClient.State.OFFLINE -> if (app.pausedByPc) S.t("Vom PC getrennt", "Disconnected by the PC") else S.t("Nicht erreichbar", "Not reachable")
+            RemoteClient.State.OFFLINE -> if (app.pausedByPc) S.t("Vom PC getrennt", "Disconnected by the PC") else app.pausedUntil?.let { S.t("Pause bis $it", "Paused until $it") } ?: S.t("Nicht erreichbar", "Not reachable")
             RemoteClient.State.DENIED -> S.t("Nicht mehr gekoppelt", "No longer paired")
             RemoteClient.State.CERT_CHANGED -> S.t("PC neu eingerichtet – neu koppeln", "PC set up again – pair again")
         }

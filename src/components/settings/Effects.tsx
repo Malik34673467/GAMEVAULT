@@ -1,10 +1,10 @@
 // Settings → Animations & tips: everything that moves or pops up can be switched off here.
 
-import { CloudRain, Clapperboard, Lock, LockKeyholeOpen, Moon, Palette, Play, type LucideIcon } from "lucide-react";
+import { ArrowDownToLine, Cat, Clapperboard, CloudRain, Coins, Lock, LockKeyholeOpen, type LucideIcon, MonitorDot, Moon, Palette, Play, Snowflake } from "lucide-react";
 import { useT } from "../../i18n";
 import { cn } from "../../lib/format";
 import { playIntro } from "../../stores/intro";
-import { openSecret, SECRETS, type Secret } from "../../stores/secrets";
+import { openSecret, SECRETS, type Secret, NOT_FROM_LIST } from "../../stores/secrets";
 import { useSettings } from "../../stores/settings";
 import { startTour } from "../../stores/tour";
 import type { SettingKey, Settings } from "../../types/api";
@@ -43,6 +43,13 @@ export function EffectsCategory() {
       </Section>
       <Section title={t("settings.look.season")}>
         <SeasonRow />
+        {toggle("daySky", t("settings.effects.sky"), t("settings.effects.skyHint"))}
+        {values.daySky && values.uiBackground && <Note>{t("settings.effects.skyBackground")}</Note>}
+      </Section>
+      <Section title={t("nav.library")}>
+        {toggle("vaultRoom", t("settings.effects.room"), t("settings.effects.roomHint"))}
+        {toggle("dustyCovers", t("settings.effects.dust"), t("settings.effects.dustHint"))}
+        {toggle("unpackGames", t("settings.effects.unpack"), t("settings.effects.unpackHint"))}
       </Section>
       <Section title={t("settings.effects.tips")}>
         {toggle("loadingTips", t("settings.effects.tipsOn"), t("settings.effects.tipsHint"))}
@@ -68,7 +75,7 @@ export function EffectsCategory() {
   );
 }
 
-const SECRET_ICONS: Record<Secret, LucideIcon> = { cracker: LockKeyholeOpen, disco: Palette, credits: Clapperboard, rain: CloudRain, owl: Moon };
+const SECRET_ICONS: Record<Secret, LucideIcon> = { cracker: LockKeyholeOpen, disco: Palette, credits: Clapperboard, rain: CloudRain, owl: Moon, globe: Snowflake, gravity: ArrowDownToLine, cat: Cat, crt: MonitorDot, gold: Coins };
 
 /** Only says how many there are. What was found can be opened again. */
 function Secrets() {
@@ -84,7 +91,7 @@ function Secrets() {
           const look = cn("flex h-9 items-center gap-2 rounded-lg border px-3 text-[13px]", known ? "border-accent/35 bg-accent/10" : "border-dashed border-line text-muted");
           return (
             <li key={id}>
-              {known && id !== "owl" ? (
+              {known && !NOT_FROM_LIST.includes(id) ? (
                 <button type="button" onClick={() => openSecret(id)} className={cn(look, "transition-colors hover:bg-accent/20")}>
                   <Icon className="size-4 text-accent" />
                   {t(`secrets.names.${id}`)}

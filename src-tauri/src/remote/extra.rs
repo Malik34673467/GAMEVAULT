@@ -49,6 +49,11 @@ pub fn share_dir(app: &AppHandle) -> PathBuf {
     docs_root(app).join("Freigaben")
 }
 
+/// Pictures and videos of a shared phone screen.
+pub fn captures_dir(app: &AppHandle) -> PathBuf {
+    docs_root(app).join("Handy-Aufnahmen")
+}
+
 fn e(x: gamevault_core::CoreError) -> String {
     super::err(crate::state::to_payload(x))
 }

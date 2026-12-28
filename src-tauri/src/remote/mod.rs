@@ -5,15 +5,20 @@
 //! Off by default. Every request checks the device's rights; critical actions
 //! (power) are confirmed on the phone and can be cancelled on the PC.
 
+pub mod capture;
+mod clip;
 mod extra;
 pub mod guard;
+pub mod mini;
 pub mod mirror;
+mod photos;
 pub mod screen;
 pub mod server;
 pub mod tls;
 pub mod usb;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -24,7 +29,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use gamevault_core::models::GameQuery;
 use gamevault_core::services::remote::{self as core_remote, PairingCode, PairingInfo};
-use gamevault_core::services::{hardware, launch, library, storage};
+use gamevault_core::services::{hardware, launch, library, remote_log, storage};
 
 use crate::background::settings_map;
 use crate::state::{payload, ApiResult, AppState};
@@ -132,12 +137,80 @@ pub fn start_if_enabled(app: &AppHandle) {
     };
     if crate::background::flag(&settings_map(&db), "remoteEnabled") {
         let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Err(e) = start(&app).await {
-                log::warn!("remote: could not start: {e}");
-                let _ = app.emit("gv://remote-error", e);
-            }
-        });
+        tauri::async_runtime::spawn(async move { start_or_wait(&app).await });
+    }
+    // Schedule, guests and the clipboard sync.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(15)).await;
+            look_after(&app).await;
+        }
+    });
+}
+
+/// Remote is on, but outside of its hours: start as soon as they begin.
+static WAITING: AtomicBool = AtomicBool::new(false);
+
+async fn start_or_wait(app: &AppHandle) {
+    if pause(&app.state::<AppState>()).is_some() {
+        WAITING.store(true, Ordering::Relaxed);
+        return;
+    }
+    if let Err(e) = start(app).await {
+        log::warn!("remote: could not start: {e}");
+        let _ = app.emit("gv://remote-error", e);
+    }
+}
+
+/// When Remote starts again ("08:00"), if the schedule pauses it right now.
+fn pause(state: &AppState) -> Option<String> {
+    let db = state.db().ok()?;
+    let now = db
+        .conn()
+        .ok()?
+        .query_row(
+            "SELECT CAST(strftime('%H', 'now', 'localtime') AS INTEGER) * 60
+                  + CAST(strftime('%M', 'now', 'localtime') AS INTEGER)",
+            [],
+            |r| r.get::<_, u32>(0),
+        )
+        .ok()?;
+    core_remote::paused_until(&settings_map(&db), now)
+}
+
+/// Keeps to the schedule, ends the rights of guests and follows the clipboard setting.
+async fn look_after(app: &AppHandle) {
+    let Ok(db) = app.state::<AppState>().db() else {
+        return;
+    };
+    let settings = settings_map(&db);
+    let enabled = crate::background::flag(&settings, "remoteEnabled");
+    if let Some(h) = hub() {
+        for d in core_remote::expire_guests(&db, unix_now()).unwrap_or_default() {
+            log::info!("remote: guest time of {} is over", d.name);
+            let _ = remote_log::add(&db, &d.id, &d.name, "guestOver", None, true);
+            rights_changed(app, &h, &d.id, &["view".to_string()]);
+            let _ = app.emit("gv://remote-devices-changed", ());
+        }
+        clip::set_on(
+            Some(&h),
+            crate::background::flag(&settings, "remoteClipSync"),
+        );
+        if let Some(until) = pause(&app.state::<AppState>()) {
+            log::info!("remote: outside of its hours – off until {until}");
+            WAITING.store(true, Ordering::Relaxed);
+            // The phones know why, so they do not report a lost connection.
+            h.send_all("view", None, "pause", &json!({ "until": until }));
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            stop(app);
+        }
+    } else if enabled
+        && WAITING.load(Ordering::Relaxed)
+        && pause(&app.state::<AppState>()).is_none()
+    {
+        WAITING.store(false, Ordering::Relaxed);
+        start_or_wait(app).await;
     }
 }
 
@@ -184,6 +257,11 @@ pub async fn start(app: &AppHandle) -> Result<(), String> {
     if crate::background::flag(&settings_map(&db), "remoteUsb") {
         tauri::async_runtime::spawn(usb::watch(port, rx.clone()));
     }
+    clip::set_on(
+        None,
+        crate::background::flag(&settings_map(&db), "remoteClipSync"),
+    );
+    clip::watch(hub.clone(), rx.clone());
     tauri::async_runtime::spawn(hw_pusher(hub.clone(), rx));
     *RUNNING.lock().unwrap_or_else(|p| p.into_inner()) = Some(Running {
         hub,
@@ -202,6 +280,7 @@ pub fn stop(app: &AppHandle) {
         r.hub.disconnect_all();
     }
     *PAIRING.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    screen::stop(app, None, "stopped");
     mirror::end(app, "stopped");
     let _ = app.emit("gv://remote-devices-changed", ());
 }
@@ -379,11 +458,17 @@ impl Backend for TauriBackend {
             // Current addresses (the phone adds new ones, e.g. Tailscale for mobile data).
             "hosts": tls::local_addresses(),
             "tailscale": tls::tailscale_address(),
+            "clipSync": clip::on(),
         })
     }
 
     fn handle(&self, dev: &AuthedDevice, method: &str, p: Value) -> Result<Value, String> {
-        handle(&self.app, &self.hub, dev, method, p)
+        let note = remote_log::worth_noting(method, &p).then(|| p.clone());
+        let r = handle(&self.app, &self.hub, dev, method, p);
+        if let Some(p) = note {
+            self.write_down(dev, method, &p, &r);
+        }
+        r
     }
 
     fn on_binary(&self, dev: &AuthedDevice, data: &[u8]) {
@@ -392,7 +477,12 @@ impl Backend for TauriBackend {
         }
     }
 
-    fn on_connect(&self, dev: &AuthedDevice) {
+    fn on_connect(&self, dev: &AuthedDevice, route: &str) {
+        if let Ok(db) = self.app.state::<AppState>().db() {
+            if remote_log::connected(&db, &dev.id, &dev.name, route).unwrap_or(false) {
+                let _ = self.app.emit("gv://remote-log", ());
+            }
+        }
         screen::phone_online(&dev.id);
         mirror::phone_online(&dev.id);
         let _ = self.app.emit("gv://remote-devices-changed", ());
@@ -406,6 +496,55 @@ impl Backend for TauriBackend {
             mirror::phone_offline(&self.app, &dev.id);
         }
         let _ = self.app.emit("gv://remote-devices-changed", ());
+    }
+}
+
+impl TauriBackend {
+    /// "Which phone did what": names only, never contents.
+    fn write_down(&self, dev: &AuthedDevice, method: &str, p: &Value, r: &Result<Value, String>) {
+        let Ok(db) = self.app.state::<AppState>().db() else {
+            return;
+        };
+        let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+        let answer = r.as_ref().ok();
+        let detail = match method {
+            "launchGame" | "closeGame" | "saveBackup" => p
+                .get("id")
+                .or_else(|| p.get("gameId"))
+                .and_then(Value::as_i64)
+                .and_then(|id| library::get_game(&db, id).ok())
+                .map(|g| g.summary.title),
+            "launchProgram" => p
+                .get("id")
+                .and_then(Value::as_i64)
+                .and_then(|id| core_remote::program(&db, id).ok())
+                .map(|x| x.name),
+            "power" => text(p, "action"),
+            // Only the site: a link can carry a secret.
+            "downloadAdd" => text(p, "url").and_then(|u| {
+                let rest = u.split_once("://")?.1;
+                let host = rest.split(['/', '?', '#']).next()?;
+                Some(host.rsplit('@').next()?.to_string())
+            }),
+            "fileOpen" => text(p, "path"),
+            "uploadFinish" => answer.and_then(|a| text(a, "name")),
+            "settingsSet" => text(p, "key"),
+            "ruleRun" => p
+                .get("id")
+                .and_then(Value::as_i64)
+                .and_then(|id| gamevault_core::services::automation::get(&db, id).ok())
+                .map(|x| x.name),
+            _ => None,
+        };
+        let _ = remote_log::add(
+            &db,
+            &dev.id,
+            &dev.name,
+            method,
+            detail.as_deref(),
+            r.is_ok(),
+        );
+        let _ = self.app.emit("gv://remote-log", ());
     }
 }
 
@@ -632,17 +771,29 @@ fn handle(
         "clipboardSet" => {
             need(dev, "clipboard")?;
             let text = param_str(&p, "text")?;
-            if text.chars().count() > 100_000 {
+            if text.chars().count() > clip::MAX_CHARS {
                 return Err("too_long".into());
             }
-            arboard::Clipboard::new()
-                .and_then(|mut c| c.set_text(text.to_string()))
-                .map_err(|e| e.to_string())?;
-            let _ = app.emit(
-                "gv://remote-clipboard",
-                json!({ "device": dev.name, "chars": text.chars().count() }),
-            );
+            // "auto": sent by the sync, not by a tap – then without a message on the PC.
+            let auto = p.get("auto").and_then(Value::as_bool) == Some(true);
+            if auto && !clip::on() {
+                return Err("sync_off".into());
+            }
+            clip::write(text)?;
+            if clip::on() {
+                hub.send_all("clipboard", Some(&dev.id), "clip", &json!({ "text": text }));
+            }
+            if !auto {
+                let _ = app.emit(
+                    "gv://remote-clipboard",
+                    json!({ "device": dev.name, "chars": text.chars().count() }),
+                );
+            }
             Ok(json!(true))
+        }
+        "photosReply" => {
+            need(dev, "view")?;
+            Ok(json!(photos::reply(&dev.id, &p)))
         }
         "mirrorStart" => {
             need(dev, "mirror")?;
@@ -822,10 +973,17 @@ pub struct RemoteStatus {
     pub connected: Vec<String>,
     /// The PC's Tailscale address (for connecting over mobile data), if Tailscale runs.
     pub tailscale: Option<String>,
+    /// Paused by the schedule: starts again at this time ("08:00").
+    pub paused_until: Option<String>,
 }
 
 #[tauri::command]
-pub fn remote_status() -> RemoteStatus {
+pub fn remote_status(state: State<'_, AppState>) -> RemoteStatus {
+    status_of(&state)
+}
+
+fn status_of(state: &AppState) -> RemoteStatus {
+    let paused_until = pause(state);
     let r = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
     RemoteStatus {
         running: r.is_some(),
@@ -834,7 +992,111 @@ pub fn remote_status() -> RemoteStatus {
         addresses: tls::local_addresses(),
         connected: r.as_ref().map(|r| r.hub.connected()).unwrap_or_default(),
         tailscale: tls::tailscale_address(),
+        paused_until: paused_until.filter(|_| r.is_none()),
     }
+}
+
+/// Settings of the Remote page changed (schedule, clipboard sync): apply them now.
+#[tauri::command]
+pub async fn remote_refresh(app: AppHandle) -> RemoteStatus {
+    look_after(&app).await;
+    status_of(&app.state::<AppState>())
+}
+
+/// How the phones are connected; asks them for a new delay at the same time.
+#[tauri::command]
+pub fn remote_links() -> Vec<server::LinkView> {
+    let Some(h) = hub() else { return Vec::new() };
+    let l = h.links();
+    h.ping();
+    l
+}
+
+#[tauri::command]
+pub async fn remote_log_list(
+    state: State<'_, AppState>,
+    device_id: Option<String>,
+) -> ApiResult<Vec<remote_log::Entry>> {
+    state
+        .with_db(move |db| remote_log::list(db, device_id.as_deref(), 200))
+        .await
+}
+
+#[tauri::command]
+pub async fn remote_log_clear(state: State<'_, AppState>) -> ApiResult<()> {
+    state.with_db(remote_log::clear).await
+}
+
+/// Rights with one click: `view`, `guest` (one hour) or `all`.
+#[tauri::command]
+pub async fn remote_device_preset(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    preset: String,
+) -> ApiResult<Vec<String>> {
+    let i = id.clone();
+    let perms = state
+        .with_db(move |db| core_remote::apply_preset(db, &i, &preset, unix_now()))
+        .await?;
+    if let Some(h) = hub() {
+        rights_changed(&app, &h, &id, &perms);
+    }
+    let _ = app.emit("gv://remote-devices-changed", ());
+    Ok(perms)
+}
+
+/// New rights count at once; whatever is no longer allowed ends.
+fn rights_changed(app: &AppHandle, hub: &Hub, id: &str, perms: &[String]) {
+    hub.update_permissions(id, perms);
+    let can = |p: &str| perms.iter().any(|x| x == p);
+    if !can("screen") {
+        screen::stop(app, Some(id), "permission");
+    }
+    if !can("mirror") && mirror::device().as_deref() == Some(id) {
+        mirror::end(app, "permission");
+    }
+}
+
+fn photo_error(e: String) -> gamevault_core::ErrorPayload {
+    let reason: &'static str = match e.as_str() {
+        "off" => "photos_off",
+        "no_permission" => "photos_permission",
+        "gone" => "photo_gone",
+        "device_offline" => "device_offline",
+        "no_answer" => "photos_no_answer",
+        _ => "photos_failed",
+    };
+    payload("validation", Some(reason), e)
+}
+
+/// The newest photos of a phone as small previews (its owner allowed it in the app).
+#[tauri::command]
+pub async fn remote_photos(id: String, offset: u32) -> ApiResult<photos::Page> {
+    let h = online_or_err(&id)?;
+    tauri::async_runtime::spawn_blocking(move || photos::list(&h, &id, offset))
+        .await
+        .map_err(|e| payload("internal", None, e.to_string()))?
+        .map_err(photo_error)
+}
+
+/// Lets the phone send one of those photos (lands in "Vom Handy").
+#[tauri::command]
+pub async fn remote_photo_get(
+    state: State<'_, AppState>,
+    id: String,
+    photo: String,
+) -> ApiResult<()> {
+    let i = id.clone();
+    let dev = state.with_db(move |db| core_remote::device(db, &i)).await?;
+    if !dev.can("files") {
+        return Err(payload("validation", Some("no_files_right"), "no right"));
+    }
+    let h = online_or_err(&id)?;
+    tauri::async_runtime::spawn_blocking(move || photos::fetch(&h, &id, &photo))
+        .await
+        .map_err(|e| payload("internal", None, e.to_string()))?
+        .map_err(photo_error)
 }
 
 /// Asks the sharing phone for control (`request`) or ends it (`stop`).
@@ -1001,6 +1263,7 @@ pub fn remote_open_folder(app: AppHandle, which: String) -> ApiResult<()> {
     let dir = match which.as_str() {
         "inbox" => extra::inbox_dir(&app),
         "share" => extra::share_dir(&app),
+        "captures" => extra::captures_dir(&app),
         _ => return Err(payload("validation", Some("invalid"), "unknown folder")),
     };
     std::fs::create_dir_all(&dir).map_err(|e| payload("io", None, e.to_string()))?;
@@ -1019,14 +1282,15 @@ pub async fn remote_set_enabled(
             gamevault_core::services::settings::set(db, "remoteEnabled", json!(enabled))
         })
         .await?;
-    if enabled {
+    WAITING.store(enabled && pause(&state).is_some(), Ordering::Relaxed);
+    if !enabled {
+        stop(&app);
+    } else if !WAITING.load(Ordering::Relaxed) {
         start(&app)
             .await
             .map_err(|e| payload("remote_start_failed", None, e))?;
-    } else {
-        stop(&app);
     }
-    Ok(remote_status())
+    Ok(status_of(&state))
 }
 
 #[derive(Serialize)]
@@ -1133,18 +1397,8 @@ pub async fn remote_device_permissions(
     state
         .with_db(move |db| core_remote::set_permissions(db, &i, &p))
         .await?;
-    if let Some(h) = hub() {
-        h.update_permissions(&id, &permissions);
-    }
-    if !permissions.iter().any(|p| p == "screen") {
-        if let Some(app) = APP.get() {
-            screen::stop(app, Some(&id), "permission");
-        }
-    }
-    if !permissions.iter().any(|p| p == "mirror") && mirror::device() == Some(id) {
-        if let Some(app) = APP.get() {
-            mirror::end(app, "permission");
-        }
+    if let (Some(h), Some(app)) = (hub(), APP.get()) {
+        rights_changed(app, &h, &id, &permissions);
     }
     Ok(())
 }

@@ -389,6 +389,7 @@ class MirrorService : Service() {
     // ----- Stop ----------------------------------------------------------------------
 
     private fun finish() {
+        recorded = false
         if (!active && projection == null) { stopSelf(); return }
         val wasActive = active
         active = false
@@ -433,7 +434,7 @@ class MirrorService : Service() {
             .setSmallIcon(R.drawable.ic_stat_gv)
             .setColor(Color.parseColor("#F2555A"))
             .setContentTitle(S.t("Bildschirm wird geteilt", "Sharing your screen"))
-            .setContentText(S.t("Dein PC sieht und hört gerade dein Handy.", "Your PC currently sees and hears your phone."))
+            .setContentText(if (recorded) S.t("Dein PC nimmt den Bildschirm gerade auf.", "Your PC is recording the screen.") else S.t("Dein PC sieht und hört gerade dein Handy.", "Your PC currently sees and hears your phone."))
             .setOngoing(true)
             .setContentIntent(Notifier.openApp(this))
             .addAction(Notification.Action.Builder(null, S.t("Beenden", "Stop"), stop).build())
@@ -441,6 +442,16 @@ class MirrorService : Service() {
     }
 
     companion object {
+        /** The PC records what it sees – the notification says so. */
+        @Volatile private var recorded = false
+
+        fun recorded(ctx: Context, on: Boolean) {
+            val s = instance ?: return
+            recorded = on
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            try { nm.notify(Notifier.ID_MIRROR, s.notification()) } catch (_: SecurityException) {}
+        }
+
         private const val EXTRA_CODE = "code"
         private const val EXTRA_DATA = "data"
         private const val ACTION_STOP = "stop"

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dialDistance, newCombination, NUMBERS, tremble } from "../lib/safe";
-import { clickCounter, codeStep, CODE_LENGTH, secretWord } from "../stores/secrets";
+import { clickCounter, codeStep, CODE_LENGTH, isFriday13, secretWord, ShakeMeter } from "../stores/secrets";
 
 describe("safe cracker", () => {
   it("measures the short way round", () => {
@@ -48,6 +48,29 @@ describe("hidden extras", () => {
   });
   it("listen for the weather", () => {
     expect(secretWord(" Regen ")).toBe("rain");
+    expect(secretWord("Gravity")).toBe("gravity");
+    expect(secretWord("1985")).toBe("crt");
+    expect(secretWord("Forza 1985")).toBeNull();
     expect(secretWord("Regenbogen")).toBeNull();
+  });
+});
+
+describe("window movements", () => {
+  const run = (way: (ms: number) => number, ms: number) => {
+    const m = new ShakeMeter();
+    let hits = 0;
+    for (let t = 0; t <= ms; t += 16) if (m.push(way(t), t)) hits++;
+    return hits;
+  };
+  it("notices shaking, but not moving, trembling or slow swinging", () => {
+    expect(run((t) => 400 + 160 * Math.sin((t / 1000) * 2 * Math.PI * 3), 2000)).toBeGreaterThan(0);
+    expect(run((t) => 100 + t, 2000)).toBe(0);
+    expect(run((t) => 400 + 12 * Math.sin((t / 1000) * 2 * Math.PI * 5), 3000)).toBe(0);
+    expect(run((t) => 400 + 300 * Math.sin((t / 1000) * 2 * Math.PI * 0.8), 6000)).toBe(0);
+  });
+  it("knows the day", () => {
+    expect(isFriday13(new Date(2026, 1, 13))).toBe(true);
+    expect(isFriday13(new Date(2026, 1, 12))).toBe(false);
+    expect(isFriday13(new Date(2026, 0, 13))).toBe(false);
   });
 });

@@ -151,7 +151,7 @@ export function SafeCracker({ onClose }: { onClose: () => void }) {
   const secs = (s: number) => s.toLocaleString(locale(lang), { maximumFractionDigits: 1, minimumFractionDigits: 1 });
 
   return (
-    <div className="gv-fade-in fixed inset-0 z-[180] flex flex-col items-center justify-center gap-7 bg-[#0b0c10] px-8 text-white" role="dialog" aria-modal="true" aria-label={t("secrets.names.cracker")}>
+    <div className="on-dark gv-fade-in fixed inset-0 z-[180] flex flex-col items-center justify-center gap-7 bg-[#0b0c10] px-8 text-white" role="dialog" aria-modal="true" aria-label={t("secrets.names.cracker")}>
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_45%,color-mix(in_oklab,var(--gv-accent)_20%,transparent),transparent_60%)]" />
       <IconButton label={t("common.close")} onClick={onClose} className="absolute top-5 right-5 text-white/70 hover:bg-white/10 hover:text-white">
         <X className="size-5" />

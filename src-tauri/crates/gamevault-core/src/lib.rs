@@ -39,6 +39,7 @@ pub mod services {
     pub mod power;
     pub mod provider;
     pub mod remote;
+    pub mod remote_log;
     pub mod roblox;
     pub mod saves_mods;
     pub mod screen;

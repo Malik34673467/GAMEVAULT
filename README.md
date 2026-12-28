@@ -6,7 +6,7 @@ GAMEVAULT ist ein Gaming-Launcher für Windows 10/11: alle Spiele, alle Plattfor
 Handy-App **GAMEVAULT Remote** für Android. Gebaut mit Tauri 2, React + TypeScript, Rust und SQLite.
 Alle Daten bleiben auf deinem PC, es gibt kein Konto und keine Telemetrie.
 
-> Stand: **Version 1.0.0**. Was sich geändert hat, steht in [`CHANGELOG.md`](CHANGELOG.md), was nicht geht, in
+> Stand: **Version 1.1.0**. Was sich geändert hat, steht in [`CHANGELOG.md`](CHANGELOG.md), was nicht geht, in
 > [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md).
 
 ## Was GAMEVAULT kann
@@ -14,7 +14,7 @@ Alle Daten bleiben auf deinem PC, es gibt kein Konto und keine Telemetrie.
 **Bibliothek**
 
 - Import aus Steam, Epic, Ubisoft Connect, EA App, GOG, Xbox/Microsoft Store, Battle.net und Roblox; eigene Spiele per `.exe`
-- Karten, Liste und 3D-Regal, Suche (Strg + K), Filter, Favoriten, Sammlungen, Spielreihen, sechs Spiel-Status
+- Karten, Liste, 3D-Regal und begehbarer Tresorraum, Suche (Strg + K), Filter, Favoriten, Sammlungen, Spielreihen, sechs Spiel-Status
 - „Was soll ich spielen?“, Durchspielzeit, DLCs, eigene Cover und Notizen
 
 **Spielen**
@@ -36,13 +36,13 @@ Alle Daten bleiben auf deinem PC, es gibt kein Konto und keine Telemetrie.
 
 **Handy** (Anleitung: [`android/README.md`](android/README.md))
 
-- PC-Werte, Spiele starten, PC-Bildschirm ansehen, Handy-Bildschirm teilen, Dateien, Widget für den Startbildschirm
+- PC-Werte, Spiele starten, PC-Bildschirm ansehen, Handy-Bildschirm teilen und aufnehmen, Dateien, Fotos, Widget
 - Verbindung über WLAN, Kabel oder unterwegs mit Tailscale, immer verschlüsselt
 
 **Aussehen**
 
 - Dunkel/hell, Akzent- und Einzelfarben, 8 Schriftarten, App-Symbol in 10 Farben, eigene Bilder und Video-Hintergrund
-- Jahreszeiten, Tresortür-Animation, Designs als Datei teilen. Alle Animationen sind abschaltbar.
+- Tag-und-Nacht-Himmel, Jahreszeiten, Tresortür-Animation, Designs als Datei teilen. Alle Animationen sind abschaltbar.
 - Deutsch und Englisch
 
 ## Starten (Entwicklung)
@@ -60,7 +60,7 @@ Der erste Start dauert ein paar Minuten (Rust kompiliert alle Abhängigkeiten). 
 
 ## Neue Version veröffentlichen
 
-Ein Tag wie `v1.0.0` startet den Build auf GitHub; installierte Apps aktualisieren sich danach selbst.
+Ein Tag wie `v1.1.0` startet den Build auf GitHub; installierte Apps aktualisieren sich danach selbst.
 Einrichtung und Ablauf: [`UPDATES.md`](UPDATES.md).
 
 ## Installer selbst bauen
@@ -83,6 +83,6 @@ cd src-tauri; cargo test --workspace   # Backend + IPC-Vertragstests
 
 - `%APPDATA%\com.gamevault.desktop\` – Datenbank (`gamevault.db`) und eigene Bilder (`artwork\`)
 - `%LOCALAPPDATA%\com.gamevault.desktop\logs\` – Protokolle
-- `Dokumente\GAMEVAULT\` – Sicherungen und gespeicherte Designs
+- `Dokumente\GAMEVAULT\` – Sicherungen, gespeicherte Designs, Dateien und Aufnahmen vom Handy
 
 Die Ordner lassen sich in den Einstellungen öffnen. Mehr Technik: [`DEVELOPMENT.md`](DEVELOPMENT.md)

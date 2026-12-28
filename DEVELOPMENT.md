@@ -105,8 +105,17 @@ Ordner müssen mindestens drei Ebenen tief sein (nie ein Laufwerk oder `D:\Games
 | Discord | `components/settings/Discord.tsx` | `services/discord.rs`, `src/discord.rs` |
 | Tour und Extras | `stores/{tour,secrets}.ts`, `components/{tour,secrets}/*` | – |
 
+## Bausteine aus 1.1.0
+
+| Thema | Oberfläche | Rust |
+|---|---|---|
+| Himmel, Staub, Auspacken | `lib/{sky,dust}.ts`, `components/layout/DaySky.tsx`, `stores/unpack.ts` | – |
+| Tresorraum | `lib/{roomLayout,vaultRoom}.ts`, `components/games/RoomView.tsx` (three.js) | – |
+| Remote-Seite | `components/remote/*`, `lib/remoteLinks.ts` | `src/remote/{clip,photos}.rs`, `services/remote_log.rs` |
+| Aufnahme, kleines Fenster | `lib/mirrorRecorder.ts`, `components/mirror/MiniMirror.tsx` | `src/remote/{capture,mini}.rs` |
+
 Browser-Vorschau mit Beispieldaten: `http://localhost:1420/?seed`, dazu z. B. `&update`, `&welcome`, `&intro`,
-`&season=halloween`, `&party=perfect`. Ohne `?seed` verhält sie sich wie eine neue Installation.
+`&season=halloween`, `&party=perfect`, `&hour=21.5`, `&dust`, `&pack=3`, `&mirror`, `&mini`. Ohne `?seed` verhält sie sich wie eine neue Installation.
 
 ## Releases
 

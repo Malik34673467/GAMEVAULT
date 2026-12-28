@@ -1,0 +1,57 @@
+/* A hidden extra: covers of finished games. */
+.gold-cover,
+.gold-cover::before,
+.gold-cover::after {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  pointer-events: none;
+}
+.gold-cover {
+  opacity: 0;
+  overflow: hidden;
+  mix-blend-mode: normal;
+}
+.gold-cover::before,
+.gold-cover::after {
+  content: "";
+}
+/* Only after a moment, so a normal click shows nothing. */
+.gold-cover[data-state="held"] {
+  opacity: 1;
+  clip-path: inset(0 0 0 0 round 12px);
+  animation: gold-rise 4.2s linear 0.8s both;
+}
+.gold-cover[data-state="gold"] {
+  opacity: 1;
+  box-shadow:
+    inset 0 0 0 2px #ffe08a,
+    inset 0 0 0 4px rgb(140 90 10 / 0.75),
+    inset 0 0 26px rgb(255 214 110 / 0.55);
+}
+.gold-cover::before {
+  background: linear-gradient(160deg, #fff0b8 0%, #e9b43c 28%, #a86f12 52%, #f3c959 74%, #7d4f08 100%);
+  opacity: 0.62;
+}
+.gold-cover::after {
+  background: linear-gradient(115deg, transparent 38%, rgb(255 250 220 / 0.7) 50%, transparent 62%);
+  transform: translateX(-120%);
+}
+.gold-cover[data-state="gold"]::after {
+  animation: gold-shine 1.3s ease-in-out 0.15s 1 both;
+}
+.group:hover .gold-cover[data-state="gold"]::after {
+  animation-name: gold-shine-again;
+}
+@keyframes gold-rise {
+  from { clip-path: inset(100% 0 0 0 round 12px); }
+  to { clip-path: inset(0 0 0 0 round 12px); }
+}
+@keyframes gold-shine {
+  from { transform: translateX(-120%); }
+  to { transform: translateX(120%); }
+}
+@keyframes gold-shine-again {
+  from { transform: translateX(-120%); }
+  to { transform: translateX(120%); }
+}

@@ -1,7 +1,8 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
-import { hasBackend } from "./lib/api";
+import { MiniMirror } from "./components/mirror/MiniMirror";
+import { hasBackend, isMiniWindow } from "./lib/api";
 import "./styles/index.css";
 
 // Frontend errors go into the same diagnostic log as the backend.
@@ -14,6 +15,6 @@ if (hasBackend) {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    {isMiniWindow ? <MiniMirror /> : <App />}
   </StrictMode>,
 );

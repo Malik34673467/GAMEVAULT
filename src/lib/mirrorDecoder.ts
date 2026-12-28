@@ -35,6 +35,11 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
   return out;
 }
 
+/** After an error the browser has already closed the decoder – closing it again throws. */
+function shut(d: VideoDecoder | null) {
+  if (d && d.state !== "closed") d.close();
+}
+
 export class MirrorDecoder {
   private decoder: VideoDecoder | null = null;
   private config: Uint8Array | null = null;
@@ -43,6 +48,8 @@ export class MirrorDecoder {
   private frames = 0;
   private bytes = 0;
   private dropped = 0;
+  private decoded = 0;
+  private hardware = true;
   private lastStats = performance.now();
   private stats: MirrorStats = { width: 0, height: 0, fps: 0, kbps: 0, dropped: 0 };
   private ctx: CanvasRenderingContext2D | null;
@@ -50,6 +57,8 @@ export class MirrorDecoder {
   private raf: number | null = null;
   /** Sound from the phone (set when the session carries audio). */
   audio: MirrorAudio | null = null;
+  /** Called after a picture was drawn (recording). */
+  onPaint: (() => void) | null = null;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -61,18 +70,20 @@ export class MirrorDecoder {
 
   private setup() {
     if (!this.codec) return;
-    this.decoder?.close();
+    shut(this.decoder);
     this.decoder = new VideoDecoder({
       output: (frame) => this.draw(frame),
       error: () => this.recover(),
     });
     // No `description`: the stream is Annex-B, configuration travels in-band.
-    this.decoder.configure({ codec: this.codec, optimizeForLatency: true, hardwareAcceleration: "prefer-hardware" });
+    this.decoder.configure({ codec: this.codec, optimizeForLatency: true, hardwareAcceleration: this.hardware ? "prefer-hardware" : "no-preference" });
     this.waitingForKey = true;
   }
 
   private recover() {
     this.waitingForKey = true;
+    // Not a single picture so far: this PC has no hardware decoder for it.
+    if (this.decoded === 0) this.hardware = false;
     try {
       this.setup();
     } catch {
@@ -86,6 +97,7 @@ export class MirrorDecoder {
     this.pending?.close();
     this.pending = frame;
     this.frames++;
+    this.decoded++;
     if (this.raf == null) this.raf = requestAnimationFrame(() => this.paint());
   }
 
@@ -102,6 +114,7 @@ export class MirrorDecoder {
     }
     this.ctx?.drawImage(frame, 0, 0, w, h);
     frame.close();
+    this.onPaint?.();
     this.stats.width = w;
     this.stats.height = h;
     const now = performance.now();
@@ -161,11 +174,7 @@ export class MirrorDecoder {
     if (this.raf != null) cancelAnimationFrame(this.raf);
     this.pending?.close();
     this.pending = null;
-    try {
-      this.decoder?.close();
-    } catch {
-      /* already closed */
-    }
+    shut(this.decoder);
     this.decoder = null;
     this.audio?.close();
     this.audio = null;
@@ -188,6 +197,7 @@ export class MirrorAudio {
   private next = 0;
   private configured = false;
   private failed = false;
+  private tap: MediaStreamAudioDestinationNode | null = null;
 
   constructor(
     private codec: "opus" | "aac",
@@ -209,6 +219,13 @@ export class MirrorAudio {
 
   setVolume(v: number) {
     this.gain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02);
+  }
+
+  /** The sound for a recording – at full level, no matter what the volume slider says. */
+  record(on: boolean): MediaStream | null {
+    this.tap?.disconnect();
+    this.tap = on ? this.ctx.createMediaStreamDestination() : null;
+    return this.tap?.stream ?? null;
   }
 
   /** Browsers start audio only after a user action; call from a click if needed. */
@@ -273,6 +290,7 @@ export class MirrorAudio {
     const src = this.ctx.createBufferSource();
     src.buffer = buffer;
     src.connect(this.gain);
+    if (this.tap) src.connect(this.tap);
     src.start(this.next);
     this.next += buffer.duration;
   }

@@ -1,14 +1,20 @@
 import { lazy, Suspense, useEffect, useMemo } from "react";
 import { Gamepad2, Heart, Puzzle, Swords, Trophy } from "lucide-react";
 import { useT } from "../../i18n";
+import { hasBackend } from "../../lib/api";
 import { confetti, partyColors } from "../../lib/confetti";
 import { motionReduced } from "../../lib/vault";
-import { closeSecret, CODE_LENGTH, codeStep, openSecret, useSecrets } from "../../stores/secrets";
+import { closeSecret, CODE_LENGTH, codeStep, isFriday13, openSecret, ShakeMeter, useSecrets } from "../../stores/secrets";
 import { useSettings } from "../../stores/settings";
 import { toast } from "../../stores/toast";
 import { useTracking } from "../../stores/tracking";
+import { useMayMove } from "../../stores/windowState";
 
 const SafeCracker = lazy(() => import("./SafeCracker").then((m) => ({ default: m.SafeCracker })));
+const Globe = lazy(() => import("./Globe").then((m) => ({ default: m.Globe })));
+const Gravity = lazy(() => import("./Gravity").then((m) => ({ default: m.Gravity })));
+const Cat = lazy(() => import("./Cat").then((m) => ({ default: m.Cat })));
+const Timewarp = lazy(() => import("./Timewarp").then((m) => ({ default: m.Timewarp })));
 const FilmCredits = lazy(() => import("./FilmCredits").then((m) => ({ default: m.FilmCredits })));
 
 export function SecretsHost() {
@@ -27,6 +33,13 @@ export function SecretsHost() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   useOwl();
+  useShake();
+  useCatDay();
+  // A game starts: tidy up at once.
+  const playing = useTracking((s) => Object.keys(s.running).length > 0);
+  useEffect(() => {
+    if (playing) closeSecret();
+  }, [playing]);
 
   return (
     <Suspense fallback={null}>
@@ -34,8 +47,62 @@ export function SecretsHost() {
       {active === "credits" && <FilmCredits onClose={closeSecret} />}
       {active === "rain" && <Rain />}
       {active === "disco" && <Disco />}
+      {active === "globe" && <Globe onClose={closeSecret} />}
+      {active === "gravity" && <Gravity onClose={closeSecret} />}
+      {active === "cat" && <Cat onClose={closeSecret} />}
+      {active === "crt" && <Timewarp onClose={closeSecret} />}
     </Suspense>
   );
+}
+
+/** The window is shaken with the mouse. */
+function useShake() {
+  useEffect(() => {
+    if (!hasBackend) return;
+    const meter = new ShakeMeter();
+    let gone = false;
+    let stop: (() => void) | undefined;
+    void import("@tauri-apps/api/window")
+      .then((m) =>
+        m.getCurrentWindow().onMoved((e) => {
+          if (meter.push(e.payload.x, performance.now()) && useSecrets.getState().active == null) openSecret("globe");
+        }),
+      )
+      .then((u) => (gone ? u() : (stop = u)))
+      .catch(() => undefined);
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, []);
+}
+
+const CAT_KEY = "gv.cat";
+
+/** One day only, once a day, while somebody is looking. */
+function useCatDay() {
+  const seen = useMayMove();
+  useEffect(() => {
+    const today = new Date();
+    if (!seen || !(isFriday13(today) || new URLSearchParams(location.search).has("cat"))) return;
+    const day = today.toDateString();
+    try {
+      if (localStorage.getItem(CAT_KEY) === day) return;
+    } catch {
+      /* then it comes again */
+    }
+    const timer = setTimeout(() => {
+      if (useSecrets.getState().active != null) return;
+      try {
+        localStorage.setItem(CAT_KEY, day);
+      } catch {
+        /* not available */
+      }
+      // Counts when somebody strokes it.
+      useSecrets.setState({ active: "cat" });
+    }, 25_000);
+    return () => clearTimeout(timer);
+  }, [seen]);
 }
 
 /** Between three and four in the morning. */

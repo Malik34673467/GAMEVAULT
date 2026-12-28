@@ -20,6 +20,7 @@ import { SetupWizard } from "./components/setup/SetupWizard";
 import type { AppInfo, PageState, UpdateInfo, UpdateProgress } from "./types/api";
 import { DialogHost } from "./components/games/DialogHost";
 import { Backdrop } from "./components/layout/Backdrop";
+import { DaySky } from "./components/layout/DaySky";
 import { RemoteHost } from "./components/layout/RemoteHost";
 import { Sidebar } from "./components/layout/Sidebar";
 import { TopBar } from "./components/layout/TopBar";
@@ -313,6 +314,7 @@ function Shell({ intro }: { intro: boolean }) {
     // The page colour comes from <body>, so pictures and seasons can lie in between.
     <div className="flex h-full text-fg">
       <Backdrop />
+      <DaySky />
       <SeasonLayer />
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">

@@ -80,7 +80,11 @@ import type {
   PairingView,
   RemoteDevice,
   RemoteDeviceSettings,
+  RemoteLink,
+  RemoteLogEntry,
   RemotePermission,
+  RemotePreset,
+  PhonePhoto,
   RemoteProgram,
   RemoteStatus,
   AutomationRule,
@@ -127,14 +131,21 @@ type Invoker = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 let mockInvoke: Invoker | null = null;
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  try {
-    if (hasBackend) return await tauriInvoke<T>(cmd, args);
+  return friendly(async () => {
+    if (hasBackend) return tauriInvoke<T>(cmd, args);
     if (!mockInvoke) {
       // Browser preview for UI development only – never part of the desktop app's data path.
       const mod = await import("./mockBackend");
       mockInvoke = mod.mockInvoke;
     }
-    return await mockInvoke<T>(cmd, args);
+    return mockInvoke<T>(cmd, args);
+  });
+}
+
+/** Every failure becomes an ApiError with a code the interface can explain. */
+async function friendly<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
   } catch (e) {
     if (isPayload(e)) throw new ApiError(e);
     throw new ApiError({
@@ -242,6 +253,17 @@ export const api = {
   remoteProgramRemove: (id: number) => call<void>("remote_program_remove", { id }),
   remotePowerCancel: () => call<void>("remote_power_cancel"),
   remoteSendTest: () => call<void>("remote_send_test"),
+  remoteRefresh: () => call<RemoteStatus>("remote_refresh"),
+  remoteLinks: () => call<RemoteLink[]>("remote_links"),
+  remoteLog: (deviceId: string | null) => call<RemoteLogEntry[]>("remote_log_list", { deviceId }),
+  remoteLogClear: () => call<void>("remote_log_clear"),
+  remoteDevicePreset: (id: string, preset: RemotePreset) => call<RemotePermission[]>("remote_device_preset", { id, preset }),
+  remotePhotos: (id: string, offset: number) => call<{ photos: PhonePhoto[]; more: boolean }>("remote_photos", { id, offset }),
+  remotePhotoGet: (id: string, photo: string) => call<void>("remote_photo_get", { id, photo }),
+  mirrorMini: (open: boolean, back = false) => call<boolean>("mirror_mini", { open, back }),
+  mirrorMiniOpen: () => call<boolean>("mirror_mini_open"),
+  mirrorRecordStart: (ext: string) => call<void>("mirror_record_start", { ext }),
+  mirrorRecordStop: () => call<string | null>("mirror_record_stop"),
   mirrorStatus: () => call<MirrorSession | null>("mirror_status"),
   mirrorDetach: () => call<void>("mirror_detach"),
   mirrorKeyframe: () => call<void>("mirror_keyframe"),
@@ -258,7 +280,7 @@ export const api = {
   remoteScreenStop: () => call<void>("remote_screen_stop"),
   remoteTransferCancel: (id: string) => call<void>("remote_transfer_cancel", { id }),
   remoteSendFiles: (deviceId: string, paths: string[]) => call<number>("remote_send_files", { deviceId, paths }),
-  remoteOpenFolder: (which: "inbox" | "share") => call<void>("remote_open_folder", { which }),
+  remoteOpenFolder: (which: "inbox" | "share" | "captures") => call<void>("remote_open_folder", { which }),
   // Guardian
   guardianList: () => call<GuardianApp[]>("guardian_list"),
   guardianSuggestions: () => call<GuardianSuggestion[]>("guardian_suggestions"),
@@ -479,9 +501,22 @@ export async function onEvent<T>(name: string, handler: (payload: T) => void): P
   return listen<T>(name, (e) => handler(e.payload));
 }
 
+/** Sends bytes (a picture or a piece of a video) without turning them into text. */
+export async function sendBytes<T>(cmd: "mirror_shot" | "mirror_record_chunk", data: Uint8Array): Promise<T> {
+  if (!hasBackend) return call<T>(cmd, {});
+  return friendly(() => tauriInvoke<T>(cmd, data));
+}
+
+/** Is this the small window with the phone screen? */
+export const isMiniWindow: boolean = (() => {
+  if (!hasBackend) return typeof location !== "undefined" && new URLSearchParams(location.search).has("mini");
+  const w = window as unknown as { __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } } };
+  return w.__TAURI_INTERNALS__?.metadata?.currentWindow?.label === "mirror-mini";
+})();
+
 /** Receives the phone's screen frames (binary) for the Mirror page. */
 export async function mirrorAttach(onFrame: (buf: ArrayBuffer) => void): Promise<MirrorSession | null> {
-  if (!hasBackend) return null;
+  if (!hasBackend) return (await import("./mockBackend")).mockMirror(onFrame);
   const { Channel, invoke } = await import("@tauri-apps/api/core");
   const ch = new Channel<unknown>();
   ch.onmessage = (m) => {

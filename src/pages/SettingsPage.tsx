@@ -738,7 +738,7 @@ function PrivacyCategory({ info }: { info: AppInfo | null }) {
     // What the user typed in or already went through is not an "option" and stays.
     const keep: SettingKey[] = [
       "language", "profileName", "setupCompleted", "lastPage", "steamUserId", "trayHintShown", "searchHistory", "featuredGameId",
-      "lastVersion", "tourState", "secretsFound", "ownTips", "discordAppId",
+      "lastVersion", "tourState", "secretsFound", "ownTips", "discordAppId", "unpackSeen",
     ];
     try {
       for (const k of Object.keys(DEFAULT_SETTINGS) as SettingKey[]) {

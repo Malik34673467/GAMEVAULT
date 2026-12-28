@@ -70,7 +70,8 @@ const OFFLINE_GRACE: std::time::Duration = std::time::Duration::from_secs(10 * 6
 
 struct State {
     session: Option<Session>,
-    channel: Option<Channel<InvokeResponseBody>>,
+    /// The window that shows the screen ("main" or the small one) and its channel.
+    channel: Option<(String, Channel<InvokeResponseBody>)>,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -104,6 +105,24 @@ pub fn device() -> Option<String> {
         .session
         .as_ref()
         .map(|s| s.device_id.clone())
+}
+
+pub fn device_name() -> Option<String> {
+    STATE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .session
+        .as_ref()
+        .map(|s| s.device_name.clone())
+}
+
+pub fn size() -> Option<(u32, u32)> {
+    STATE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .session
+        .as_ref()
+        .map(|s| (s.width, s.height))
 }
 
 fn num(p: &Value, k: &str, min: u32, max: u32, default: u32) -> u32 {
@@ -265,7 +284,7 @@ pub fn frame(device_id: &str, data: &[u8]) {
             s.config = Some(data.to_vec());
         }
     }
-    if let Some(ch) = &st.channel {
+    if let Some((_, ch)) = &st.channel {
         if ch.send(InvokeResponseBody::Raw(data.to_vec())).is_err() {
             st.channel = None;
         }
@@ -284,6 +303,7 @@ pub fn end(app: &AppHandle, reason: &str) {
             super::broadcast_to(&s.device_id, "mirrorStop", &json!({ "reason": reason }));
         }
         let _ = app.emit("gv://mirror", json!({ "state": "ended", "reason": reason }));
+        super::mini::close(app);
         // Control of the phone ends with the sharing.
         super::extra::set_control(None);
         let _ = app.emit(
@@ -295,9 +315,12 @@ pub fn end(app: &AppHandle, reason: &str) {
 
 // ----- Commands --------------------------------------------------------------------
 
-/// The Mirror page receives the frames through this channel.
+/// The Mirror page (or the small window) receives the frames through this channel.
 #[tauri::command]
-pub fn mirror_attach(channel: Channel<InvokeResponseBody>) -> Option<SessionView> {
+pub fn mirror_attach(
+    window: tauri::WebviewWindow,
+    channel: Channel<InvokeResponseBody>,
+) -> Option<SessionView> {
     let mut st = STATE.lock().unwrap_or_else(|p| p.into_inner());
     // Send the last codec configuration first, then ask the phone for a key frame.
     if let Some(s) = st.session.as_ref() {
@@ -308,7 +331,7 @@ pub fn mirror_attach(channel: Channel<InvokeResponseBody>) -> Option<SessionView
             let _ = channel.send(InvokeResponseBody::Raw(cfg));
         }
     }
-    st.channel = Some(channel);
+    st.channel = Some((window.label().to_string(), channel));
     let v = st.session.as_ref().map(view);
     if let Some(s) = &st.session {
         super::broadcast_to(&s.device_id, "keyframe", &json!({}));
@@ -317,8 +340,12 @@ pub fn mirror_attach(channel: Channel<InvokeResponseBody>) -> Option<SessionView
 }
 
 #[tauri::command]
-pub fn mirror_detach() {
-    STATE.lock().unwrap_or_else(|p| p.into_inner()).channel = None;
+pub fn mirror_detach<R: tauri::Runtime>(window: tauri::WebviewWindow<R>) {
+    let mut st = STATE.lock().unwrap_or_else(|p| p.into_inner());
+    // The other window may have taken over in the meantime.
+    if st.channel.as_ref().map(|(w, _)| w == window.label()) == Some(true) {
+        st.channel = None;
+    }
 }
 
 #[tauri::command]

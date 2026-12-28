@@ -20,6 +20,11 @@ eigenen WLAN. Es gibt keinen Cloud-Dienst und kein Konto.
   - **Unterwegs über mobile Daten** mit Tailscale (siehe unten)
 - **Seit 1.0.0:** Widget für den Startbildschirm (PC-Status, laufendes Spiel, Temperaturen), Tresor-Animation beim
   Öffnen und Update-Bildschirm mit Fortschritt
+- **Seit 1.1.0** (Mehr → „Mit dem PC teilen“, beides abschaltbar):
+  - **Neueste Fotos am PC zeigen:** Der PC bekommt kleine Vorschauen, das Original erst nach einem Klick dort. Aus, bis du
+    es einschaltest und Android das Recht „Fotos“ gibst. „Nur ausgewählte Fotos“ genügt.
+  - **Zwischenablage abgleichen**, wenn es auch am PC eingeschaltet ist
+  - Hinweis, wenn der PC den geteilten Bildschirm aufnimmt oder Remote nach Zeitplan Pause macht
 
 ## Installieren
 

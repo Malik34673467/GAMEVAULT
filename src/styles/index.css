@@ -5,6 +5,7 @@
 @import "./year.css";
 @import "./shelf.css";
 @import "./moments.css";
+@import "./pack.css";
 
 /* ---------------------------------------------------------------------------
    GAMEVAULT design tokens. Components only use these semantic colors.
@@ -37,6 +38,12 @@
   --gv-muted: #7a7f8c;
   --gv-line: #dcdee5;
   --gv-line-strong: #c9ccd6;
+  /* The bright signal colours of the dark theme cannot be read as text on white. */
+  --gv-success: #13804a;
+  --gv-warning: #a15c00;
+  --gv-danger: #c8323a;
+  --gv-info: #1c6fd1;
+  --gv-accent-2: color-mix(in oklab, var(--gv-accent) 82%, black);
   --gv-overlay: rgb(20 22 28 / 0.45);
   --gv-shadow: 0 18px 50px -16px rgb(20 22 40 / 0.28);
   color-scheme: light;
@@ -98,12 +105,14 @@ html[data-bg="true"] body {
   --gv-sidebar: color-mix(in oklab, var(--gv-sidebar-solid) 74%, transparent);
   background: transparent;
 }
-/* Quiet text needs more contrast on a picture. */
-:root[data-bg="true"][data-theme] {
+/* Quiet text needs more contrast on a picture or the sky. */
+:root[data-bg="true"][data-theme],
+:root[data-sky="true"][data-theme] {
   --gv-fg-2: #c3c6cf;
   --gv-muted: #a0a5b2;
 }
-:root[data-bg="true"][data-theme="light"] {
+:root[data-bg="true"][data-theme="light"],
+:root[data-sky="true"][data-theme="light"] {
   --gv-fg-2: #33363f;
   --gv-muted: #555a66;
 }
@@ -156,6 +165,17 @@ html[data-corners="pill"] {
   --gv-radius: 12px;
   --gv-sidebar-w: 232px;
   --gv-sidebar-w-collapsed: 68px;
+}
+/* Parts that are dark in every theme (vault, credits, labels on covers) keep the bright colours. */
+.on-dark,
+.vault,
+.moment,
+.gv-year {
+  --gv-accent-2: color-mix(in oklab, var(--gv-accent) 78%, white);
+  --gv-success: #3ecf8e;
+  --gv-warning: #f5b547;
+  --gv-danger: #f2555a;
+  --gv-info: #4ea8f5;
 }
 
 @theme inline {

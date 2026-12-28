@@ -15,6 +15,16 @@ export function loadPicture(url: string | null): Promise<HTMLImageElement | null
   });
 }
 
+/**
+ * The same colour, fully see-through. The word "transparent" is see-through black: on bright
+ * backgrounds a gradient towards it gets a dirty grey edge.
+ */
+export function clear(color: string): string {
+  if (/^#[0-9a-f]{6}$/i.test(color)) return `${color}00`;
+  const rgb = /^rgb\(\s*([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)/.exec(color);
+  return rgb ? `rgb(${rgb[1]} ${rgb[2]} ${rgb[3]} / 0)` : "transparent";
+}
+
 export function rounded(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   c.beginPath();
   c.roundRect(x, y, w, h, r);

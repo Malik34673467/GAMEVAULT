@@ -1,5 +1,45 @@
 # Changelog
 
+## 1.1.0 – Tresorraum und mehr Remote (2026-12-28)
+
+### Das Wichtigste
+
+- **Tresorraum:** Neue Ansicht der Bibliothek: Du läufst in 3D durch einen Tresor, jedes Spiel ist ein Schließfach. WASD
+  oder Pfeile zum Laufen, Ziehen zum Umsehen, ein Klick öffnet das Fach. Abgeschlossene Spiele haben einen goldenen Rahmen.
+- **Tag und Nacht:** Hinter der App ist ein Himmel mit Sonnenaufgang, Tag, Sonnenuntergang, Sternen und der echten
+  Mondphase. Ein eigener Hintergrund hat Vorrang.
+- **Staubige Cover:** Spiele, die du über 60 Tage nicht gespielt hast, setzen Staub an. Mit der Maus wischst du ihn weg.
+- **Neue Spiele auspacken:** Neue Spiele aus deinen Launchern kommen als Packung, die du aufreißt und Karte für Karte
+  umdrehst.
+- **Fünf neue geheime Extras:** Damit sind es zehn.
+
+Alles lässt sich einzeln abschalten: Einstellungen → **Animationen & Tipps**.
+
+### Remote am PC
+
+- **Handy-Bildschirm aufnehmen:** Bild oder Video mit einem Klick, während das Handy seinen Bildschirm teilt. Beides liegt
+  in `Dokumente\GAMEVAULT\Handy-Aufnahmen` und in der Galerie. Das Handy zeigt an, wenn der PC aufnimmt.
+- **Kleines Fenster:** Der Handy-Bildschirm bleibt klein über allen anderen Fenstern.
+- **Dateien hinziehen:** Zieh Dateien aus Windows auf ein Handy, um sie dorthin zu schicken.
+- **Neueste Fotos vom Handy:** als Vorschau auf der Remote-Seite, ein Klick holt das Original. Das schaltest du am Handy
+  ein (Mehr → „Neueste Fotos am PC zeigen“); Android fragt dann nach dem Recht.
+- **Gemeinsame Zwischenablage:** Am PC kopiert, am Handy einfügen. Vom Handy zum PC geht es, solange die App dort offen
+  ist. Aus, bis du es einschaltest. Als Passwort markierte Texte werden nicht übertragen.
+- **Verbindungsanzeige:** WLAN, Kabel oder Tailscale, dazu Verzögerung und Tempo pro Handy.
+- **Protokoll:** Welches Handy hat wann was gemacht? Ohne Inhalte, nur auf diesem PC, jederzeit löschbar.
+- **Rechte mit einem Klick:** „Nur ansehen“, „Gast“ (ansehen und Spiele starten, endet nach einer Stunde von selbst) und
+  „Alles“.
+- **Zeitplan:** Remote läuft auf Wunsch nur zu bestimmten Zeiten.
+
+Für Fotos, Zwischenablage und Zeitplan braucht auch das Handy die Version 1.1.0 (Mehr → Updates).
+
+### Behoben
+
+- Nach einem Fehler beim Entschlüsseln blieb der Handy-Bildschirm schwarz, bis man die Seite neu öffnete. Jetzt erholt er
+  sich von selbst. PCs ohne passende Grafikkarte zeigen ihn über den Prozessor an.
+- Im hellen Design waren gelbe, grüne und rote Texte schlecht lesbar.
+- Die Datenbank wird auf Version 17 gebracht. Vorher legt GAMEVAULT wie immer eine Kopie an.
+
 ## 1.0.0 – Der Tresor geht auf (2026-12-28)
 
 ### Das Wichtigste

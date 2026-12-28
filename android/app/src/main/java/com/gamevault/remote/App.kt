@@ -3,7 +3,6 @@ package com.gamevault.remote
 import android.app.Activity
 import android.app.Application
 import android.content.BroadcastReceiver
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -33,14 +32,18 @@ class App : Application() {
     /** The PC ended the connection on purpose; wait until the app is opened again. */
     var pausedByPc = false
         private set
+    /** The PC's schedule: Remote sleeps there until this time ("08:00"). */
+    var pausedUntil: String? = null
+        private set
     private var visible = 0
     private var resumed: java.lang.ref.WeakReference<Activity>? = null
     /** The activity in front, if any (for questions like "allow control?"). */
     val resumedActivity: Activity? get() = resumed?.get()
-    private var lastReported: Triple<Int, Boolean, String>? = null
+    private class Report(val battery: Int, val charging: Boolean, val version: String, val photos: Boolean)
+    private var lastReported: Report? = null
     private var wasOnline = false
     private val lostCheck = Runnable {
-        if (wasOnline && client.state != RemoteClient.State.ONLINE && store.credentials != null) notifier.connectionLost()
+        if (wasOnline && client.state != RemoteClient.State.ONLINE && store.credentials != null && pausedUntil == null) notifier.connectionLost()
     }
     private val idleStop = Runnable {
         if (visible == 0 && !store.background) {
@@ -58,7 +61,13 @@ class App : Application() {
         UpdateJob.schedule(this)
         client = RemoteClient { r -> main.post(r) }
         client.addListener(object : RemoteClient.Listener {
+            override fun onWelcome(welcome: Map<String, Any?>) {
+                ClipSync.setPc(welcome["clipSync"] == true, fresh = false)
+                if (resumedActivity?.hasWindowFocus() == true) ClipSync.look()
+            }
+
             override fun onState(state: RemoteClient.State) {
+                if (state == RemoteClient.State.ONLINE) pausedUntil = null
                 RemoteService.update(this@App)
                 WidgetHub.onState(state)
                 RemoteControl.check()
@@ -92,6 +101,12 @@ class App : Application() {
                     "perms" -> if (!client.can("mirror")) MirrorService.stop(this@App)
                     "ring" -> Ringer.start(this@App, (data.asMap()["seconds"] as? Number)?.toInt() ?: 30)
                     "text" -> fromPcText(data.asMap())
+                    "clip" -> data.asMap().str("text")?.let { ClipSync.fromPc(it) }
+                    "clipSync" -> ClipSync.setPc(data.asMap()["on"] == true, fresh = true)
+                    "photos" -> Photos.list(data.asMap())
+                    "photoGet" -> Photos.send(data.asMap())
+                    "recording" -> MirrorService.recorded(this@App, data.asMap()["on"] == true)
+                    "pause" -> pausedUntil = data.asMap().str("until")
                     "goodbye" -> goodbye(data.asMap().str("reason"))
                     "fileOffer" -> Transfers.offered(data.asMap())
                     "control" -> RemoteControl.fromPc(this@App, data.asMap())
@@ -107,6 +122,11 @@ class App : Application() {
                 override fun onAvailable(network: Network) { main.post { client.kick() } }
             },
         )
+
+        // Copied while the app is open (Android tells only the app in front).
+        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).addPrimaryClipChangedListener {
+            if (resumedActivity?.hasWindowFocus() == true) ClipSync.look()
+        }
 
         // Battery level/charging for the device card on the PC.
         registerReceiver(object : BroadcastReceiver() {
@@ -212,10 +232,10 @@ class App : Application() {
         val pct = if (level >= 0 && scale > 0) level * 100 / scale else -1
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
         val version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
-        val now = Triple(pct, charging, version)
+        val now = Report(pct, charging, version, Photos.on)
         val last = lastReported
         // Every 5 % or when charging changes – enough for the PC, easy on the battery.
-        if (last != null && last.second == charging && kotlin.math.abs(last.first - pct) < 5 && last.third == version) return
+        if (last != null && last.charging == charging && kotlin.math.abs(last.battery - pct) < 5 && last.version == version && last.photos == now.photos) return
         lastReported = now
         client.request(
             "deviceInfo",
@@ -224,21 +244,20 @@ class App : Application() {
                 "charging" to charging,
                 "android" to Build.VERSION.RELEASE,
                 "app" to version,
+                "photos" to now.photos,
             ),
         ) {}
     }
 
     private fun fromPcText(m: Map<String, Any?>) {
         val text = m.str("text") ?: return
-        try {
-            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("GAMEVAULT", text))
-        } catch (_: Exception) {
-        }
+        ClipSync.put(text)
         notifier.textFromPc(m.str("from") ?: pcName(), text)
     }
 
     private fun goodbye(reason: String?) {
         MirrorService.stop(this)
+        pausedUntil = null
         wasOnline = false
         client.stop()
         RemoteService.stop(this)

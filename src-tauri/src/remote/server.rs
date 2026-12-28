@@ -14,10 +14,10 @@
 //! binary: screen frames (only while mirroring is allowed and started)
 
 use std::collections::{HashMap, HashSet};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -66,7 +66,8 @@ pub trait Backend: Send + Sync + 'static {
     /// Runs a request (blocking is fine – it runs on a worker thread).
     fn handle(&self, dev: &AuthedDevice, method: &str, params: Value) -> Result<Value, String>;
     fn on_binary(&self, dev: &AuthedDevice, data: &[u8]);
-    fn on_connect(&self, dev: &AuthedDevice);
+    /// `route`: see [`route`].
+    fn on_connect(&self, dev: &AuthedDevice, route: &str);
     fn on_disconnect(&self, dev: &AuthedDevice);
 }
 
@@ -74,11 +75,66 @@ struct Conn {
     device: AuthedDevice,
     topics: HashSet<String>,
     tx: mpsc::Sender<Message>,
+    route: &'static str,
+    since: Instant,
+    link: Arc<Link>,
+}
+
+/// Measured values of one connection.
+#[derive(Default)]
+struct Link {
+    sent: AtomicU64,
+    received: AtomicU64,
+    /// Round trip in µs; 0 = not measured yet.
+    rtt_us: AtomicU64,
+}
+
+/// How a phone is connected right now (shown on the Remote page).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkView {
+    pub device_id: String,
+    pub route: &'static str,
+    pub delay_ms: Option<f64>,
+    /// Bytes since the connection started (the page makes a speed out of it).
+    pub sent: u64,
+    pub received: u64,
+    pub seconds: u64,
+}
+
+/// The way a phone comes in: USB cable (adb forwards to the PC itself), Tailscale or the
+/// network at home.
+pub fn route(ip: IpAddr) -> &'static str {
+    let ip = match ip {
+        IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(v6)),
+        v4 => v4,
+    };
+    match ip {
+        ip if ip.is_loopback() => "usb",
+        IpAddr::V4(v4) if v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1]) => {
+            "tailscale"
+        }
+        // Tailscale's own IPv6 range.
+        IpAddr::V6(v6) if v6.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0] => "tailscale",
+        _ => "wlan",
+    }
+}
+
+fn message_len(m: &Message) -> u64 {
+    match m {
+        Message::Text(t) => t.len() as u64,
+        Message::Binary(b) => b.len() as u64,
+        _ => 0,
+    }
 }
 
 /// Shared state: open connections and pairing requests waiting for the user.
-#[derive(Default)]
 pub struct Hub {
+    /// Zero point of the ping timestamps.
+    born: Instant,
     conns: Mutex<HashMap<u64, Conn>>,
     pending: Mutex<HashMap<u64, oneshot::Sender<bool>>>,
     next: AtomicU64,
@@ -95,9 +151,85 @@ fn evt(e: &str, d: Value) -> Message {
     Message::text(json!({ "t": "evt", "e": e, "d": d }).to_string())
 }
 
+impl Default for Hub {
+    fn default() -> Self {
+        Self {
+            born: Instant::now(),
+            conns: Default::default(),
+            pending: Default::default(),
+            next: Default::default(),
+            guard: Default::default(),
+        }
+    }
+}
+
 impl Hub {
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
+    }
+
+    /// Asks every phone for a sign of life; the answers fill [`Hub::links`].
+    pub fn ping(&self) {
+        let now = (self.born.elapsed().as_micros() as u64).to_be_bytes();
+        let conns = self.conns.lock().unwrap_or_else(|p| p.into_inner());
+        for c in conns.values() {
+            let _ = c.tx.try_send(Message::Ping(now.to_vec().into()));
+        }
+    }
+
+    fn pong(&self, link: &Link, payload: &[u8]) {
+        let Ok(b) = <[u8; 8]>::try_from(payload) else {
+            return;
+        };
+        let now = self.born.elapsed().as_micros() as u64;
+        // A made-up time stamp of a phone must not show nonsense.
+        if let Some(us) = now
+            .checked_sub(u64::from_be_bytes(b))
+            .filter(|u| *u < 60_000_000)
+        {
+            link.rtt_us.store(us.max(1), Ordering::Relaxed);
+        }
+    }
+
+    /// The connected phones with their newest connection each.
+    pub fn links(&self) -> Vec<LinkView> {
+        let conns = self.conns.lock().unwrap_or_else(|p| p.into_inner());
+        let mut ids: Vec<&u64> = conns.keys().collect();
+        ids.sort();
+        let mut out: Vec<LinkView> = Vec::new();
+        for id in ids.into_iter().rev() {
+            let c = &conns[id];
+            if out.iter().any(|v| v.device_id == c.device.id) {
+                continue;
+            }
+            let us = c.link.rtt_us.load(Ordering::Relaxed);
+            out.push(LinkView {
+                device_id: c.device.id.clone(),
+                route: c.route,
+                delay_ms: (us > 0).then(|| (us as f64 / 100.0).round() / 10.0),
+                sent: c.link.sent.load(Ordering::Relaxed),
+                received: c.link.received.load(Ordering::Relaxed),
+                seconds: c.since.elapsed().as_secs(),
+            });
+        }
+        out
+    }
+
+    /// Sends an event to every connected phone with `perm`, except `skip`.
+    pub fn send_all(&self, perm: &str, skip: Option<&str>, e: &str, d: &Value) {
+        let conns = self.conns.lock().unwrap_or_else(|p| p.into_inner());
+        for c in conns
+            .values()
+            .filter(|c| c.device.can(perm) && skip != Some(c.device.id.as_str()))
+        {
+            let _ = c.tx.try_send(evt(e, d.clone()));
+        }
+    }
+
+    /// Is a phone with this right connected?
+    pub fn anyone_can(&self, perm: &str) -> bool {
+        let conns = self.conns.lock().unwrap_or_else(|p| p.into_inner());
+        conns.values().any(|c| c.device.can(perm))
     }
 
     fn id(&self) -> u64 {
@@ -349,12 +481,16 @@ async fn connection(
     .map_err(|e| format!("handshake: {e}"))?;
     let (mut sink, mut stream) = ws.split();
     let (tx, mut rx) = mpsc::channel::<Message>(256);
+    let link = Arc::new(Link::default());
+    let out = link.clone();
     let writer = tokio::spawn(async move {
         while let Some(m) = rx.recv().await {
             let close = matches!(m, Message::Close(_));
+            let len = message_len(&m);
             if sink.send(m).await.is_err() || close {
                 break;
             }
+            out.sent.fetch_add(len, Ordering::Relaxed);
         }
         let _ = sink.close().await;
     });
@@ -448,9 +584,12 @@ async fn connection(
             device: device.clone(),
             topics: HashSet::new(),
             tx: tx.clone(),
+            route: route(addr.ip()),
+            since: Instant::now(),
+            link: link.clone(),
         },
     );
-    backend.on_connect(&device);
+    backend.on_connect(&device, route(addr.ip()));
 
     // --- Session ------------------------------------------------------------------
     let current = |hub: &Hub| -> Option<AuthedDevice> {
@@ -466,6 +605,7 @@ async fn connection(
             Err(_) => break, // silent for a minute → gone
         };
         let Some(Ok(m)) = next else { break };
+        link.received.fetch_add(message_len(&m), Ordering::Relaxed);
         // Rights can change while connected; a removed device is cut off.
         let Some(dev) = current(&hub) else { break };
         match m {
@@ -524,6 +664,7 @@ async fn connection(
                 }
             }
             Message::Binary(b) => backend.on_binary(&dev, &b),
+            Message::Pong(p) => hub.pong(&link, &p),
             Message::Close(_) => break,
             _ => {}
         }
@@ -665,7 +806,7 @@ pub mod tests {
         fn on_binary(&self, _d: &AuthedDevice, data: &[u8]) {
             self.frames.lock().unwrap().push(data.len());
         }
-        fn on_connect(&self, _d: &AuthedDevice) {}
+        fn on_connect(&self, _d: &AuthedDevice, _r: &str) {}
         fn on_disconnect(&self, _d: &AuthedDevice) {}
     }
 
@@ -809,6 +950,18 @@ pub mod tests {
             (Some("hw"), Some(12))
         );
 
+        // Delay and amount of data of the connection (answers to pings come by themselves).
+        hub.ping();
+        send(&mut ws, json!({ "t": "ping" })).await;
+        assert_eq!(recv(&mut ws).await["t"], "pong");
+        send(&mut ws, json!({ "t": "ping" })).await;
+        assert_eq!(recv(&mut ws).await["t"], "pong");
+        let l = hub.links();
+        assert_eq!(l.len(), 1);
+        assert_eq!((l[0].device_id.as_str(), l[0].route), ("dev1", "usb"));
+        assert!(l[0].delay_ms.is_some_and(|ms| ms < 5000.0), "{l:?}");
+        assert!(l[0].sent > 0 && l[0].received > 0);
+
         // Video frames are passed on.
         ws.send(Message::binary(vec![3u8; 5000])).await.unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -829,6 +982,17 @@ pub mod tests {
         })
         .await;
         assert!(end.is_ok(), "connection closed after removal");
+    }
+
+    #[test]
+    fn knows_the_way_in() {
+        let r = |s: &str| route(s.parse().unwrap());
+        assert_eq!(r("127.0.0.1"), "usb");
+        assert_eq!(r("192.168.178.31"), "wlan");
+        assert_eq!(r("100.101.7.8"), "tailscale");
+        assert_eq!(r("100.20.7.8"), "wlan");
+        assert_eq!(r("::ffff:100.101.7.8"), "tailscale");
+        assert_eq!(r("fd7a:115c:a1e0::1"), "tailscale");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

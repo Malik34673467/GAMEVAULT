@@ -9,6 +9,8 @@ import { useNav } from "../../stores/nav";
 import { useSettings } from "../../stores/settings";
 import { useIsRunning } from "../../stores/tracking";
 import type { GameSummary } from "../../types/api";
+import { Gold } from "../secrets/Gold";
+import { Dust } from "./Dust";
 import { GameCover } from "./GameCover";
 import { openStatusMenu, StatusPill } from "./StatusPill";
 
@@ -40,12 +42,14 @@ export const GameCard = memo(function GameCard({ game, collectionId }: { game: G
         >
           <div className={cn("relative", !game.isInstalled && "opacity-60 grayscale-[35%] transition group-hover:opacity-90 group-hover:grayscale-0")}>
             <GameCover title={game.title} path={game.coverPath} banner={game.bannerPath} pillOnTop={showStatus} pillBelow={game.modsActive > 0} className="ring-1 ring-white/5" />
+            <Dust game={game} />
+            <Gold game={game} />
             <div className="pointer-events-none absolute inset-0 rounded-xl bg-gradient-to-t from-black/55 via-transparent to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
           </div>
         </button>
 
         {running && (
-          <span className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-black/65 px-2 py-1 text-[11px] font-medium text-white backdrop-blur-sm">
+          <span className="on-dark absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-black/65 px-2 py-1 text-[11px] font-medium text-white backdrop-blur-sm">
             <span className="size-1.5 animate-pulse rounded-full bg-success" />
             {t("game.running")}
           </span>
@@ -93,7 +97,7 @@ export const GameCard = memo(function GameCard({ game, collectionId }: { game: G
             type="button"
             onClick={() => openMods(game.id)}
             title={t("status.modsActive", { n: game.modsActive })}
-            className="absolute right-2 bottom-2.5 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[11px] leading-4 font-medium text-white backdrop-blur-sm transition hover:bg-black/80"
+            className="on-dark absolute right-2 bottom-2.5 inline-flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[11px] leading-4 font-medium text-white backdrop-blur-sm transition hover:bg-black/80"
           >
             <Puzzle className="size-3 text-accent-2" />
             {t("status.modded")}

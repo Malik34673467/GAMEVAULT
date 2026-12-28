@@ -74,10 +74,9 @@ class RemoteService : Service() {
             val app = App.instance
             val text = when (app.client.state) {
                 RemoteClient.State.ONLINE -> S.t("Verbunden mit ${app.pcName()}", "Connected to ${app.pcName()}")
-                RemoteClient.State.CONNECTING -> S.t("Verbinde mit ${app.pcName()} …", "Connecting to ${app.pcName()} …")
+                RemoteClient.State.CONNECTING, RemoteClient.State.OFFLINE -> if (app.pausedUntil != null) S.t("Remote macht am PC Pause bis ${app.pausedUntil}", "Remote is paused on the PC until ${app.pausedUntil}") else if (app.client.state == RemoteClient.State.CONNECTING) S.t("Verbinde mit ${app.pcName()} …", "Connecting to ${app.pcName()} …") else S.t("${app.pcName()} nicht erreichbar – versuche es weiter", "${app.pcName()} not reachable – still trying")
                 RemoteClient.State.DENIED -> S.t("Nicht mehr gekoppelt", "No longer paired")
                 RemoteClient.State.CERT_CHANGED -> S.t("PC neu eingerichtet – bitte neu koppeln", "PC set up again – please pair again")
-                RemoteClient.State.OFFLINE -> S.t("${app.pcName()} nicht erreichbar – versuche es weiter", "${app.pcName()} not reachable – still trying")
             }
             val off = PendingIntent.getService(
                 ctx, 1, Intent(ctx, RemoteService::class.java).setAction(ACTION_OFF),

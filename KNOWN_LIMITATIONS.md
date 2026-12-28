@@ -1,4 +1,17 @@
-# Bekannte Einschränkungen (Stand 1.0.0)
+# Bekannte Einschränkungen (Stand 1.1.0)
+
+## Neu in 1.1.0
+
+- **Zwischenablage vom Handy zum PC** geht nur, solange die App am Handy offen ist: Android lässt Apps im Hintergrund die
+  Zwischenablage nicht lesen. Vom PC zum Handy geht es, solange das Handy verbunden ist. Nur Text, bis 100.000 Zeichen.
+- **Kopierte Passwörter** werden nur erkannt, wenn der Passwort-Manager sie als geheim markiert. Die bekannten tun das.
+- **Kleines Fenster:** Über Spielen im exklusiven Vollbild zeigt Windows keine anderen Fenster. Im Modus „randlos“ geht es.
+- **Aufnahmen** sind MP4, wenn die WebView2-Runtime das kann, sonst WebM. Dreht sich das Handy, bleibt das Format des
+  Videos gleich und das Bild wird mit Rand eingepasst.
+- **Fotos am PC** zeigt nur Bilder, keine Videos. Wählst du in Android nur einzelne Fotos aus, sieht der PC genau diese.
+- **Zeitplan:** Umgeschaltet wird bis zu 15 Sekunden nach der eingestellten Zeit.
+- **Tag und Nacht:** Auf- und Untergang sind für Deutschland gerechnet, nicht für deinen genauen Ort.
+- **Tresorraum** braucht eine Grafikkarte mit WebGL 2. Ohne sie bleiben Karten, Liste und Regal.
 
 ## Neu in 1.0.0
 

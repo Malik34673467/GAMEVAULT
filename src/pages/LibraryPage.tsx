@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { STATUS_COLOR, STATUSES } from "../lib/status";
 import {
   ArrowDownWideNarrow,
+  Box,
   ArrowUpNarrowWide,
   Clock,
   Dices,
@@ -38,6 +39,9 @@ import { Button, IconButton } from "../components/ui/Button";
 import { Segmented, Select } from "../components/ui/Form";
 import { EmptyState, Skeleton } from "../components/ui/Feedback";
 
+// Brings the 3D engine along, so only when it is needed.
+const RoomView = lazy(() => import("../components/games/RoomView").then((m) => ({ default: m.RoomView })));
+
 const PLATFORMS: PlatformId[] = ["steam", "epic", "ubisoft", "ea", "gog", "xbox", "battlenet", "roblox", "emulator", "manual"];
 
 export function LibraryPage() {
@@ -45,7 +49,8 @@ export function LibraryPage() {
   const { view, filters, games, loading, collections, reload, reloadMeta, setFilters } = useLibrary();
   const chosenView = useSettings((s) => s.values.libraryView);
   const shelf = useSettings((s) => s.values.shelfEnabled);
-  const libraryView = chosenView === "shelf" && !shelf ? "grid" : chosenView;
+  const vaultRoom = useSettings((s) => s.values.vaultRoom);
+  const libraryView = (chosenView === "shelf" && !shelf) || (chosenView === "room" && !vaultRoom) ? "grid" : chosenView;
   const demo = useSettings((s) => s.values.demoMode);
 
   useEffect(() => {
@@ -124,6 +129,10 @@ export function LibraryPage() {
             ) : (
               <EmptyState icon={<Gamepad2 />} title={t("library.noMatchesTitle")} />
             )
+          ) : libraryView === "room" ? (
+            <Suspense fallback={null}>
+              <RoomView games={games} placeKey={view.kind === "collection" ? `c${view.id}` : view.kind} />
+            </Suspense>
           ) : libraryView === "shelf" ? (
             <GameShelf games={games} collectionId={collection?.id ?? null} />
           ) : libraryView === "grid" ? (
@@ -237,7 +246,8 @@ function Toolbar() {
   const { filters, setFilters, reload } = useLibrary();
   const shelf = useSettings((s) => s.values.shelfEnabled);
   const chosenView = useSettings((s) => s.values.libraryView);
-  const libraryView = chosenView === "shelf" && !shelf ? "grid" : chosenView;
+  const vaultRoom = useSettings((s) => s.values.vaultRoom);
+  const libraryView = (chosenView === "shelf" && !shelf) || (chosenView === "room" && !vaultRoom) ? "grid" : chosenView;
   const cardSize = useSettings((s) => s.values.cardSize);
   const sort = useSettings((s) => s.values.librarySort);
   const setSetting = useSettings((s) => s.set);
@@ -300,7 +310,7 @@ function Toolbar() {
         >
           {sort.dir === "asc" ? <ArrowUpNarrowWide className="size-4.5" /> : <ArrowDownWideNarrow className="size-4.5" />}
         </IconButton>
-        {libraryView !== "list" && (
+        {(libraryView === "grid" || libraryView === "shelf") && (
           <Select value={cardSize} onChange={(e) => setSetting("cardSize", e.target.value as CardSize).catch(toast.error)} className="w-28" aria-label={t("library.cardSize")}>
             {(["small", "medium", "large"] as CardSize[]).map((s) => (
               <option key={s} value={s}>
@@ -318,6 +328,7 @@ function Toolbar() {
             { value: "grid", label: t("library.gridView"), icon: <LayoutGrid className="size-4" /> },
             { value: "list", label: t("library.listView"), icon: <List className="size-4" /> },
             ...(shelf ? [{ value: "shelf" as const, label: t("library.shelfView"), icon: <LibraryBig className="size-4" /> }] : []),
+            ...(vaultRoom ? [{ value: "room" as const, label: t("library.roomView"), icon: <Box className="size-4" /> }] : []),
           ]}
         />
       </div>

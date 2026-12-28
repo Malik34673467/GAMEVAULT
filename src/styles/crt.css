@@ -1,0 +1,56 @@
+/* A hidden extra. Nothing flickers on purpose. */
+@font-face {
+  font-family: "VT323";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url("@fontsource/vt323/files/vt323-latin-400-normal.woff2") format("woff2");
+}
+html[data-crt="true"] body,
+html[data-crt="true"] :is(button, input, select, textarea, p, span, h1, h2, h3, li, a, div, kbd, code) {
+  font-family: "VT323", monospace !important;
+  letter-spacing: 0.02em;
+}
+/* The pixel font is small for its size. */
+html[data-crt="true"] #root :is(p, span, a, li, h2, h3, button, input) {
+  font-size-adjust: 0.5;
+}
+html[data-crt="true"] #root {
+  filter: grayscale(1) contrast(1.12) brightness(1.05) sepia(1) hue-rotate(62deg) saturate(4.2);
+}
+.crt-glass {
+  position: fixed;
+  inset: 0;
+  z-index: 97;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(to bottom, rgb(0 0 0 / 0.26) 0 1px, transparent 1px 3px),
+    radial-gradient(ellipse at center, rgb(120 255 150 / 0.05) 0%, transparent 60%, rgb(0 0 0 / 0.34) 100%);
+  box-shadow: inset 0 0 90px 6px rgb(0 0 0 / 0.6);
+  border-radius: 28px;
+  outline: 40px solid #050805;
+  transition: opacity 400ms ease-out;
+}
+.crt-glass[data-end="true"] {
+  opacity: 0;
+}
+.crt-boot {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 56px 64px;
+  background: #041006;
+  border-radius: 28px;
+  color: #58f07f;
+  font: 24px/1.45 "VT323", monospace;
+  text-shadow: 0 0 8px rgb(88 240 127 / 0.55);
+  white-space: pre-wrap;
+}
+.crt-cursor {
+  display: inline-block;
+  width: 0.55em;
+  height: 0.9em;
+  margin-left: 0.2em;
+  vertical-align: -0.1em;
+  background: currentColor;
+}

@@ -1,6 +1,7 @@
 // The moving part of the season decorations: snow, fireworks, bats. Everything is
 // drawn on one or two canvases and stays cheap (few objects, prepared pictures).
 
+import { clear } from "./canvas";
 import type { Season } from "./seasons";
 
 export interface Scene {
@@ -26,7 +27,7 @@ function blob(size: number, color: string, hard = 0): HTMLCanvasElement {
   const x = c.getContext("2d")!;
   const g = x.createRadialGradient(size / 2, size / 2, (size / 2) * hard, size / 2, size / 2, size / 2);
   g.addColorStop(0, color);
-  g.addColorStop(1, "transparent");
+  g.addColorStop(1, clear(color));
   x.fillStyle = g;
   x.fillRect(0, 0, size, size);
   return c;
@@ -93,7 +94,7 @@ function winter(w: number, h: number, look: Look): Scene {
     };
     const fill = ctx.createLinearGradient(0, h - height - 4, 0, h + height * 0.6);
     fill.addColorStop(0, color);
-    fill.addColorStop(1, "transparent");
+    fill.addColorStop(1, clear(color));
     ctx.fillStyle = fill;
     ctx.globalAlpha = strength;
     line();

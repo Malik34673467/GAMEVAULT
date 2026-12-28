@@ -231,7 +231,7 @@ export interface PageState {
 export type Language = "de" | "en";
 export type Theme = "dark" | "light" | "system" | "amoled";
 export type CardSize = "small" | "medium" | "large";
-export type LibraryView = "grid" | "list" | "shelf";
+export type LibraryView = "grid" | "list" | "shelf" | "room";
 export type UiFont = "inter" | "system" | "rounded" | "grotesk" | "gaming" | "scifi" | "mono" | "serif";
 export type AppIcon = "violet" | "blue" | "cyan" | "green" | "gold" | "orange" | "red" | "pink" | "dark" | "light";
 export type Season = "auto" | "off" | "winter" | "newyear" | "halloween";
@@ -319,6 +319,22 @@ export interface Settings {
   uiFont: UiFont;
   appIcon: AppIcon;
   season: Season;
+  /** Sky behind the app that follows the time of day. */
+  daySky: boolean;
+  /** Games that were not played for long gather dust. */
+  dustyCovers: boolean;
+  /** New games are opened like a card pack. */
+  unpackGames: boolean;
+  /** Highest game id that was unpacked already; null = never looked. */
+  unpackSeen: number | null;
+  /** 3D vault as a view of the library. */
+  vaultRoom: boolean;
+  /** Text copied on the PC also goes to the phone. */
+  remoteClipSync: boolean;
+  /** Remote only runs between these two times ("08:00"). */
+  remoteScheduleOn: boolean;
+  remoteFrom: string;
+  remoteTo: string;
   /** Vault door at the start. */
   introAnimation: boolean;
   /** Big cover while a game starts. */
@@ -1365,6 +1381,45 @@ export interface RemoteStatus {
   connected: string[];
   /** The PC's Tailscale address (for mobile data), if Tailscale runs. */
   tailscale: string | null;
+  /** Paused by the schedule: starts again at this time ("08:00"). */
+  pausedUntil?: string | null;
+}
+
+export type RemoteRoute = "wlan" | "usb" | "tailscale";
+
+/** How a phone is connected right now. */
+export interface RemoteLink {
+  deviceId: string;
+  route: RemoteRoute;
+  delayMs: number | null;
+  /** Bytes since the connection started: to the phone / from the phone. */
+  sent: number;
+  received: number;
+  seconds: number;
+}
+
+export type RemotePreset = "view" | "all" | "guest";
+
+export interface RemoteLogEntry {
+  id: number;
+  at: string;
+  deviceId: string;
+  deviceName: string;
+  action: string;
+  detail: string | null;
+  ok: boolean;
+}
+
+export interface PhonePhoto {
+  id: string;
+  name: string;
+  size: number;
+  /** Unix milliseconds */
+  taken: number;
+  width: number;
+  height: number;
+  /** Base64 JPEG */
+  thumb: string;
 }
 
 export interface RemoteDeviceSettings {
@@ -1381,6 +1436,8 @@ export interface RemoteDeviceInfo {
   charging: boolean | null;
   android: string | null;
   app: string | null;
+  /** The phone lets the PC show its newest photos (null: app too old). */
+  photos?: boolean | null;
   updatedAt: string | null;
 }
 
@@ -1395,6 +1452,8 @@ export interface RemoteDevice {
   online: boolean;
   settings: RemoteDeviceSettings;
   info: RemoteDeviceInfo;
+  /** Unix seconds: guest rights end then. */
+  guestUntil?: number | null;
 }
 
 export interface PairingView {

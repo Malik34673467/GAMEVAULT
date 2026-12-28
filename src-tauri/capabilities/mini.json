@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "mini",
+  "description": "The small window with the phone screen: only events and moving itself",
+  "windows": ["mirror-mini"],
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-start-dragging",
+    "log:default"
+  ]
+}

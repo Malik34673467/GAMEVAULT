@@ -86,6 +86,16 @@ impl Backend for Fake {
                 json!({ "pc": "TEST-PC", "uptime": 3600, "runningGames": [], "downloadsActive": 0 }),
             ),
             "echo" => Ok(p),
+            "links" => {
+                self.hub.ping();
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                Ok(json!(self
+                    .hub
+                    .links()
+                    .into_iter()
+                    .filter(|l| l.device_id == dev.id)
+                    .collect::<Vec<_>>()))
+            }
             "frames" => {
                 let f = self.frames.lock().unwrap();
                 Ok(json!({ "count": f.0, "bytes": f.1 }))
@@ -211,7 +221,7 @@ impl Backend for Fake {
         f.0 += 1;
         f.1 += data.len() as u64;
     }
-    fn on_connect(&self, _d: &AuthedDevice) {}
+    fn on_connect(&self, _d: &AuthedDevice, _r: &str) {}
     fn on_disconnect(&self, _d: &AuthedDevice) {}
 }
 

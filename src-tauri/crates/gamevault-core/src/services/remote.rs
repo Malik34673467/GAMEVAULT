@@ -48,6 +48,8 @@ pub struct Device {
     pub last_ip: Option<String>,
     pub settings: DeviceSettings,
     pub info: DeviceInfo,
+    /// Unix seconds: until then the phone has guest rights, afterwards it may only look.
+    pub guest_until: Option<i64>,
 }
 
 /// What the user set for this phone on the PC.
@@ -94,6 +96,8 @@ pub struct DeviceInfo {
     pub charging: Option<bool>,
     pub android: Option<String>,
     pub app: Option<String>,
+    /// The phone's owner lets the PC show the newest photos (None = older app).
+    pub photos: Option<bool>,
     pub updated_at: Option<String>,
 }
 
@@ -147,10 +151,12 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Device> {
         last_ip: r.get(6)?,
         settings: serde_json::from_str(&settings).unwrap_or_default(),
         info: serde_json::from_str(&info).unwrap_or_default(),
+        guest_until: r.get(9)?,
     })
 }
 
-const COLS: &str = "id, name, model, permissions, created_at, last_seen, last_ip, settings, info";
+const COLS: &str =
+    "id, name, model, permissions, created_at, last_seen, last_ip, settings, info, guest_until";
 
 pub fn devices(db: &Database) -> CoreResult<Vec<Device>> {
     let conn = db.conn()?;
@@ -212,7 +218,88 @@ pub fn authenticate(db: &Database, device_id: &str, token: &str) -> CoreResult<O
             row,
         )
         .optional()?;
-    Ok(d)
+    // A guest whose time is over gets in with the base right only.
+    match d {
+        Some(d) if guest_over(&d, unix_now()) => {
+            set_permissions(db, &d.id, &[])?;
+            Ok(Some(device(db, &d.id)?))
+        }
+        d => Ok(d),
+    }
+}
+
+// ----- Rights with one click ----------------------------------------------------------
+
+pub const GUEST_SECS: i64 = 3600;
+
+/// Rights of a preset: `view` (only look), `guest` (look and start games), `all`.
+pub fn preset(name: &str) -> CoreResult<Vec<String>> {
+    let v: &[&str] = match name {
+        "view" => &["view"],
+        "guest" => &["view", "launch"],
+        "all" => PERMISSIONS,
+        _ => return Err(CoreError::validation("preset", "unknown")),
+    };
+    Ok(v.iter().map(|s| s.to_string()).collect())
+}
+
+/// Applies a preset. A guest's rights end after an hour. Returns the rights.
+pub fn apply_preset(
+    db: &Database,
+    device_id: &str,
+    name: &str,
+    now: i64,
+) -> CoreResult<Vec<String>> {
+    let perms = preset(name)?;
+    set_permissions(db, device_id, &perms)?;
+    if name == "guest" {
+        db.conn()?.execute(
+            "UPDATE remote_devices SET guest_until = ?2 WHERE id = ?1",
+            params![device_id, now + GUEST_SECS],
+        )?;
+    }
+    Ok(perms)
+}
+
+fn guest_over(d: &Device, now: i64) -> bool {
+    d.guest_until.map(|t| t <= now).unwrap_or(false)
+}
+
+/// Takes the rights of guests whose time is over. Returns those phones.
+pub fn expire_guests(db: &Database, now: i64) -> CoreResult<Vec<Device>> {
+    let over: Vec<Device> = devices(db)?
+        .into_iter()
+        .filter(|d| guest_over(d, now))
+        .collect();
+    for d in &over {
+        set_permissions(db, &d.id, &[])?;
+    }
+    Ok(over)
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Is Remote paused by the schedule right now? Then: when it starts again ("08:00").
+pub fn paused_until(
+    settings: &serde_json::Map<String, serde_json::Value>,
+    now: u32,
+) -> Option<String> {
+    use super::settings::{clock, in_span};
+    if !settings
+        .get("remoteScheduleOn")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    let from = settings.get("remoteFrom")?.as_str()?;
+    let to = settings.get("remoteTo")?.as_str()?;
+    (!in_span(clock(from)?, clock(to)?, now)).then(|| from.to_string())
 }
 
 pub fn touch(db: &Database, device_id: &str, ip: &str) -> CoreResult<()> {
@@ -234,7 +321,7 @@ pub fn set_permissions(db: &Database, device_id: &str, perms: &[String]) -> Core
     v.sort();
     v.dedup();
     let n = db.conn()?.execute(
-        "UPDATE remote_devices SET permissions = ?2 WHERE id = ?1",
+        "UPDATE remote_devices SET permissions = ?2, guest_until = NULL WHERE id = ?1",
         params![device_id, serde_json::to_string(&v)?],
     )?;
     if n == 0 {
@@ -341,6 +428,7 @@ pub fn set_info(db: &Database, device_id: &str, info: &DeviceInfo) -> CoreResult
         charging: info.charging,
         android: info.android.as_deref().map(|s| clean_name(s, 40)),
         app: info.app.as_deref().map(|s| clean_name(s, 20)),
+        photos: info.photos,
         updated_at: Some(chrono_now()),
     };
     let conn = db.conn()?;
@@ -362,14 +450,12 @@ pub fn set_info(db: &Database, device_id: &str, info: &DeviceInfo) -> CoreResult
     Ok(old.battery != clean.battery
         || old.charging != clean.charging
         || old.android != clean.android
-        || old.app != clean.app)
+        || old.app != clean.app
+        || old.photos != clean.photos)
 }
 
 fn chrono_now() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+    let secs = unix_now();
     // ISO-8601 in UTC without extra crates.
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
@@ -628,6 +714,56 @@ mod tests {
     }
 
     #[test]
+    fn guests_only_stay_for_an_hour() {
+        let db = Database::open_in_memory().unwrap();
+        let (id, token) = add_device(&db, "Besuch", None).unwrap();
+        let now = unix_now();
+        assert_eq!(
+            apply_preset(&db, &id, "guest", now).unwrap(),
+            vec!["view", "launch"]
+        );
+        assert!(expire_guests(&db, now + GUEST_SECS - 1).unwrap().is_empty());
+        assert!(device(&db, &id).unwrap().can("launch"));
+        assert_eq!(expire_guests(&db, now + GUEST_SECS).unwrap().len(), 1);
+        let d = device(&db, &id).unwrap();
+        assert_eq!((d.permissions, d.guest_until), (vec!["view".into()], None));
+
+        // Not connected when the time ran out: the next login already has no more rights.
+        apply_preset(&db, &id, "guest", now - GUEST_SECS - 5).unwrap();
+        let d = authenticate(&db, &id, &token).unwrap().unwrap();
+        assert_eq!(d.permissions, vec!["view"]);
+
+        // Choosing rights by hand makes the guest a normal device.
+        apply_preset(&db, &id, "guest", now).unwrap();
+        set_permissions(&db, &id, &["launch".into()]).unwrap();
+        assert!(expire_guests(&db, now + 9 * GUEST_SECS).unwrap().is_empty());
+        assert_eq!(
+            apply_preset(&db, &id, "all", now).unwrap().len(),
+            PERMISSIONS.len()
+        );
+        assert!(apply_preset(&db, &id, "root", now).is_err());
+    }
+
+    #[test]
+    fn schedule_pauses_remote() {
+        let m = |on: bool, from: &str, to: &str| {
+            serde_json::json!({ "remoteScheduleOn": on, "remoteFrom": from, "remoteTo": to })
+                .as_object()
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(paused_until(&m(false, "08:00", "09:00"), 0), None);
+        assert_eq!(paused_until(&m(true, "08:00", "23:00"), 8 * 60), None);
+        assert_eq!(
+            paused_until(&m(true, "08:00", "23:00"), 23 * 60).as_deref(),
+            Some("08:00")
+        );
+        assert_eq!(paused_until(&m(true, "20:00", "02:00"), 60), None);
+        // Broken values never lock the phone out.
+        assert_eq!(paused_until(&m(true, "", "23:00"), 60), None);
+    }
+
+    #[test]
     fn pairing_tokens_and_rights() {
         let db = Database::open_in_memory().unwrap();
         let (id, token) = add_device(&db, "  Pixel 8\u{7}  ", Some("Google Pixel 8")).unwrap();
@@ -695,6 +831,7 @@ mod tests {
             charging: Some(true),
             android: Some("15".into()),
             app: Some("0.8.1".into()),
+            photos: None,
             updated_at: None,
         };
         assert!(

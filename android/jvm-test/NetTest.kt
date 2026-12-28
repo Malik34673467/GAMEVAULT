@@ -90,6 +90,8 @@ fun main(args: Array<String>) {
     }
     val st = call("status")
     check(st.ok && st.data.asMap().str("pc") == "TEST-PC", "status request")
+    val link = call("links").data.asList().firstOrNull().asMap()
+    check(link.str("route") == "usb" && ((link["delayMs"] as? Number)?.toDouble() ?: 0.0) > 0, "the PC can measure the delay")
     val echo = call("echo", mapOf("text" to "Grüße \"PC\"", "n" to 5))
     check(echo.data.asMap().str("text") == "Grüße \"PC\"" && echo.data.asMap().long("n") == 5L, "echo with unicode")
     check(call("power", mapOf("action" to "shutdown")).error == "forbidden:power", "server checks rights")

@@ -1,0 +1,73 @@
+/* A hidden extra. The light edge keeps a black cat visible on a black page. */
+.cat {
+  --cat: #08080b;
+  --cat-edge: rgb(196 202 222 / 0.55);
+  filter: drop-shadow(0 2px 5px rgb(0 0 0 / 0.45));
+}
+.cat-body,
+.cat-far path {
+  fill: var(--cat);
+  stroke: var(--cat-edge);
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+.cat-far path {
+  fill: #030304;
+}
+.cat-tail,
+.cat-tail-down {
+  stroke: var(--cat);
+  filter: drop-shadow(0 0 0.6px var(--cat-edge)) drop-shadow(0 0 0.6px var(--cat-edge));
+}
+.cat-tail {
+  transform-origin: 33px 44px;
+  animation: cat-tail 1.6s ease-in-out infinite alternate;
+}
+.cat-tail-down {
+  transform-origin: 74px 84px;
+  animation: cat-tail-down 1.9s ease-in-out infinite alternate;
+}
+.cat-eye {
+  fill: #f5b942;
+}
+.cat-leg-a {
+  animation: cat-step 0.42s ease-in-out infinite alternate;
+}
+.cat-leg-b {
+  animation: cat-step 0.42s ease-in-out infinite alternate-reverse;
+}
+.cat[data-pose="jump"] .cat-leg-a {
+  animation: none;
+  transform: rotate(34deg);
+}
+.cat[data-pose="jump"] .cat-leg-b {
+  animation: none;
+  transform: rotate(-38deg);
+}
+.cat-look {
+  transform-origin: 60px 31px;
+  animation: cat-blink 5.5s linear infinite;
+}
+.cat-purr {
+  transform: translateX(-50%);
+  animation: cat-purr 300ms ease-out both;
+}
+@keyframes cat-step {
+  from { transform: rotate(21deg); }
+  to { transform: rotate(-21deg); }
+}
+@keyframes cat-tail {
+  from { transform: rotate(-7deg); }
+  to { transform: rotate(9deg); }
+}
+@keyframes cat-tail-down {
+  from { transform: rotate(-9deg); }
+  to { transform: rotate(8deg); }
+}
+@keyframes cat-blink {
+  0%, 92%, 100% { transform: none; }
+  95%, 97% { transform: scaleY(0.12); }
+}
+@keyframes cat-purr {
+  from { opacity: 0; transform: translate(-50%, 8px); }
+}

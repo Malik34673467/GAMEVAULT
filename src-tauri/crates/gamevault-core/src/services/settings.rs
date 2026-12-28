@@ -100,6 +100,27 @@ pub const SEASONS: &[&str] = &["auto", "off", "winter", "newyear", "halloween"];
 /// Places that can show an own picture.
 pub const UI_IMAGE_SLOTS: &[&str] = &["sidebar", "topbar", "home", "dialogs"];
 
+/// "08:30" as minutes since midnight.
+pub fn clock(s: &str) -> Option<u32> {
+    let (h, m) = s.split_once(':')?;
+    let digits = |x: &str| x.len() == 2 && x.bytes().all(|b| b.is_ascii_digit());
+    let ok = digits(h) && digits(m);
+    let (h, m) = (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?);
+    (ok && h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+/// Is `now` between `from` and `to`? The span may go over midnight; the same time twice means
+/// the whole day.
+pub fn in_span(from: u32, to: u32, now: u32) -> bool {
+    if from == to {
+        true
+    } else if from < to {
+        (from..to).contains(&now)
+    } else {
+        now >= from || now < to
+    }
+}
+
 fn int_in(v: &Value, min: i64, max: i64) -> bool {
     v.as_i64()
         .map(|n| (min..=max).contains(&n))
@@ -144,7 +165,15 @@ fn validate(key: &str, value: &Value) -> CoreResult<()> {
                     (17..=20).contains(&s.len()) && s.chars().all(|c| c.is_ascii_digit())
                 })
         }
+        "unpackSeen" => value.is_null() || int_in(value, 0, i64::MAX),
+        "remoteFrom" | "remoteTo" => value.as_str().is_some_and(|s| clock(s).is_some()),
         "introAnimation"
+        | "daySky"
+        | "dustyCovers"
+        | "unpackGames"
+        | "vaultRoom"
+        | "remoteClipSync"
+        | "remoteScheduleOn"
         | "launchAnimation"
         | "sessionCredits"
         | "milestones"
@@ -277,7 +306,7 @@ fn validate(key: &str, value: &Value) -> CoreResult<()> {
         "galleryView" => one_of(value, &["grid", "list"]),
         "processExclusions" => string_list(value, 50, 100),
         "steamExtraLibraries" => string_list(value, 20, 500),
-        "libraryView" => one_of(value, &["grid", "list", "shelf"]),
+        "libraryView" => one_of(value, &["grid", "list", "shelf", "room"]),
         "cardSize" => one_of(value, &["small", "medium", "large"]),
         "librarySort" => {
             one_of(
@@ -416,6 +445,15 @@ pub fn defaults() -> Map<String, Value> {
         "uiFont": "inter",
         "appIcon": "violet",
         "season": "auto",
+        "daySky": true,
+        "dustyCovers": true,
+        "unpackGames": true,
+        "unpackSeen": null,
+        "vaultRoom": true,
+        "remoteClipSync": false,
+        "remoteScheduleOn": false,
+        "remoteFrom": "08:00",
+        "remoteTo": "23:00",
         "introAnimation": true,
         "launchAnimation": true,
         "sessionCredits": true,
@@ -547,6 +585,11 @@ mod tests {
         );
         assert!(set(&db, "uiFont", json!("url(evil)")).is_err());
         assert!(set(&db, "libraryView", json!("shelf")).is_ok());
+        assert!(set(&db, "libraryView", json!("room")).is_ok());
+        assert!(set(&db, "remoteFrom", json!("07:30")).is_ok());
+        for bad in ["7:30", "24:00", "07:60", "x", "+7:30"] {
+            assert!(set(&db, "remoteTo", json!(bad)).is_err(), "{bad}");
+        }
         assert!(set(&db, "lastPage", json!({"page": "nowhere"})).is_err());
         assert!(set(&db, "profileName", json!("   ")).is_err());
         assert!(set(&db, "profileName", json!("x".repeat(33))).is_err());
@@ -588,5 +631,15 @@ mod tests {
         assert!(validate("homeWidgets", &json!(["overview", "featured"])).is_ok());
         assert!(validate("homeWidgets", &json!(["overview", "overview"])).is_err());
         assert!(validate("homeWidgets", &json!(["ads"])).is_err());
+    }
+
+    #[test]
+    fn spans_may_cross_midnight() {
+        let at = |s: &str| clock(s).unwrap();
+        assert!(in_span(at("08:00"), at("23:00"), at("08:00")));
+        assert!(!in_span(at("08:00"), at("23:00"), at("23:00")));
+        assert!(in_span(at("22:00"), at("06:00"), at("01:15")));
+        assert!(!in_span(at("22:00"), at("06:00"), at("12:00")));
+        assert!(in_span(at("10:00"), at("10:00"), at("03:00")));
     }
 }

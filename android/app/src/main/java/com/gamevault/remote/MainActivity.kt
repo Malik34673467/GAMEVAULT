@@ -159,6 +159,23 @@ class MainActivity : Activity() {
         outState.putInt("tab", tab)
     }
 
+    private fun pauseText() = S.t("Remote macht am PC Pause bis ${App.instance.pausedUntil}", "Remote is paused on the PC until ${App.instance.pausedUntil}")
+
+    /** Only the focused window may look at the clipboard. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) ClipSync.look()
+    }
+
+    private var afterPhotos: ((Boolean) -> Unit)? = null
+
+    /** Asks Android for the photos; [done] gets whether the PC may show them now. */
+    fun askPhotos(done: (Boolean) -> Unit) {
+        if (Photos.allowed()) { done(true); return }
+        afterPhotos = done
+        requestPermissions(Photos.permissions(), REQ_PHOTOS)
+    }
+
     override fun onResume() {
         super.onResume()
         Updater.listen(updateWatch)
@@ -391,8 +408,8 @@ class MainActivity : Activity() {
         val pc = App.instance.pcName()
         banner.visibility = if (state == RemoteClient.State.ONLINE) View.GONE else View.VISIBLE
         bannerText.text = when (state) {
-            RemoteClient.State.CONNECTING -> S.t("Verbinde mit $pc …", "Connecting to $pc …")
-            RemoteClient.State.OFFLINE -> if (App.instance.pausedByPc) S.t("Vom PC getrennt.", "Disconnected by the PC.") else S.t("$pc nicht erreichbar", "$pc not reachable") + (App.instance.client.lastProblem?.let { " · " + S.problem(it) } ?: "")
+            RemoteClient.State.CONNECTING -> if (App.instance.pausedUntil != null) pauseText() else S.t("Verbinde mit $pc …", "Connecting to $pc …")
+            RemoteClient.State.OFFLINE -> if (App.instance.pausedUntil != null) pauseText() else if (App.instance.pausedByPc) S.t("Vom PC getrennt.", "Disconnected by the PC.") else S.t("$pc nicht erreichbar", "$pc not reachable") + (App.instance.client.lastProblem?.let { " · " + S.problem(it) } ?: "")
             RemoteClient.State.DENIED -> S.t("Der PC kennt dieses Handy nicht mehr. Bitte neu koppeln.", "The PC no longer knows this phone. Please pair again.")
             RemoteClient.State.CERT_CHANGED -> S.t(
                 "$pc hat ein neues Sicherheitszertifikat (neu eingerichtet?). Bitte neu koppeln – der PC erkennt dieses Handy wieder, Name und Rechte bleiben.",
@@ -435,6 +452,10 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_PHOTOS) {
+            afterPhotos?.invoke(Photos.allowed())
+            afterPhotos = null
+        }
         if (requestCode == REQ_AUDIO && captureAfterPermission) {
             captureAfterPermission = false
             // Without the permission sharing still works – just without sound.
@@ -498,5 +519,6 @@ class MainActivity : Activity() {
         private const val REQ_SCAN = 44
         private const val REQ_UPLOAD = 45
         private const val REQ_BG = 46
+        private const val REQ_PHOTOS = 47
     }
 }

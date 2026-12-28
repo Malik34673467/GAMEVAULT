@@ -37,6 +37,7 @@ export function RemoteHost() {
       onEvent<{ state: string }>("gv://mirror", (e) => {
         if (e.state === "live" && useSettings.getState().values.mirrorAutoOpen && useNav.getState().current.page !== "mirror") navigate("mirror");
       }),
+      onEvent("gv://mirror-back", () => navigate("mirror")),
       onEvent<{ kind: string; device: string; name?: string }>("gv://remote-action", (a) => {
         if (a.kind === "launchProgram") toast.info(t("remoteHost.launchedProgram", { device: a.device, name: a.name ?? "" }));
         else if (a.kind === "launchGame") toast.info(t("remoteHost.launchedGame", { device: a.device }));

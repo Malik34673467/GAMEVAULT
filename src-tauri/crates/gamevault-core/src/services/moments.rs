@@ -142,7 +142,7 @@ pub fn milestones(db: &Database) -> CoreResult<Vec<Milestone>> {
                    SELECT game_id, 'perfect' FROM achievements GROUP BY game_id HAVING SUM(unlocked = 0) = 0)
                  SELECT r.game_id, r.kind,
                    -- Just imported: reached long ago.
-                   julianday('now') - julianday(g.created_at) < 1.0 AND r.kind <> 'completed'
+                   COALESCE(julianday('now') - julianday(g.created_at) < 1.0, 0) AND r.kind <> 'completed'
                  FROM reached r JOIN games g ON g.id = r.game_id
                  LEFT JOIN game_milestones m ON m.game_id = r.game_id AND m.kind = r.kind
                  WHERE m.game_id IS NULL",

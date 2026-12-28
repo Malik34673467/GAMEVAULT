@@ -4,38 +4,37 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AppWindow,
-  Battery,
-  BatteryCharging,
   Bell,
-  BellRing,
   Cast,
   Clock,
-  Pencil,
   Plus,
   QrCode,
   ShieldAlert,
-  Send,
-  Settings2,
   ShieldCheck,
+  Moon,
   Smartphone,
   Trash2,
   Wifi,
-  Unplug,
   WifiOff,
-  FileUp,
 } from "lucide-react";
-import { useLanguage, useT, type TKey } from "../i18n";
-import { api, hasBackend, onEvent, pickFile, pickPaths } from "../lib/api";
+import { useLanguage, useT } from "../i18n";
+import { api, hasBackend, onEvent, pickFile } from "../lib/api";
+import { useDropTargets } from "../lib/drop";
+import { useRemoteLinks } from "../lib/remoteLinks";
+import { DeviceCard } from "../components/remote/DeviceCard";
+import { PhonePhotos } from "../components/remote/PhonePhotos";
+import { RemoteAutomatic } from "../components/remote/RemoteAutomatic";
+import { RemoteLog } from "../components/remote/RemoteLog";
 import { TransfersPanel } from "../components/remote/TransfersPanel";
 import { UsbCard } from "../components/remote/UsbCard";
 import { TailscaleCard } from "../components/remote/TailscaleCard";
-import { cn, formatRelative } from "../lib/format";
+import { cn } from "../lib/format";
 import { useNav } from "../stores/nav";
 import { useSettings } from "../stores/settings";
 import { toast } from "../stores/toast";
-import { REMOTE_PERMISSIONS, type MirrorSession, type PairingView, type RemoteDevice, type RemoteDeviceSettings, type RemotePermission, type RemoteProgram, type RemoteStatus } from "../types/api";
+import type { MirrorSession, PairingView, RemoteDevice, RemotePermission, RemoteProgram, RemoteStatus } from "../types/api";
 import { Button, IconButton } from "../components/ui/Button";
-import { Select, Toggle } from "../components/ui/Form";
+import { Toggle } from "../components/ui/Form";
 import { ConfirmDialog, Modal, PromptDialog } from "../components/ui/Modal";
 
 export function RemotePage() {
@@ -101,6 +100,12 @@ export function RemotePage() {
   };
 
   const running = status?.running ?? false;
+  const paused = !running && enabled ? (status?.pausedUntil ?? null) : null;
+  const links = useRemoteLinks(running && (devices?.some((d) => d.online) ?? false));
+  const drop = useDropTargets((id, paths) => {
+    const name = devices?.find((d) => d.id === id)?.name ?? "";
+    api.remoteSendFiles(id, paths).then((n) => toast.success(t("remote.files.sent", { n, name }))).catch(toast.error);
+  }, (devices?.length ?? 0) > 0);
 
   return (
     <div className="mx-auto max-w-5xl space-y-8 pb-12">
@@ -131,14 +136,14 @@ export function RemotePage() {
         <div className="rounded-xl border border-line bg-card p-5">
           <div className="flex items-center gap-3">
             <span className={cn("flex size-10 items-center justify-center rounded-xl", running ? "bg-success/15 text-success" : "bg-elevated text-muted")}>
-              {running ? <Wifi className="size-5" /> : <WifiOff className="size-5" />}
+              {running ? <Wifi className="size-5" /> : paused ? <Moon className="size-5" /> : <WifiOff className="size-5" />}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="font-semibold">{running ? t("remote.running") : enabled ? t("remote.starting") : t("remote.off")}</p>
+              <p className="font-semibold">{running ? t("remote.running") : paused ? t("remote.schedule.paused", { time: paused }) : enabled ? t("remote.starting") : t("remote.off")}</p>
               <p className="truncate text-xs text-muted">
                 {running && status?.port
                   ? (status.addresses.length ? status.addresses : ["127.0.0.1"]).map((a) => `${a}:${status.port}`).join(" · ")
-                  : t("remote.offHint")}
+                  : t(paused ? "remote.schedule.pausedHint" : "remote.offHint")}
               </p>
             </div>
             <Button variant="primary" icon={<QrCode className="size-4" />} disabled={!running} onClick={() => setPairing(true)}>
@@ -161,9 +166,6 @@ export function RemotePage() {
           <p className="text-muted">{t("remote.firewall")}</p>
         </div>
       </section>
-
-      <UsbCard running={running} />
-      <TailscaleCard running={running} ip={status?.tailscale ?? null} />
 
       <section>
         <div className="mb-3 flex items-center justify-between">
@@ -192,13 +194,26 @@ export function RemotePage() {
                 onRemove={() => setRemoving(d)}
                 onSendText={() => setSending(d)}
                 onChanged={reload}
+                link={links[d.id]}
+                drop={!drop.dragging ? "off" : drop.target === d.id ? "here" : "ready"}
               />
             ))}
           </div>
         )}
       </section>
 
+      {devices && devices.length > 0 && <PhonePhotos devices={devices} />}
       {devices && devices.length > 0 && <TransfersPanel devices={devices} />}
+
+      {devices && devices.length > 0 && <RemoteLog devices={devices} />}
+
+      <RemoteAutomatic onChanged={setStatus} />
+
+      <section className="space-y-3">
+        <h2 className="text-[17px] font-semibold">{t("remote.ways")}</h2>
+        <UsbCard running={running} />
+        <TailscaleCard running={running} ip={status?.tailscale ?? null} />
+      </section>
 
       <section>
         <div className="mb-1 flex items-center justify-between">
@@ -383,171 +398,5 @@ function PairingDialog({ open, onClose }: { open: boolean; onClose: () => void }
         </div>
       </div>
     </Modal>
-  );
-}
-
-function DeviceCard(props: {
-  d: RemoteDevice;
-  lang: ReturnType<typeof useLanguage>;
-  onPerm: (p: RemotePermission) => void;
-  onRename: () => void;
-  onRemove: () => void;
-  onSendText: () => void;
-  onChanged: () => void;
-}) {
-  const t = useT();
-  const { d, lang } = props;
-  const [open, setOpen] = useState(false);
-  const [settings, setSettings] = useState(d.settings);
-  useEffect(() => setSettings(d.settings), [d.settings]);
-
-  const save = (next: RemoteDeviceSettings) => {
-    setSettings(next);
-    api.remoteDeviceSettings(d.id, next).then(props.onChanged).catch((e) => {
-      toast.error(e);
-      setSettings(d.settings);
-    });
-  };
-  const act = (p: Promise<unknown>, ok: string) => p.then(() => toast.success(ok)).catch(toast.error);
-  const info = d.info;
-  const status = d.online ? t("remote.online") : d.lastSeen ? t("remote.lastSeen", { when: formatRelative(d.lastSeen, lang) }) : t("remote.neverSeen");
-
-  return (
-    <div className="rounded-xl border border-line bg-card p-4">
-      <div className="flex items-center gap-3">
-        <span className="relative flex size-10 items-center justify-center rounded-xl bg-elevated text-fg-2">
-          <Smartphone className="size-5" />
-          <span className={cn("absolute -right-0.5 -bottom-0.5 size-3 rounded-full border-2 border-card", d.online ? "bg-success" : "bg-muted")} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="truncate font-medium">{d.name}</p>
-          <p className="truncate text-xs text-muted">{[d.model, status, d.lastIp].filter(Boolean).join(" · ")}</p>
-        </div>
-        {info.battery != null && (
-          <span
-            className={cn(
-              "flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium tabular-nums",
-              info.battery <= 15 && !info.charging ? "border-danger/30 bg-danger/10 text-danger" : "border-line bg-bg-2 text-fg-2",
-            )}
-            title={t("remote.battery")}
-          >
-            {info.charging ? <BatteryCharging className="size-3.5" /> : <Battery className="size-3.5" />}
-            {info.battery} %
-          </span>
-        )}
-        <Button size="sm" variant="ghost" icon={<Settings2 className="size-4" />} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-          {t("remote.deviceSettings")}
-        </Button>
-      </div>
-      <div className="mt-3 flex flex-wrap gap-1.5">
-        {REMOTE_PERMISSIONS.map((p) => {
-          const on = d.permissions.includes(p);
-          return (
-            <button
-              key={p}
-              type="button"
-              disabled={p === "view"}
-              onClick={() => props.onPerm(p)}
-              title={t(`remote.permHint.${p}` as TKey)}
-              aria-pressed={on}
-              className={cn(
-                "rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
-                on ? "border-accent/40 bg-accent/14 text-fg" : "border-line bg-bg-2 text-muted hover:text-fg",
-                p === "view" && "cursor-default",
-                on && (p === "power" || p === "mirror") && "border-warning/40 bg-warning/12",
-              )}
-            >
-              {t(`remote.perm.${p}` as TKey)}
-            </button>
-          );
-        })}
-      </div>
-      {open && (
-        <div className="mt-4 grid grid-cols-1 gap-4 border-t border-line pt-4 lg:grid-cols-2">
-          <div className="space-y-3">
-            <SettingRow label={t("remote.set.notify")} hint={t("remote.set.notifyHint")}>
-              <Toggle label={t("remote.set.notify")} checked={settings.notify} onChange={(v) => save({ ...settings, notify: v })} />
-            </SettingRow>
-            <SettingRow label={t("remote.set.audio")} hint={t("remote.set.audioHint")}>
-              <Toggle label={t("remote.set.audio")} checked={settings.audio} onChange={(v) => save({ ...settings, audio: v })} />
-            </SettingRow>
-            <SettingRow label={t("remote.set.maxHeight")}>
-              <Select value={settings.maxHeight} onChange={(e) => save({ ...settings, maxHeight: Number(e.target.value) })} className="w-32">
-                <option value={0}>{t("remote.set.any")}</option>
-                <option value={1080}>1080p</option>
-                <option value={720}>720p</option>
-                <option value={480}>480p</option>
-              </Select>
-            </SettingRow>
-            <SettingRow label={t("remote.set.maxFps")}>
-              <Select value={settings.maxFps} onChange={(e) => save({ ...settings, maxFps: Number(e.target.value) })} className="w-32">
-                <option value={0}>{t("remote.set.any")}</option>
-                <option value={120}>120 fps</option>
-                <option value={90}>90 fps</option>
-                <option value={60}>60 fps</option>
-                <option value={30}>30 fps</option>
-              </Select>
-            </SettingRow>
-          </div>
-          <div className="space-y-3">
-            <div className="rounded-lg border border-line bg-bg-2 p-3 text-xs leading-relaxed text-fg-2">
-              <p>
-                {t("remote.info.android")}: <span className="text-fg">{info.android ?? "–"}</span>
-              </p>
-              <p>
-                {t("remote.info.app")}: <span className="text-fg">{info.app ?? "–"}</span>
-              </p>
-              <p>
-                {t("remote.battery")}: <span className="text-fg">{info.battery != null ? `${info.battery} %${info.charging ? ` · ${t("remote.info.charging")}` : ""}` : "–"}</span>
-              </p>
-              <p>
-                {t("remote.info.paired")}: <span className="text-fg">{formatRelative(d.createdAt, lang)}</span>
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" icon={<BellRing className="size-4" />} disabled={!d.online} title={d.online ? undefined : t("remote.needsOnline")} onClick={() => act(api.remoteDeviceRing(d.id), t("remote.ringing", { name: d.name }))}>
-                {t("remote.ring")}
-              </Button>
-              <Button size="sm" icon={<Send className="size-4" />} disabled={!d.online} title={d.online ? undefined : t("remote.needsOnline")} onClick={props.onSendText}>
-                {t("remote.sendText")}
-              </Button>
-              <Button
-                size="sm"
-                icon={<FileUp className="size-4" />}
-                disabled={!d.online || !d.permissions.includes("files")}
-                title={!d.permissions.includes("files") ? t("remote.files.needRight") : d.online ? undefined : t("remote.needsOnline")}
-                onClick={async () => {
-                  const paths = await pickPaths(false);
-                  if (paths.length) act(api.remoteSendFiles(d.id, paths), t("remote.files.sent", { n: paths.length, name: d.name }));
-                }}
-              >
-                {t("remote.files.send")}
-              </Button>
-              <Button size="sm" icon={<Unplug className="size-4" />} disabled={!d.online} title={d.online ? undefined : t("remote.needsOnline")} onClick={() => act(api.remoteDeviceDisconnect(d.id), t("remote.disconnected", { name: d.name }))}>
-                {t("remote.disconnect")}
-              </Button>
-              <Button size="sm" variant="ghost" icon={<Pencil className="size-4" />} onClick={props.onRename}>
-                {t("remote.rename")}
-              </Button>
-              <Button size="sm" variant="danger" icon={<Trash2 className="size-4" />} onClick={props.onRemove}>
-                {t("remote.remove")}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function SettingRow({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-center gap-3">
-      <div className="min-w-0 flex-1">
-        <p className="text-sm">{label}</p>
-        {hint && <p className="text-xs text-muted">{hint}</p>}
-      </div>
-      {children}
-    </div>
   );
 }

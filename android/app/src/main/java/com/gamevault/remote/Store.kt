@@ -128,6 +128,20 @@ class Store(context: Context) {
         get() = prefs.getBoolean("background", true)
         set(v) = prefs.edit().putBoolean("background", v).apply()
 
+    /** Share the clipboard with the PC (only has an effect while it is on there, too). */
+    var clipSync: Boolean
+        get() = prefs.getBoolean("clipSync", true)
+        set(v) = prefs.edit().putBoolean("clipSync", v).apply()
+    /** Last clipboard change that was looked at (0 = never). */
+    var clipStamp: Long
+        get() = prefs.getLong("clipStamp", 0L)
+        set(v) = prefs.edit().putLong("clipStamp", v).apply()
+
+    /** The PC may show the newest photos. */
+    var photos: Boolean
+        get() = prefs.getBoolean("photos", false)
+        set(v) = prefs.edit().putBoolean("photos", v).apply()
+
     fun notifyEnabled(group: String): Boolean = prefs.getBoolean("notify.$group", true)
     fun setNotify(group: String, on: Boolean) = prefs.edit().putBoolean("notify.$group", on).apply()
 

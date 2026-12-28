@@ -395,15 +395,23 @@ pub fn refresh_tray_language(app: &AppHandle) {
 
 /// Closing the window keeps GAMEVAULT running in the tray (if enabled).
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    let app = window.app_handle();
+    if window.label() == crate::remote::mini::LABEL {
+        if let WindowEvent::Destroyed = event {
+            crate::remote::mini::closed(app);
+        }
+        return;
+    }
     if window.label() != "main" {
         return;
     }
-    let app = window.app_handle();
     if let WindowEvent::Resized(_) | WindowEvent::Focused(_) = event {
         report_visible(app);
     }
     if let WindowEvent::CloseRequested { api, .. } = event {
         if !flag(app, "closeToTray") {
+            // Otherwise the small phone window would keep GAMEVAULT alive.
+            crate::remote::mini::close(app);
             return;
         }
         api.prevent_close();
